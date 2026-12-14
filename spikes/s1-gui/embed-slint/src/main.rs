@@ -21,8 +21,10 @@ slint::slint! {
         in property <image> video;
         in property <image> blurred;
         in property <string> timecode;
+        in property <bool> show-island: true;
         Image { x: 0; y: 0; width: root.width; height: root.height; source: video; image-fit: fill; }
         island := Rectangle {
+            visible: root.show-island;
             width: 620px;
             height: 132px;
             x: (root.width - self.width) / 2 + sin(animation-tick() / 4833ms * 360deg) * (root.width - self.width) * 0.45;
@@ -38,6 +40,7 @@ slint::slint! {
 }
 
 static REDRAW: AtomicBool = AtomicBool::new(true);
+static FIRST_FRAME: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 
 unsafe extern "C" fn get_proc(ctx: *mut c_void, name: *const c_char) -> *mut c_void {
     unsafe {
@@ -45,8 +48,20 @@ unsafe extern "C" fn get_proc(ctx: *mut c_void, name: *const c_char) -> *mut c_v
         f(CStr::from_ptr(name)) as *mut c_void
     }
 }
+thread_local! {
+    static WIN: RefCell<Option<slint::Weak<W>>> = const { RefCell::new(None) };
+}
+
+/// Called by mpv on its own thread when a new frame is ready: mark it and ask Slint to redraw.
 unsafe extern "C" fn on_update(_: *mut c_void) {
     REDRAW.store(true, Ordering::SeqCst);
+    let _ = slint::invoke_from_event_loop(|| {
+        WIN.with(|w| {
+            if let Some(win) = w.borrow().as_ref().and_then(|w| w.upgrade()) {
+                win.window().request_redraw();
+            }
+        })
+    });
 }
 
 struct Target {
@@ -116,6 +131,7 @@ fn main() {
     let mpv: &'static Mpv = Box::leak(Box::new(mpv));
     let w = W::new().unwrap();
     let weak = w.as_weak();
+    WIN.with(|x| *x.borrow_mut() = Some(w.as_weak()));
     let state: Rc<RefCell<Option<Gl>>> = Rc::new(RefCell::new(None));
     let dts: Rc<RefCell<Vec<f64>>> = Rc::new(RefCell::new(Vec::new()));
     let t0 = Instant::now();
@@ -183,7 +199,12 @@ fn main() {
             }
             RenderingState::AfterRendering => {
                 if std::env::var("ANUVOX_START_PAUSED").is_ok() && *r2.borrow() >= 1 && mpv.get_property::<bool>("pause").unwrap_or(false) {
-                    let _ = mpv.set_property("pause", false);
+                    let delay: u64 = std::env::var("ANUVOX_UNPAUSE_DELAY_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+                    if FIRST_FRAME.get().is_none() { let _ = FIRST_FRAME.set(Instant::now()); }
+                    if FIRST_FRAME.get().unwrap().elapsed().as_millis() as u64 >= delay {
+                        let _ = mpv.set_property("pause", false);
+                        eprintln!("unpaused at t={:.2}s", t0.elapsed().as_secs_f64());
+                    }
                 }
                 let now = Instant::now();
                 if now.duration_since(t0).as_secs_f64() > 1.0 {
@@ -212,9 +233,27 @@ fn main() {
     }); }
     let sampler = slint::Timer::default();
     let t_start = Instant::now();
-    sampler.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(5), move || {
+    let sample_ms: u64 = std::env::var("ANUVOX_SAMPLE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(5000);
+    sampler.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(sample_ms), move || {
         eprintln!("t={:.0}s drops={}", t_start.elapsed().as_secs_f64(), mpv.get_property::<i64>("frame-drop-count").unwrap_or(-1));
     });
+    if std::env::var("ANUVOX_NO_ISLAND").is_ok() {
+        w.set_show_island(false);
+    }
+    let mut seek_timers = Vec::new();
+    if let Ok(spec) = std::env::var("ANUVOX_SEEK_AT") {
+        // comma list of wall_s:target_s
+        for item in spec.split(',') {
+            let (at, to) = item.split_once(':').unwrap();
+            let (at, to): (f64, f64) = (at.parse().unwrap(), to.parse().unwrap());
+            let t = slint::Timer::default();
+            t.start(slint::TimerMode::SingleShot, std::time::Duration::from_secs_f64(at), move || {
+                let _ = mpv.command("seek", &[&to.to_string(), "absolute"]);
+                eprintln!("seek to {to}s at t={at}s");
+            });
+            seek_timers.push(t);
+        }
+    }
     let (d3, r3) = (dts.clone(), renders.clone());
     slint::Timer::single_shot(std::time::Duration::from_secs_f64(run_s), move || {
         let mut d = d3.borrow().clone();

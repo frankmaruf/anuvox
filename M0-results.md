@@ -171,6 +171,23 @@ Two details found while building:
 - Hardware decoding fell back to `vaapi-copy` (decode to GPU, copy to RAM, upload again) until the **Wayland display handle** was passed to mpv (`MPV_RENDER_PARAM_WL_DISPLAY`). With it, all three toolkits use zero-copy `vaapi`.
 - In Qt, `loadfile` must wait until the render context exists (it is created lazily on the render thread); otherwise mpv disables video.
 
+### Slint gate spike, item 1: startup drops and seeks (after the owner chose Slint)
+
+720p film unless noted, mpv's drop counter read every second, seeks at 12 s (to 60 s) and 18 s (to 20 s). mpv resets the counter on each seek. `embed-slint` switches: `ANUVOX_START_PAUSED`, `ANUVOX_UNPAUSE_DELAY_MS`, `ANUVOX_SEEK_AT`, `ANUVOX_NO_ISLAND`, `ANUVOX_SAMPLE_MS`.
+
+| Case | Drops at start | Drops per seek | Steady playback |
+| --- | --- | --- | --- |
+| Plain mpv, 720p and 4K | 0 | 0 | 0 |
+| Slint with glass island, no warm-up | 6 | 0 to 1 | 0 |
+| Slint with glass island, unpause 1 s after the first frame | **1** | **0 to 1** | 0 |
+| Same, 4K HEVC | 1 | 0 to 1 | 0 |
+| Slint without the island | 1 | 0 | 0 |
+
+- **The startup drops were warm-up**: Slint's first frames with the glass overlay are slow (shader and atlas creation). Letting the interface render about one second before playback starts cuts them from 6 to 1. In the real app the interface is already running when a file is opened, and playback can start after a few warm frames.
+- **Seeks cost 0 to 1 frame** (about 40 ms at 24 fps) against 0 for plain mpv. The remaining single-frame gap at start and on some seeks is most likely because mpv is rendered on Slint's UI thread, up to one display frame late (Qt renders mpv on a separate thread). **M2 work item:** render mpv on its own thread with a shared OpenGL context and hand the finished texture to Slint.
+- **Spike bug found and fixed:** mpv's "new frame" callback only set a flag and never asked Slint to redraw; the continuously animated island hid this. Without the island, every frame was dropped (24 per second). The app must call `request_redraw()` (through `slint::invoke_from_event_loop`) from mpv's update callback.
+- Gate item 1: **passed with a known one-frame gap** to plain mpv. Item 2 (a proper blur shader) is M2 design work. Item 3 (run on the owner's Windows machine) is still open.
+
 ### Glass over live video (FR-UI-002)
 
 Each spike draws a rounded "island" that slides across the video continuously, showing a **blurred copy of the moving video** behind a translucent tint, with Bengali text and a live time code (screenshots in `~/anuvox-m0-review/s1-embed/`).
