@@ -1,0 +1,27 @@
+# Rust build output (spikes use CARGO_TARGET_DIR on the home disk, this is a fallback)
+/target/
+**/target/
+
+# Media, models and generated audio never go into git
+*.wav
+*.mp3
+*.m4a
+*.opus
+*.flac
+*.mkv
+*.mp4
+*.webm
+*.bin
+*.gguf
+*.onnx
+spikes/**/clips/
+spikes/**/out/
+models/
+
+# Local secrets and editor noise
+.env
+*.local.*
+.claude/settings.local.json
+.idea/
+.vscode/
+*.swp
