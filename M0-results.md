@@ -26,6 +26,7 @@
 - YouTube rate-limits subtitle downloads (HTTP 429). Retrying with `--sleep-subtitles` works.
 - The default audio output is a **Bluetooth** sink, so sync must account for large and variable output latency (see S-2).
 - In zsh, `path` is tied to `PATH`. Never use it as a loop variable.
+- The PyTorch OmniVoice model (3.27 GB) and its venv were deleted at the owner's request after the GPU port replaced them; `omnivoice_bench.py` no longer runs without reinstalling. Kept: `omnivoice.cpp` build in `~/.cache/anuvox-dev/src/` and its Q8_0 GGUF weights (0.9 GB).
 
 ---
 
