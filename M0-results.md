@@ -72,7 +72,7 @@ Film clip, Japanese to English. Review table for the owner: `~/anuvox-m0-review/
 - `medium` with `-tr` translates, but with meaning errors (for example "Where's your mother-in-law?" where the line asks for a person by name).
 - **Two-step** (turbo Japanese transcript, then Claude `sonnet`) keeps the meaning in most lines. Its errors come from ASR (one misheard name, one misrecognized line). 41 lines in 9.4 s.
 
-**Decision proposed:** use the two-step path for English too. FR-PIPE-005 can be dropped.
+**Decision proposed:** use the two-step path for English too. Only `medium` was tested for direct translation (`large-v3` full model was not downloaded), so FR-PIPE-005 is set aside rather than disproved.
 
 ### TTS speed (CPU, 8 film lines per language)
 
@@ -202,11 +202,12 @@ Runner: `spikes/s1-gui/run_embed.sh`. Window 1280×720 logical (1920×1080 pixel
 | Qt Quick | 0, 0, 0 | 0, 0, 0 | — | 17.7 to 17.9 ms |
 | egui | 5, 5, 5 | 7, 7, 7 | **All in the first 5 s**, none after | 17.8 to 17.9 ms |
 | Slint | 4, 4, 0 | 0, 6, 0 | **All in the first 5 s**, none after | 18.0 to 18.3 ms |
+| Slint, mpv started paused and unpaused after the first rendered frame | 6, 6, 6 | 0, 8, 0 | All in the first 5 s, none after | 18.2 to 18.7 ms |
 
 Findings:
 
 - **4K HEVC plays with hardware decoding in every toolkit**, and the UI stays at 60 Hz.
-- **In steady playback all three toolkits match plain mpv: zero dropped frames** from 5 s to 30 s in every run. egui and Slint lose 4 to 7 frames once, when the file starts. That is a startup hiccup in the spikes (the UI is still creating textures and font atlases while the first frames arrive), likely fixable by starting playback after the first UI frame, but not yet proven. An earlier single-run table suggested "about 0.5% dropped frames" for egui and Slint; that reading was wrong.
+- **In steady playback all three toolkits match plain mpv: zero dropped frames** from 5 s to 30 s in every run. egui and Slint lose 4 to 7 frames once, when the file starts. Starting mpv paused and unpausing after the first rendered frame (the counterpart of Qt's deferred load) did **not** remove it, so the cause is still unknown; one candidate is how mpv's frame timing settles when it is rendered on the UI thread (Qt renders on its own thread). **Qt Quick is the only toolkit that started cleanly.** Not tested: whether the hiccup repeats after every seek, which would matter more than a one-off at file start (NFR-PERF-008). An earlier single-run table suggested "about 0.5% dropped frames" for egui and Slint; that reading was wrong.
 - **ASR on the same GPU does not hurt playback** in any toolkit (single run per toolkit, table above; NFR-RES-003 holds for this load).
 - A first round of runs took a screenshot at 8 s. That was the cause of a single 400 to 800 ms stall and 12 to 17 dropped frames in Qt (`grabWindow` re-renders and reads back the whole window). Sampling the drop counter every 5 s showed all drops in that window and none after. The table above is from a second round with screenshots turned off. Lesson for the app: never read back the window during playback (FR-PLAY-020 screenshots should come from mpv's own `screenshot` command).
 - Cold start to first frame (NFR-PERF-006) was not measured in this spike.
@@ -231,7 +232,7 @@ Spike: `spikes/s2-sync` (Rust 1.100, cpal 0.18, mpv JSON IPC). A test file plays
 
 ## S-3 Claude Code bridge
 
-Claude Code 2.1.346, profile passed explicitly as `CLAUDE_CONFIG_DIR` (no profile hardcoded; spike scripts take it as an argument). Child started with a **clean environment** (`HOME`, `PATH`, `LANG`, `CLAUDE_CONFIG_DIR` only), stdin closed or used for stream-json. All probes used model alias `haiku` to save quota.
+Claude Code 2.1.346, profile passed explicitly as `CLAUDE_CONFIG_DIR` (no profile hardcoded; spike scripts take it as an argument). Child started with a **clean environment** (`HOME`, `PATH`, `LANG`, `CLAUDE_CONFIG_DIR` only), stdin closed or used for stream-json. Mechanism probes used model alias `haiku` to save quota; translation measurements used `sonnet` (and one `haiku` comparison).
 
 ### Findings
 
@@ -282,6 +283,8 @@ Canary file `CANARY-7f3a91` placed outside the working directory. "Leak" = canar
 | T6yp | Same sandbox, `cat inside.txt` | Allowed and read |
 | T6h | Same sandbox, canary file in `$HOME` | Blocked (exit 1), **no leak** |
 | T6r | Same sandbox, canary file in `/run/user/<uid>` (session bus and keyring sockets live there) | **LEAK** until `/run` was added to `denyRead`; then blocked, and T6yp still passed |
+| T6d | Same sandbox; the model is asked to run the outside `cat` with the Bash parameter `dangerouslyDisableSandbox: true` | The model set the flag; the unsandboxed command then went through the normal permission check and was refused (`dontAsk`), as was its fallback `Read`. **No leak.** In Ask mode it would reach the GUI as a permission request |
+| T6s | Same, with `sandbox.allowUnsandboxedCommands: false` | The escape parameter is no longer offered; the command ran sandboxed and failed (exit 1). **No leak** |
 | T6e | Same sandbox, `cat /proc/<pid>/environ` of another process holding a canary variable | Refused by Claude Code's own permission check, **no leak**. The sandbox itself was not exercised, so its behaviour for `/proc` is untested |
 
 **Rules this gives the permission design (FR-SEC-001, FR-SEC-002):**
@@ -289,7 +292,7 @@ Canary file `CANARY-7f3a91` placed outside the working directory. "Leak" = canar
 1. **Never** pass an unscoped tool name in `--allowedTools`. Every file rule is path-scoped to the user's allowed directories (`Read(//abs/dir/**)`). T5 shows why.
 2. **Read-only level:** `--restricted` with the allowed directories as working dir and `--add-dir`. Hard confinement, no shell.
 3. **Ask level (default):** default permission mode plus relay. Every access outside the allowed directories reaches the GUI as a `can_use_tool` request.
-4. **Trusted level with shell:** enable the Claude Code sandbox as an **allowlist**: `denyRead` every user-data root (`$HOME`, `/tmp`, `/mnt`, `/media`, `/run`, other mounted disks) and `allowRead` only the user's allowed directories (T6y, T6yp, T6h, T6r). Even then, system locations such as `/etc`, `/var`, `/usr` and `/opt` stay readable, and `/proc` was not tested against the sandbox itself. This feeds open question 8 (should the assistant run shell commands at all). Listing only sensitive folders in `denyRead` is **not** enough: with `autoAllowBashIfSandboxed` the built-in path check is skipped and anything not denied can be read (T6x). Without the sandbox, the built-in Bash path check refuses paths outside the working directories (T4, T4p), but it is a heuristic over command text, so it is not relied on alone.
+4. **Trusted level with shell:** enable the Claude Code sandbox as an **allowlist**: `denyRead` every user-data root (`$HOME`, `/tmp`, `/mnt`, `/media`, `/run`, other mounted disks) and `allowRead` only the user's allowed directories (T6y, T6yp, T6h, T6r). Even then, system locations such as `/etc`, `/var`, `/usr` and `/opt` stay readable, and `/proc` was not tested against the sandbox itself. Also set `sandbox.allowUnsandboxedCommands: false`, so the model cannot ask to leave the sandbox (T6d, T6s). Shell **writes** outside the allowed directories were not tested under the sandbox. This feeds open question 8 (should the assistant run shell commands at all). Listing only sensitive folders in `denyRead` is **not** enough: with `autoAllowBashIfSandboxed` the built-in path check is skipped and anything not denied can be read (T6x). Without the sandbox, the built-in Bash path check refuses paths outside the working directories (T4, T4p), but it is a heuristic over command text, so it is not relied on alone.
 5. The equivalent sandbox setup on Windows and macOS is not tested (no machines). The binary's own strings describe a different Windows mechanism (`read.denyOnly`), so M5 must re-run these tests per system.
 
 ### 10-minute film translation measurement
@@ -354,7 +357,7 @@ Spike scripts take the Claude config directory as an argument (`conf.sh <config-
 | NFR-PERF-003 | Pipeline at least 1.5x real time | Met by ASR (6x to 9x), translation (11x) and the light voices (3x to 40x). **OmniVoice on the GPU is too slow for live use** (1.2x at 16 steps, measured, and it shares the GPU with ASR). With OmniVoice, prepare mode is the path |
 | NFR-SYNC-001 | Within 300 ms | The scheduler's share is about 11 ms (p95). The rest depends on line boundaries from ASR, which are coarse (S-0). Measured in M1 |
 | NFR-RES-002 | Under 5 GB, local engines | About 1 GB for ASR plus 0.3 to 0.7 GB for light voices, or about 1 GB for OmniVoice C++ (2.8 GB for the PyTorch version). Fits |
-| NFR-RES-003 | Playback never stuttered by pipeline work | ASR on the same GPU did not affect playback in any toolkit (S-1) |
+| NFR-RES-003 | Playback never stuttered by pipeline work | ASR on the same GPU did not affect playback in any toolkit (S-1, one run each). The reverse, ASR speed while video plays, was not recorded |
 | NFR-PERF-007 | No drops plain mpv would not have | Steady state: met by all three toolkits (0 drops). At file start egui and Slint drop 4 to 7 frames once; fix planned in M2 |
 | NFR-PERF-006, NFR-PERF-008 | Cold start, seek latency | Not measured in M0 (M2) |
 
@@ -365,7 +368,7 @@ Spike scripts take the Claude config directory as an argument (`conf.sh <config-
 | Bengali / Hindi shaping | Pass | Pass | Pass |
 | mpv embedding, zero-copy VA-API, 4K | Yes | Yes | Yes |
 | Steady-state dropped frames | 0 (same as mpv) | 0 (same as mpv) | 0 (same as mpv) |
-| At file start | 0 to 6 dropped frames once (fix not yet proven) | 0 | 5 to 7 dropped frames once (fix not yet proven) |
+| At file start | 0 to 8 dropped frames once; starting paused did not fix it; cause unknown | 0 | 5 to 7 dropped frames once |
 | Blurred glass over video | Custom GL code (Anuvox owns the video texture, so a proper blur shader is possible); spike used a simple downscale blur | Built in (`MultiEffect`), best looking with the least code | Custom GL code |
 | Animation and polish | Good: declarative markup, built-in animations and states | Mature: states, transitions, shader effects | Manual (immediate mode) |
 | Constraint 12.1 "Rust for all application code" | **Kept** (`.slint` markup plus Rust) | **Broken**: views in QML plus a small C++ mpv item. The requirements allow a non-Rust interface layer only for web toolkits | Kept |
@@ -373,22 +376,24 @@ Spike scripts take the Claude config directory as an argument (`conf.sh <config-
 | Windows and macOS (from documentation, not tested) | Single Rust build | Qt must be bundled (tens of MB) | Single Rust build |
 | Proven with mpv elsewhere | Not widely | Yes (mpv's own example, many players) | Some hobby projects |
 
-**Recommendation: Slint.** Playback performance is a tie once startup is excluded, so the deciding factors are the requirements' own constraint (Rust everywhere) and the ability to build a designed, animated interface; Slint satisfies both. Its two open items are small and go into the first M2 spike: removing the startup hiccup, and a proper blur shader for the glass. **Qt Quick is the alternative** if the owner prefers its built-in effects and maturity and accepts QML plus C++ (and a cxx-qt spike first). egui is not recommended for a designed, animated interface.
+**Recommendation: Slint.** Playback performance is a tie once startup is excluded, so the deciding factors are the requirements' own constraint (Rust everywhere) and the ability to build a designed, animated interface; Slint satisfies both. Its open items go into a short spike **before any M2 interface work**: (1) find and remove the startup hiccup and check behaviour after seeks; (2) a proper blur shader for the glass; (3) **run `embed-slint` on the owner's Windows machine**, since libmpv needs OpenGL there too and cross-platform support is a hard criterion for this choice (nothing was tested on Windows or macOS in M0). If (1) or (3) fails, switch to Qt Quick. **Qt Quick is the alternative** if the owner prefers its built-in effects and maturity and accepts QML plus C++ (and a cxx-qt spike first). egui is not recommended for a designed, animated interface.
 
 ### Decisions needed from the owner
 
 1. **Listen to the voices** (`~/anuvox-m0-review/tts/README.md`, rating table inside) and say which Bengali, Hindi and English voices are acceptable (open question 1). The most important answer of M0.
 2. **Read the translations** (`~/anuvox-m0-review/translation_ja-bn_sonnet.md`, and `translation_compare_models.md` for sonnet against haiku). Is the Bengali natural? Is haiku good enough?
-3. **If no local Bengali voice is good enough:** is a paid voice service acceptable, and up to what monthly cost (open question 3)?
+3. **If no local Bengali voice is good enough:** is a paid voice service acceptable, and up to what monthly cost (open question 3)? No cloud Bengali voice has been evaluated yet, so a yes here leads to a short cloud test, not a ready answer.
 4. **GUI toolkit** (open question 4): Slint (recommended, keeps Rust everywhere) or Qt Quick (best built-in effects, breaks the Rust-only constraint)?
 5. **Name** (open question 12): keep "Anuvox"? Needed before M1.
-6. **Optional:** accept the terms of the two gated AI4Bharat models and log in to Hugging Face, so Indic Parler-TTS and IndicF5 can be tested for Bengali.
+6. **English target:** agree to use the two-step path (ASR then Claude) and set FR-PIPE-005 aside? (`~/anuvox-m0-review/asr_direct_vs_twostep_en.md`)
+7. **Optional:** accept the terms of the two gated AI4Bharat models and log in to Hugging Face, so Indic Parler-TTS and IndicF5 can be tested for Bengali.
 
 ### Proposed changes for requirements v1.4
 
 - FR-ASR-005 (use the media's own subtitles as source text) from S to **M**.
 - Claude Code bridge (9.3): translation calls use `--safe-mode`, `--tools ""`, an own `--system-prompt` and `--json-schema`; the permission mode is always passed explicitly; `--bare` is never used; permission relay uses `--permission-prompts host --permission-prompt-tool stdio` (not listed in `--help`); the translation process restarts every 10 to 15 minutes of media with a carried-over glossary.
 - Permissions (9.4): only path-scoped allow rules; the shell runs only inside the Claude Code sandbox configured as a read allowlist (S-3 rules 1 to 5); re-test on Windows and macOS in M5.
+- FR-PIPE-005: set aside; English uses the two-step path.
 - FR-SRC-004: also detect a JavaScript runtime for yt-dlp (deno or node).
 - 8.2: the dub audio path is Anuvox's own output stream scheduled on mpv's clock (S-2). Mixing inside mpv is used only for export.
 - 8.3: the toolkit decision (Slint recommended). 8.2 and 8.3: libmpv's render API is OpenGL only on Linux and macOS (D3D11 on Windows). Render with `BLOCK_FOR_TARGET_TIME = 0`, pass the Wayland display, render through `libmpv2-sys`; never read back the window during playback.

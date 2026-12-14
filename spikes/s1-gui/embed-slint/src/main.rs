@@ -107,6 +107,9 @@ fn main() {
         init.set_property("hwdec", "auto-safe")?;
         init.set_property("ao", "null")?;
         init.set_property("loop-file", "inf")?;
+        if std::env::var("ANUVOX_START_PAUSED").is_ok() {
+            init.set_property("pause", true)?;
+        }
         Ok(())
     })
     .unwrap();
@@ -179,6 +182,9 @@ fn main() {
                 }
             }
             RenderingState::AfterRendering => {
+                if std::env::var("ANUVOX_START_PAUSED").is_ok() && *r2.borrow() >= 1 && mpv.get_property::<bool>("pause").unwrap_or(false) {
+                    let _ = mpv.set_property("pause", false);
+                }
                 let now = Instant::now();
                 if now.duration_since(t0).as_secs_f64() > 1.0 {
                     d2.borrow_mut().push(now.duration_since(*l2.borrow()).as_secs_f64() * 1000.0);

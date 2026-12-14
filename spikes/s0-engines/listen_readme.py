@@ -25,11 +25,11 @@ out = ["# Anuvox M0: voice listening set", "",
        "Each file in `listen/` speaks the same 8 lines from the Japanese film, with 0.6 s gaps. Bengali and Hindi lines are Claude's translations; English lines are the video's own subtitles.", "",
        "**How to judge:** for each language, rate each voice 1 to 5 for *natural* (does it sound like a person?) and *clear* (could you follow it without looking?). Note mispronunciations. **The best Bengali voice is the most important answer of M0.**", "",
        "`f-young` = designed as a young adult woman, `m-middle` = a middle-aged man (OmniVoice designs voices from a description, no recording needed).", "",
-       "The *Whisper check* column is a machine hint only: Whisper transcribed each line back and this is its character error rate (lower = clearer to a machine). For Bengali it is unreliable, because Whisper's own Bengali is weak. Your ear decides.", ""]
+       "Please listen before reading any machine scores in M0-results.md, so they do not colour your judgement.", ""]
 for lang, name in (("bn", "Bengali"), ("hi", "Hindi"), ("en", "English")):
     out += [f"## {name}", "", "Lines:", ""] + [f"{i}. {t}" for i, t in enumerate(S[lang], 1)]
-    out += ["", "| File | Engine | Whisper check | Natural (1-5) | Clear (1-5) | Notes |", "| --- | --- | --- | --- | --- | --- |"]
-    out += [f"| `listen/{f}` | {label(f)} | {cer(f)} | | | |" for f in files if f.startswith(lang + "-")]
+    out += ["", "| File | Engine | Natural (1-5) | Clear (1-5) | Notes |", "| --- | --- | --- | --- | --- |"]
+    out += [f"| `listen/{f}` | {label(f)} | | | |" for f in files if f.startswith(lang + "-")]
     out.append("")
 out += ["## Extra files", "",
         "- `bn/omnivoicecpp-vulkan0-srt-timeline.wav` (and `hi/…`): all 8 lines placed on a timeline at their original positions, the way a dub track is built (OmniVoice GPU, `--srt` mode, 32 steps). `…-srt-timeline-steps16.wav` is the same at 16 steps, which is twice as fast. Can you hear a difference?",
