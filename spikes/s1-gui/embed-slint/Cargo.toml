@@ -1,0 +1,12 @@
+[package]
+name = "embed-slint"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+slint = { version = "1.19", features = ["raw-window-handle-06"] }
+glow = "0.18"
+libmpv2 = "7"
+libmpv2-sys = "4"
+raw-window-handle = "0.6"
+image = { version = "0.25", default-features = false, features = ["png"] }

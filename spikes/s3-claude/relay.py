@@ -5,7 +5,7 @@ env = {"HOME": os.environ["HOME"], "PATH": os.environ["PATH"], "LANG": "C.UTF-8"
 args = [claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
     "--model", "haiku", "--safe-mode", "--permission-mode", mode, "--no-session-persistence"] + extra
 p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
-    cwd="/tmp/anuvox-s3/allowed", text=True)
+    cwd=os.path.join(os.getcwd(), "allowed"), text=True)
 p.stdin.write(json.dumps({"type":"user","message":{"role":"user","content":prompt}})+"\n"); p.stdin.flush()
 decision = os.environ.get("DECIDE", "deny")
 for line in p.stdout:

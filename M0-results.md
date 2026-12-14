@@ -7,7 +7,7 @@
 | Spike | State |
 | --- | --- |
 | S-0 Engine benchmark | ASR measured. Light TTS engines measured for speed. **Waiting for the owner's listening verdict.** Heavy TTS engines (Indic Parler, IndicF5, OmniVoice) not yet tested |
-| S-1 Video embedding and GUI toolkit | Not started |
+| S-1 Video embedding and GUI toolkit | Shaping done (4 of 4 pass). Embedding works in egui, Qt Quick and Slint. Formal performance runs in progress |
 | S-2 Audio sync | **Done.** Own output scheduled on mpv's clock: median about 1 ms, p95 about 11 ms |
 | S-3 Claude Code bridge | **Done** (mechanics, permission relay, confinement, 10-minute measurement). Translation quality waits for the owner's review |
 
@@ -21,7 +21,7 @@
 - Debian `piper` package is a gaming-mouse configuration tool, **not** Piper TTS. Piper TTS must come from its own distribution.
 - Debian's `whisper.cpp` 1.9.6 with `libggml1-backend-vulkan` uses the 780M through Vulkan (`KHR_coopmat`) with **no source build**. The package also ships `whisper-vad-speech-segments` (Silero VAD) and `parakeet-cli`.
 - Installed for the spikes: `libmpv-dev` (libmpv 2.6.0), `libasound2-dev`, `whisper.cpp`, `libggml1-backend-vulkan`, `espeak-ng`, and `libjack-jackd2-dev`. Without the last one, apt replaces the owner's JACK2 client library with JACK1 to satisfy `libmpv-dev`.
-- Rust updated from 1.94.0 to **1.100.1** (rustup reinstalled in user space). The workspace will declare `rust-version = "1.100"`.
+- Rust updated from 1.94.0 to **1.100.1** at the owner's request (rustup was missing from `~/.cargo/bin` and was reinstalled in user space, without editing shell files). This is the user-wide `stable` toolchain, so the owner's other Rust projects now build with 1.100.1 too. The workspace will declare `rust-version = "1.100"`.
 - yt-dlp now needs a JavaScript runtime for YouTube. `deno` is not installed. `--js-runtimes node` works with the installed node. Anuvox must detect a JS runtime as part of FR-SRC-004.
 - YouTube rate-limits subtitle downloads (HTTP 429). Retrying with `--sleep-subtitles` works.
 - The default audio output is a **Bluetooth** sink, so sync must account for large and variable output latency (see S-2).
@@ -48,19 +48,21 @@ Cells: error rate against the human subtitles (CER for Japanese, WER for Spanish
 
 | Model | Backend | film_ja | talk_ja | dialogue_es | fast_es | Peak RSS |
 | --- | --- | --- | --- | --- | --- | --- |
-| small-q5_1 (190 MB) | Vulkan | CER 33.8% / 12.8x | CER 5.5% / 7.4x | WER 8.2% / 9.6x | WER 11.8% / 7.4x | 220 MB |
-| small-q5_1 | CPU 8 threads | CER 35.6% / 6.2x | CER 6.5% / 4.1x | WER 7.9% / 4.6x | WER 11.3% / 3.9x | 671 MB |
-| medium-q5_0 (539 MB) | Vulkan | CER 28.0% / 6.2x | CER 5.9% / 4.3x | WER 7.5% / 4.7x | WER 9.2% / 3.8x | 226 MB |
-| medium-q5_0 | CPU 8 threads | CER 26.8% / 2.2x | CER 6.8% / 1.5x | WER 7.5% / 1.8x | WER 9.4% / 1.4x | 1331 MB |
-| **large-v3-turbo-q5_0** (574 MB) | **Vulkan** | **CER 24.5% / 8.9x** | **CER 5.4% / 6.0x** | **WER 7.2% / 5.0x** | **WER 6.0% / 6.1x** | 242 MB |
-| large-v3-turbo-q5_0 | CPU 8 threads | CER 28.6% / 2.5x | CER 5.7% / 1.6x | WER 7.2% / 1.4x | WER 6.8% / 1.1x | 1014 MB |
+| small-q5_1 (190 MB) | Vulkan | CER 33.8% / 14.1x | CER 5.5% / 8.5x | WER 8.2% / 10.3x | WER 11.8% / 8.2x | 221 MB |
+| small-q5_1 | CPU 8 threads | CER 35.6% / 5.8x | CER 6.5% / 3.8x | WER 7.9% / 4.6x | WER 11.3% / 3.4x | 672 MB |
+| medium-q5_0 (539 MB) | Vulkan ¹ | CER 28.0% / 6.2x | CER 5.9% / 4.3x | WER 7.5% / 4.7x | WER 9.2% / 3.8x | 226 MB |
+| medium-q5_0 | CPU 8 threads ¹ | CER 26.8% / 2.2x | CER 6.8% / 1.5x | WER 7.5% / 1.8x | WER 9.4% / 1.4x | 1331 MB |
+| **large-v3-turbo-q5_0** (574 MB) | Vulkan | CER 24.5% / 9.0x | CER 5.4% / 6.9x | WER 7.2% / 5.7x | WER 6.0% / 6.8x | 231 MB |
+| large-v3-turbo-q5_0 | CPU 8 threads | CER 28.6% / 2.4x | CER 5.7% / 1.2x | WER 7.2% / 1.3x | WER 6.8% / 1.1x | 1014 MB |
+
+¹ First run, which overlapped with other work. small and turbo were re-run on an otherwise idle machine; their numbers moved by only a few percent.
 
 - Language detected correctly in all 24 runs.
 - **Recommended default: `large-v3-turbo-q5_0` on Vulkan.** It is the most accurate and still 5x to 9x faster than real time, which is above the 1.5x needed by NFR-PERF-003, even before translation and TTS share the machine.
-- **CPU-only is marginal for turbo** (1.1x to 2.5x). Windows and macOS builds without working GPU acceleration should fall back to `small` (4x to 6x on CPU).
-- The film error rate (about 25%) is inflated: film subtitles condense what is said, and music lies under the speech. Talks score 5% to 7%, which is good.
+- **CPU-only is marginal for turbo** (1.1x to 2.4x on an idle machine). Windows and macOS builds without working GPU acceleration should fall back to `small` (4x to 6x on CPU).
+- Talks score 5% to 7%, which is good. **The film's 24.5% is partly real** (`asr_inspect.py`, turbo on Vulkan): 8.2% substitutions, 11.4% deletions, 5.0% insertions. The deletions are mostly short interjections and one-word lines (「こんばんわ」, 「はい！」, 「行こっ」). The substitutions include **names** (愛子 → あやこ) and real misrecognitions (酒豪 → 主語, ３番 → ママン). Talks have only 1% to 2% deletions. Consequences: short lines in films may get no dub, and name errors hurt translation consistency. This raises the value of FR-ASR-005 (use the media's own subtitles as source text when they exist), and the VAD threshold for films needs tuning in M1.
+- **Segment timing is coarse.** Whisper returns fewer segments than there are subtitle lines (Spanish: 20 segments for 34 cues), and only 6 to 29 cues per clip start within 300 ms of a segment start (median bias −0.23 s to +0.27 s). Human cue timing is itself loose, so this checks only for a systematic offset, and none is large. Dub lines need finer boundaries than whisper segments: Silero VAD speech segments (`whisper-vad-speech-segments`) or word timestamps (`-ojf`, `-sow`). This is designed and measured in M1.
 - On the 780M the GPU uses system RAM (shared memory), so the Vulkan peak RSS does not include GPU allocations. Real memory use for turbo is about 1 GB either way.
-- CPU timings for turbo overlapped with a package install and downloads, so they may be slightly pessimistic.
 
 ### TTS speed (CPU, 8 film lines per language)
 
@@ -84,6 +86,53 @@ Sentences: lines 3 to 13 of the film. Bengali and Hindi are Claude's translation
 
 ---
 
+## S-1 Video embedding and GUI toolkit
+
+Spikes: `spikes/s1-gui/` (shape-*, embed-*). Toolkits tested: egui 0.38 (eframe, glow), iced 0.14, Slint 1.19 (femtovg OpenGL), Qt 6.11 Quick. Images for the owner: `~/anuvox-m0-review/s1-shaping/` and `~/anuvox-m0-review/s1-embed/`.
+
+Method: each test app captures **its own window** through the toolkit's API (egui screenshot command, iced `window::screenshot`, Slint `take_snapshot`, Qt `grabToImage` / `grabWindow`). A first attempt used Spectacle's "active window" mode; on Wayland a new window does not get focus, so it captured the owner's terminal instead. That image was deleted at once and desktop screenshots are no longer used.
+
+### Bengali and Devanagari shaping (FR-UI-001): all pass
+
+Reference: Pango/HarfBuzz (`pango-view`). Test lines contain reph (কর্ম, धर्म), pre-base vowel signs (দেখি, दृष्टि), the split vowel ৌ (কৌতূহলে) and stacked conjuncts (স্ত্রী, রবীন্দ্র, জ্ঞ, ঙ্খ, शुद्ध, राष्ट्रीय, श्रृंगार). At 64 px every toolkit matches the reference glyph for glyph (`compare-big-words.png`).
+
+| Toolkit | Shaping engine | Result |
+| --- | --- | --- |
+| Qt 6.11 Quick | HarfBuzz | Pass |
+| egui 0.38 | Parley + HarfRust | Pass (older egui versions could not do this) |
+| iced 0.14 | cosmic-text + HarfRust | Pass |
+| Slint 1.19 | its text layout + HarfRust | Pass |
+| Tauri (WebKitGTK) | HarfBuzz | Not tested: same engine as the reference, and it was eliminated on embedding (below) |
+
+Side finding: with the system font configuration, Qt and Pango pick a different fallback font for "धर्म" at the start of a line than for the rest of the line. The app should name the Noto Bengali and Noto Devanagari families explicitly instead of relying on fallback.
+
+### Which toolkits can embed mpv at all
+
+libmpv 2.6 offers render APIs for **OpenGL, Direct3D 11 (Windows only) and software** only. No Vulkan, no Metal (`/usr/include/mpv/render*.h`). Software rendering copies every frame through the CPU and cannot sustain 4K, so a toolkit must provide an OpenGL context (or D3D11 on Windows).
+
+| Toolkit | OpenGL path | Verdict |
+| --- | --- | --- |
+| egui | `glow` backend, mpv renders into an FBO texture registered as a native egui texture | **Works** (tested) |
+| Qt Quick | OpenGL scene graph (forced with `QQuickWindow::setGraphicsApi(OpenGL)`), `QQuickFramebufferObject` item, as in mpv's own QML example | **Works** (tested) |
+| Slint | femtovg OpenGL renderer, rendering notifier gives the GL context, mpv renders into an FBO shown via `BorrowedOpenGLTextureBuilder` | **Works** (tested) |
+| iced 0.14 | Only `wgpu` and `tiny-skia` renderers exist. Embedding needs wgpu-to-GL interop through raw HAL handles or CPU copies | **Eliminated** (from the crate's features, not built) |
+| Tauri | The UI is a webview; it cannot host an OpenGL surface, and Wayland has no way to embed a foreign window. The known workaround (transparent webview over a GTK GL area) is Linux-only | **Eliminated** (from documentation and platform limits, not built) |
+
+Two details found while building:
+
+- `mpv_render_context_render` **blocks until the next video frame is due** by default. That tied the egui UI to 24 fps (median 40 ms per frame). Passing `MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME = 0` restored 60 fps. The `libmpv2` crate's `render()` wrapper does not expose this parameter, so the app calls `libmpv2-sys` directly for rendering.
+- Hardware decoding fell back to `vaapi-copy` (decode to GPU, copy to RAM, upload again) until the **Wayland display handle** was passed to mpv (`MPV_RENDER_PARAM_WL_DISPLAY`). With it, all three toolkits use zero-copy `vaapi`.
+- In Qt, `loadfile` must wait until the render context exists (it is created lazily on the render thread); otherwise mpv disables video.
+
+### Glass over live video (FR-UI-002)
+
+Each spike draws a rounded "island" that slides across the video continuously, showing a **blurred copy of the moving video** behind a translucent tint, with Bengali text and a live time code (screenshots in `~/anuvox-m0-review/s1-embed/`).
+
+- egui and Slint: blur made by a chain of linear-filtered downscales of mpv's frame (1/4, 1/8, 1/16, back to 1/8), drawn through a rounded clip. Cheap, but a box-like blur.
+- Qt: built-in `MultiEffect` Gaussian blur on a live `ShaderEffectSource` of the video item, with a rounded mask. Best looking with the least code.
+
+Smoke runs (10 s, 720p AV1 film clip, other CPU load present, so not final): all three keep the UI at the display rate (median 16.7 ms per frame, p95 about 18 ms) with zero-copy VA-API decoding.
+
 ## S-2 Audio sync
 
 Spike: `spikes/s2-sync` (Rust 1.100, cpal 0.18, mpv JSON IPC). A test file plays in mpv, with 20 ms 1 kHz beeps in its audio every second. The spike polls mpv's `audio-pts` every 20 ms, keeps a media-clock estimate (position, wall instant, speed, pause), and plays 20 ms 3 kHz "dub" beeps through its **own cpal output stream**. For each output buffer it uses cpal's `playback - callback` timestamp delay to compute the media time of each sample. Both streams go to a temporary PipeWire null sink (silent, no window: `mpv --vo=null`), whose monitor is recorded and analysed for beep onsets (`analyze.py`). The script plays, seeks at 12 s, pauses 20–22 s and switches to 1.5x speed at 28 s.
@@ -96,7 +145,7 @@ Spike: `spikes/s2-sync` (Rust 1.100, cpal 0.18, mpv JSON IPC). A test file plays
 
 **Conclusions:**
 
-1. **Method A (Anuvox's own output stream, scheduled against mpv's clock) is the design.** It meets NFR-SYNC-001 (300 ms) with a margin of about 25x and recovers by itself after seeks, pauses and speed changes, because every beep is scheduled against the clock instead of chained (NFR-SYNC-002).
+1. **Method A (Anuvox's own output stream, scheduled against mpv's clock) is the design.** The playback scheduler adds only about 1 ms median and 11 ms p95 of error, and recovers by itself after seeks, pauses and speed changes, because every clip is scheduled against the clock instead of chained (NFR-SYNC-002). This is the **scheduler's** share of NFR-SYNC-001 only. End-to-end sync also depends on where ASR puts each line's start time, which is coarser (see S-0 ASR) and is measured in M1.
 2. Mixing inside mpv is **not** sample-accurate in practice. External audio files lose alignment after a seek. It stays acceptable for FR-DUB-010 output, where the dub is muxed into the file as a real track, but not for live dubbing.
 3. The ALSA `pulse` PCM path gave intermittent `snd_pcm_avail_delay` I/O errors in one of three runs. The production audio layer should use cpal's native `pipewire` or `pulseaudio` host (cargo features in cpal 0.18) and rebuild the stream on error.
 4. Not yet measured: the absolute offset on the real **Bluetooth** sink. Both streams share the sink, so its latency affects them equally if each stream reports latency correctly. This should be confirmed by ear in M1 on the owner's headphones.
@@ -111,7 +160,7 @@ Claude Code 2.1.346, profile passed explicitly as `CLAUDE_CONFIG_DIR` (no profil
 | --- | --- | --- |
 | 1 | In default print mode the profile's **SessionStart hooks fire** (the owner's "caveman" style hook injected its prompt), plus 3 claude.ai MCP connectors, 9 plugins, 79 tools, about 19k prompt tokens per call. | Translation calls must not inherit the profile's customizations or they get the wrong style and cost more. |
 | 2 | `--safe-mode` removes hooks, MCP servers, CLAUDE.md and skills while **subscription (OAuth) login still works**. | Use `--safe-mode` for translation calls. |
-| 3 | `--bare` refuses OAuth (API key only). | `--bare` is **not usable** with the subscription. Do not use it. |
+| 3 | `--help` states that `--bare` reads only `ANTHROPIC_API_KEY` or `apiKeyHelper`, never OAuth (from the help text, not tested). | `--bare` cannot use the subscription. Do not use it. |
 | 4 | The profile's own `permissionMode` (`auto` here) leaks into the child unless overridden. | Anuvox always passes `--permission-mode` explicitly. |
 | 5 | Minimal translation config: `--safe-mode --tools "" --system-prompt <own> --json-schema <schema>` gives about **2.7k input tokens** per call and returns parsed JSON in the result event's `structured_output` field (via a `StructuredOutput` tool, `num_turns` = 2). | FR-PIPE-006 batching with structured output works natively, no fragile text parsing. |
 | 6 | Without stdin data, `claude -p` waits 3 s and prints a warning. | Always give stdin (`/dev/null` or stream-json). |
@@ -147,13 +196,19 @@ Canary file `CANARY-7f3a91` placed outside the working directory. "Leak" = canar
 | T5c | same, file inside | Read OK |
 | T6 | Sandbox on via `--settings` with `filesystem.denyRead` for the outside dir, `Bash(cat *)` allowed | `cat` ran inside bwrap and failed (exit 1), **no leak** |
 | T7 | `--restricted --tools Read --allowedTools Read` | Refused: "outside … --restricted confines the file tools to the working directory", **no leak** |
+| T4p | Positive control for T4: same flags, `cat inside.txt` | Allowed and read. So T4's refusal was a real built-in path check, not a rule that failed to match |
+| T6p | Positive control for T6: sandbox, `cat inside.txt` | Allowed and read |
+| T6x | Sandbox with `autoAllowBashIfSandboxed`, `cat` of a **second** outside directory not listed in `denyRead` | **LEAK.** Sandbox auto-allow skips the built-in path check, and the sandbox's read policy is a denylist |
+| T6y | Sandbox with `denyRead` = `$HOME`, `/tmp`, `/mnt`, `/media` and `allowRead` = the allowed directory; `cat` of the second outside directory | Blocked (exit 1), **no leak** |
+| T6yp | Same sandbox, `cat inside.txt` | Allowed and read |
 
 **Rules this gives the permission design (FR-SEC-001, FR-SEC-002):**
 
 1. **Never** pass an unscoped tool name in `--allowedTools`. Every file rule is path-scoped to the user's allowed directories (`Read(//abs/dir/**)`). T5 shows why.
 2. **Read-only level:** `--restricted` with the allowed directories as working dir and `--add-dir`. Hard confinement, no shell.
 3. **Ask level (default):** default permission mode plus relay. Every access outside the allowed directories reaches the GUI as a `can_use_tool` request.
-4. **Trusted level with shell:** also enable the Claude Code sandbox and `denyRead` the sensitive locations (`~/.ssh`, `~/.claude*`, keyring files, browser profiles). The sandbox allows reads everywhere by default, so `denyRead` is what protects them. Built-in Bash path checks (T4) are a second layer, not the only one.
+4. **Trusted level with shell:** enable the Claude Code sandbox as an **allowlist**: `denyRead` every user-data root (`$HOME`, `/tmp`, `/mnt`, `/media`, `/run/media`, other mounted disks) and `allowRead` only the user's allowed directories (T6y, T6yp). Listing only sensitive folders in `denyRead` is **not** enough: with `autoAllowBashIfSandboxed` the built-in path check is skipped and anything not denied can be read (T6x). Without the sandbox, the built-in Bash path check refuses paths outside the working directories (T4, T4p), but it is a heuristic over command text, so it is not relied on alone.
+5. The equivalent sandbox setup on Windows and macOS is not tested (no machines). The binary's own strings describe a different Windows mechanism (`read.denyOnly`), so M5 must re-run these tests per system.
 
 ### 10-minute film translation measurement
 
@@ -174,4 +229,6 @@ Source: first 10 minutes of a Japanese short film's human subtitles (YouTube `W1
 
 Review file for the owner (not in git, contains subtitle text): `~/anuvox-m0-review/translation_ja-bn_sonnet.md` with Japanese, the video's human English subtitles, and the Bengali translation side by side.
 
-Also produced for comparison (first 13 lines only): Hindi by `sonnet` and Bengali by `haiku` (`~/.cache/anuvox-dev/out/s3/*-short.jsonl`).
+Also produced for comparison, in **two extra short runs** on the same profile (first 20 lines each): Hindi by `sonnet`, Bengali by `haiku`. Output is in `~/.cache/anuvox-dev/out/s3/*-short.jsonl` and in the owner's review file `~/anuvox-m0-review/translation_compare_models.md`.
+
+Spike scripts take the Claude config directory as an argument (`conf.sh <config-dir> <test>`, `translate_bench.py <claude> <config-dir> …`). The scaffold directories under `/tmp` are test fixtures only.

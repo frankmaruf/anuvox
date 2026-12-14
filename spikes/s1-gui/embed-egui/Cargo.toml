@@ -1,0 +1,11 @@
+[package]
+name = "embed-egui"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
+libmpv2 = "7"
+image = { version = "0.25", default-features = false, features = ["png"] }
+libmpv2-sys = "4"
+raw-window-handle = "0.6"
