@@ -330,7 +330,7 @@ Spike scripts take the Claude config directory as an argument (`conf.sh <config-
 | A short results file records the numbers | This file |
 | A default engine combination is chosen for each target language | **Proposed below, waiting for the owner's listening verdict** |
 | The targets in section 11 are confirmed or revised | Done below, except the ones only measurable in M1 to M3 |
-| Open questions marked M0 are answered | #1 and #3 need the owner's ear and budget decision. #4 (toolkit) has a recommendation below. #12 (name) is due before M1 |
+| Open questions marked M0 are answered | #4 (toolkit: Slint) and #12 (name: Anuvox) answered by the owner. #1 and #3 still need the owner's ear and budget decision |
 
 **M0 is not closed.** Voice quality and translation quality are the owner's call.
 
@@ -384,8 +384,8 @@ Spike scripts take the Claude config directory as an argument (`conf.sh <config-
 1. **Listen to the voices** (`~/anuvox-m0-review/tts/README.md`, rating table inside) and say which Bengali, Hindi and English voices are acceptable (open question 1). The most important answer of M0.
 2. **Read the translations** (`~/anuvox-m0-review/translation_ja-bn_sonnet.md`, and `translation_compare_models.md` for sonnet against haiku). Is the Bengali natural? Is haiku good enough?
 3. **If no local Bengali voice is good enough:** is a paid voice service acceptable, and up to what monthly cost (open question 3)? No cloud Bengali voice has been evaluated yet, so a yes here leads to a short cloud test, not a ready answer.
-4. **GUI toolkit** (open question 4): Slint (recommended, keeps Rust everywhere) or Qt Quick (best built-in effects, breaks the Rust-only constraint)?
-5. **Name** (open question 12): keep "Anuvox"? Needed before M1.
+4. ~~GUI toolkit~~ **Decided 2026-12-14: Slint** (requirements 8.3), with the gate spike before M2 interface work.
+5. ~~Name~~ **Decided 2026-12-14: Anuvox** is kept.
 6. **English target:** agree to use the two-step path (ASR then Claude) and set FR-PIPE-005 aside? (`~/anuvox-m0-review/asr_direct_vs_twostep_en.md`)
 7. **Optional:** accept the terms of the two gated AI4Bharat models and log in to Hugging Face, so Indic Parler-TTS and IndicF5 can be tested for Bengali.
 

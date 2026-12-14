@@ -5,7 +5,7 @@
 **Platform:** Linux first (developed on Kali, KDE Plasma, Wayland), then Windows and macOS from the same code
 **Language:** Rust
 **Document date:** 2026-12-14
-**Status:** Draft v1.3 (design direction, lessons from the owner's current players, Windows testing), written to be built step by step with Claude Code
+**Status:** Draft v1.3.1 (v1.3 plus the owner's M0 decisions on toolkit and name, 2026-12-14), written to be built step by step with Claude Code. Measurements behind these decisions: `M0-results.md`
 
 Labels used in this document:
 
@@ -66,6 +66,8 @@ The motivating case: the owner is watching a film that is neither in their nativ
 | **Anuvox must be a real daily video player. Dubbing is optional.** | Section 5.0. The app works fully with no AI configured. The desktop player moves earlier in the plan (M2). |
 | **Future-proof for 3 to 5 years, no missing-feature regret.** | Analyst Recommendation: nobody can list every feature that will be wanted in five years, so the answer is structural. Anuvox is built on mpv, which already supports nearly every format and playback feature and keeps being updated. Anuvox exposes mpv's full power through an advanced settings escape hatch (FR-PLAY-030), so a feature Anuvox has no button for is still reachable. Section 5.0 lists what gets a proper UI. |
 | **Windows and macOS builds too.** | Section 8.5 and milestone M7. Every technology choice must be cross-platform from the start. Linux is built and tested first. |
+| **GUI toolkit: Slint** (decided after spike S-1). | Section 8.3. The interface is written in Slint markup with Rust behind it, keeping constraint 12.1 (Rust for all application code). Before M2 interface work, a short follow-up spike must remove a one-off frame drop at file start, check behaviour after seeks, and run the embedded player on the owner's Windows machine. If that fails, Qt Quick is the fallback. |
+| **Name: Anuvox** (kept). | Folder, crate and binary names stay `anuvox`. |
 
 **Important fact behind the speech-processing row:** Claude works with text. It cannot listen to a video's audio and it cannot produce a voice. So "send the video to Claude" is not possible as one step. The default chain is therefore: local speech recognition turns the audio into text, **Claude translates the text**, a local voice engine speaks the translation.
 
@@ -313,14 +315,13 @@ The asynchronous runtime is Tokio. HTTP uses `reqwest` with streaming.
 
 ### 8.3 GUI toolkit (spike S-1)
 
-**Open Question.** Two realistic options:
+**Owner decision (2026-12-14): Slint.** Evidence in `M0-results.md`, section S-1.
 
-| Option | For | Against |
-| --- | --- | --- |
-| Pure Rust GUI with an OpenGL surface (for example egui, iced or Slint) plus libmpv render API | One process, one language, video truly embedded | More work for a polished chat and transcript UI |
-| Tauri 2 (web UI, Rust backend) with mpv in a separate or attached window | Fast to build rich panels, already familiar from the EyeBreak project | Embedding mpv video inside a webview window on Wayland is unreliable |
-
-Recommendation: decide after S-1. The toolkit must be cross-platform (section 8.5) and must be able to draw polished translucent controls over embedded video, since Anuvox is now a daily player and a separate bare mpv window is only an emergency fallback. Because all logic lives in `anuvox-core`, the toolkit choice does not block M1.
+- Slint renders with its femtovg OpenGL renderer. mpv draws each frame into an OpenGL texture through libmpv's render API (`libmpv2-sys`, with `MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME = 0` and the Wayland display passed for zero-copy VA-API), and Slint shows it with `BorrowedOpenGLTextureBuilder`. Proven in the spike: correct Bengali and Devanagari shaping, 4K HEVC with hardware decoding, 60 Hz interface, zero dropped frames in steady playback, ASR on the same GPU without effect on playback.
+- The glass surfaces sample a blurred copy of the video texture, which Anuvox owns, so a proper blur shader is written in the GL step (the spike used a simple downscale blur).
+- **Gate before M2 interface work** (follow-up spike): remove the one-off drop of 4 to 8 frames at file start, check that seeks do not cause the same, and run the embedded player on the owner's Windows machine (libmpv needs OpenGL or Direct3D 11 there).
+- **Fallback:** Qt Quick (it started without drops and has built-in blur effects), at the cost of QML views and a small C++ mpv item, which would break constraint 12.1.
+- Eliminated in S-1: iced (no OpenGL path for mpv), Tauri (a webview cannot host the video surface on Wayland), egui (weak for a designed, animated interface).
 
 ### 8.4 Data and storage
 
@@ -622,7 +623,7 @@ Live streams through delayed playback, speaker-aware voices, background-preservi
 | 1 | Which TTS engine and voice for Bengali, and for Hindi? | M0 |
 | 2 | ~~Cloud default and budget~~ **Answered:** Claude subscription is the default AI, no other paid service by default (section 2.3). | Closed |
 | 3 | ~~Where speech processing runs~~ **Answered:** local by default, paid speech engines only as an optional upgrade (section 2.3). Remaining part: if the local Bengali voice is not good enough, is a paid voice engine acceptable, and up to what monthly cost? | M0 |
-| 4 | GUI toolkit (section 8.3). | After S-1 |
+| 4 | ~~GUI toolkit~~ **Answered:** Slint, with a gate spike before M2 interface work and Qt Quick as fallback (section 8.3). | Closed |
 | 5 | Default when the dub falls behind: wait or keep playing? (Default proposed: wait.) | M2 |
 | 6 | Default level of the original audio under the dub, and should Mixed mode be the default instead of Dub? | M2 |
 | 7 | ~~Claude profile~~ **Answered:** `claude-work-2` now, managed and switchable in settings, nothing hardcoded (FR-CC-004, FR-CC-009). | Closed |
@@ -633,7 +634,7 @@ Live streams through delayed playback, speaker-aware voices, background-preservi
 | 14 | ~~Current players~~ **Answered:** PotPlayer, VLC, MX Player, stock Linux player. Lessons in section 10.3. | Closed |
 | 15 | ~~Style references~~ **Answered:** none, an original design is wanted (section 10.2). Remaining: owner approval of the mockups (FR-UI-004). | M2 |
 | 11 | Moonshot base URL and current model names, from official documentation. | M5 |
-| 12 | Final name. Alternatives if Anuvox is not liked: DubDeck, DubWave. | Before M1 |
+| 12 | ~~Final name~~ **Answered:** Anuvox is kept. | Closed |
 
 ## 16. Traceability
 
