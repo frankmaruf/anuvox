@@ -194,7 +194,7 @@ impl eframe::App for App {
         let pos = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
         painter.text(island.left_bottom() + egui::vec2(26.0, -24.0), egui::Align2::LEFT_BOTTOM, format!("{:02}:{:05.2}   1.00x   Dub • বাংলা", (pos / 60.0) as i32, pos % 60.0), egui::FontId::proportional(18.0), egui::Color32::from_rgb(255, 176, 0));
 
-        if el > 8.0 && !self.shot_sent {
+        if el > 8.0 && !self.shot_sent && self.shot != "-" {
             self.shot_sent = true;
             let out = self.shot.clone();
             let done = self.shot_done.clone();

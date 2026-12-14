@@ -199,11 +199,11 @@ fn main() {
         weak2.upgrade().unwrap().set_timecode(format!("{:02}:{:05.2}   1.00x   Dub • বাংলা", (pos / 60.0) as i32, pos % 60.0).into());
     });
     let weak3 = w.as_weak();
-    slint::Timer::single_shot(std::time::Duration::from_millis(8000), move || {
+    if shot != "-" { slint::Timer::single_shot(std::time::Duration::from_millis(8000), move || {
         if let Ok(s) = weak3.upgrade().unwrap().window().take_snapshot() {
             image::save_buffer(&shot, s.as_bytes(), s.width(), s.height(), image::ColorType::Rgba8).unwrap();
         }
-    });
+    }); }
     let (d3, r3) = (dts.clone(), renders.clone());
     slint::Timer::single_shot(std::time::Duration::from_secs_f64(run_s), move || {
         let mut d = d3.borrow().clone();

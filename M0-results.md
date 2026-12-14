@@ -1,13 +1,13 @@
 # Anuvox M0: Feasibility Spike Results
 
-**Status:** in progress (started 2026-12-14)
+**Status:** measurements done; waiting for the owner's verdicts (see "M0 hand-off" at the end). Started and measured 2026-12-14
 **Requirements:** `anuvox-requirements.md` v1.3, section 13 (M0)
 **Spike code:** `spikes/` (throwaway; measurements below are what is kept)
 
 | Spike | State |
 | --- | --- |
-| S-0 Engine benchmark | ASR measured. Light TTS engines measured for speed. **Waiting for the owner's listening verdict.** Heavy TTS engines (Indic Parler, IndicF5, OmniVoice) not yet tested |
-| S-1 Video embedding and GUI toolkit | Shaping done (4 of 4 pass). Embedding works in egui, Qt Quick and Slint. Formal performance runs in progress |
+| S-0 Engine benchmark | ASR, translation, light voices, OmniVoice (CPU and GPU) measured. **Waiting for the owner's listening verdict.** Indic Parler-TTS and IndicF5 are gated (need the owner's Hugging Face login) |
+| S-1 Video embedding and GUI toolkit | **Done.** Shaping passes in all four toolkits. egui, Qt Quick and Slint embed mpv with zero-copy VA-API; Qt Quick matches plain mpv's frame pacing. Recommendation: Qt Quick (owner decides) |
 | S-2 Audio sync | **Done.** Own output scheduled on mpv's clock: median about 1 ms, p95 about 11 ms |
 | S-3 Claude Code bridge | **Done** (mechanics, permission relay, confinement, 10-minute measurement). Translation quality waits for the owner's review |
 
@@ -80,8 +80,40 @@ Sentences: lines 3 to 13 of the film. Bengali and Hindi are Claude's translation
 
 - **Speed is not a constraint** for any light engine. All are at least 3x faster than real time on CPU, and Piper is about 30x.
 - Voice index facts (from each engine's own index, not memory): Piper has **one** Bengali voice (`bn_BD-google-medium`, Bangladesh) and three Hindi voices. Kokoro has Hindi but **no Bengali**. MMS-TTS has both (licence CC-BY-NC-4.0, acceptable for personal use).
-- **Quality is the open question.** It is judged by the owner's ear: `~/anuvox-m0-review/tts/README.md` and `listen/*.wav`.
-- Heavy candidates with Bengali and Hindi on their model cards, not yet downloaded: **Indic Parler-TTS** (3.75 GB, Apache-2.0), **IndicF5** (1.4 GB, MIT, voice cloning from a reference clip), **OmniVoice** (2.45 GB, 600+ languages, voice design by gender and age). All are PyTorch and CUDA-oriented, so CPU speed is unknown. Hindi-only extras: VoxCPM2, Chatterbox (multilingual).
+- **Quality is the open question.** It is judged by the owner's ear: `~/anuvox-m0-review/tts/README.md` (with a rating table) and `listen/*.wav`.
+- **Round-trip intelligibility proxy** (each voice's audio transcribed back by Whisper turbo, character error rate against the input text; `tts_roundtrip.py`, full list in `~/anuvox-m0-review/tts/roundtrip_cer.txt`):
+
+  | Language | Result |
+  | --- | --- |
+  | English | 0% to 1.4% for every engine |
+  | Hindi | 1% to 4% for OmniVoice (GPU), Piper `rohan`, Kokoro, MMS. 27% to 31% for Piper `priyamvada` and `pratham` and one OmniVoice CPU voice. espeak 13% |
+  | Bengali | Piper 27.5%, MMS 43.6%, OmniVoice 54% to 64%, espeak 100% |
+
+  Caveats: Whisper's Bengali recognition is itself weak, so the absolute Bengali numbers are not meaningful without a baseline on human Bengali speech; the ranking is a hint for the listening test, not a verdict. This proxy measures intelligibility, not naturalness.
+- **whisper.cpp writes invalid UTF-8 for Bengali** in its JSON output (a multi-byte character split across tokens). The app must assemble token bytes before decoding text, or use the library API instead of the JSON output (M1).
+- **OmniVoice** (k2-fsa, 2.45 GB, 646 languages, PyTorch on CPU, 8 threads, voice design mode with no reference audio):
+
+  | Voice (instruct) | Lang | Speed (synthesis / audio) | Worst sentence | Peak RSS |
+  | --- | --- | --- | --- | --- |
+  | female, young adult, moderate pitch | bn | 9.7 | 28.4 s | 2.5 GB |
+  | male, middle-aged, low pitch | bn | 9.6 | 35.7 s | 2.5 GB |
+  | female, young adult | hi | 7.6 | 25.0 s | 2.6 GB |
+  | male, middle-aged | hi | 7.1 | 23.4 s | 2.6 GB |
+  | female / male | en | 5.9 / 6.0 | 16.5 s | 2.6 GB |
+  | female, **fitted to each line's original duration** (`duration=` parameter) | bn / hi | 6.9 / 7.3 | 37.4 s | 2.8 GB |
+
+  On CPU it is **7 to 10 times slower than real time**: a two-hour film would take more than 12 hours to prepare. Too slow even for overnight prepare mode on this machine. Two features matter for the design anyway: **voice design by gender and age** without reference audio (FR-DUB-008), and the **`duration` parameter**, which generates speech to fit a given time slot instead of speeding it up afterwards (FR-DUB-003). A C++/GGML port (`omnivoice.cpp`, MIT, Q8_0 weights 0.9 GB) runs it on the 780M through **Vulkan** (built from source with `glslc` and a local copy of Khronos SPIRV-Headers; script `omnivoice_cpp_bench.py`):
+
+  | Run (one Bengali line, 2.6 s of audio, model loading included) | Wall time |
+  | --- | --- |
+  | omnivoice.cpp, CPU, 32 decoding steps | 30.4 s |
+  | omnivoice.cpp, CPU, 16 steps | 15.7 s |
+  | **omnivoice.cpp, Vulkan, 32 steps** | **4.4 s** |
+  | **omnivoice.cpp, Vulkan, 16 steps** | **2.7 s** |
+
+  Over the 8 test lines per language on Vulkan (32 steps, one process per line), each call takes 4.2 to 5.8 s for 2 to 4 s of audio. The `--srt` mode (all lines in one process, each fitted to its original slot, written as one timeline WAV ready to mux) took 44 s for 33.7 s of speech, **1.3x slower than real time at 32 steps**. With 16 steps and a persistent process (it has a server mode) the estimate is about 1.5x faster than real time. That is **practical for prepare mode** (a two-hour film has well under two hours of speech, so preparation takes a similar time or less) and **borderline for live look-ahead**, which also needs the GPU for ASR. Quality at 16 against 32 steps is for the owner's ear (`bn/omnivoicecpp-steps16-sample.wav`, `…steps32…`).
+- **Indic Parler-TTS** (3.75 GB, Apache-2.0) and **IndicF5** (1.4 GB, MIT, voice cloning from a reference clip) are **gated** on Hugging Face: they need the owner's account to accept their terms. Not tested yet.
+- Hindi-only extras not tested: VoxCPM2, Chatterbox (multilingual).
 - Cloud engines were not measured: no API keys, and the owner's default is local and free.
 
 ---
@@ -131,7 +163,31 @@ Each spike draws a rounded "island" that slides across the video continuously, s
 - egui and Slint: blur made by a chain of linear-filtered downscales of mpv's frame (1/4, 1/8, 1/16, back to 1/8), drawn through a rounded clip. Cheap, but a box-like blur.
 - Qt: built-in `MultiEffect` Gaussian blur on a live `ShaderEffectSource` of the video item, with a rounded mask. Best looking with the least code.
 
-Smoke runs (10 s, 720p AV1 film clip, other CPU load present, so not final): all three keep the UI at the display rate (median 16.7 ms per frame, p95 about 18 ms) with zero-copy VA-API decoding.
+### Playback performance (NFR-PERF-007, NFR-RES-003)
+
+Runner: `spikes/s1-gui/run_embed.sh`. Window 1280×720 logical (1920×1080 pixels at 1.5 scale), 30 s per run, muted (`ao=null`), idle machine, 60 Hz display. Scenarios: the 720p AV1 film clip; a synthetic **4K HEVC** file (3840×2160, 30 fps, 40 Mbit/s); and the 720p clip while **Whisper large-v3-turbo transcribes in a loop on the same GPU** (the real dubbing situation). "UI fps" counts frames after the first second, so 58 means the display's 60 Hz.
+
+| Toolkit | Scenario | UI fps | UI frame ms median / p95 / max | mpv dropped frames | Decoder |
+| --- | --- | --- | --- | --- | --- |
+| plain mpv (`vo=gpu-next`) | 720p film / 4K / 720p + ASR | — | — | **0 / 0 / 0** | vaapi |
+| **Qt Quick** (OpenGL, threaded render loop) | 720p film | 58.1 | 16.7 / 18.1 / 19.2 | **0** | vaapi |
+| Qt Quick | 4K HEVC | 58.9 | 16.7 / 18.2 / 19.7 | **1** | vaapi |
+| Qt Quick | 720p + ASR on GPU | 58.8 | 16.7 / 17.6 / 29.3 | **0** | vaapi |
+| egui (glow) | 720p film | 58.0 | 16.7 / 17.9 / 20.2 | 5 | vaapi |
+| egui | 4K HEVC | 57.7 | 16.7 / 18.1 / 31.7 | 7 | vaapi |
+| egui | 720p + ASR on GPU | 57.9 | 16.7 / 17.7 / 33.5 | 4 | vaapi |
+| Slint (femtovg) | 720p film | 58.0 | 16.7 / 18.3 / 21.1 | 4 | vaapi |
+| Slint | 4K HEVC | 58.0 | 16.7 / 18.1 / 19.4 | 6 | vaapi |
+| Slint | 720p + ASR on GPU | 57.9 | 16.7 / 17.9 / 29.4 | 1 | vaapi |
+
+Findings:
+
+- **4K HEVC plays with hardware decoding in every toolkit**, and the UI stays at 60 Hz.
+- **ASR on the same GPU does not hurt playback** in any toolkit (NFR-RES-003 holds for this load).
+- **Qt Quick matches plain mpv** (0 to 1 dropped frames in 30 s). egui and Slint drop 1 to 7 frames per 30 s (about 0.5%). Likely cause: Qt renders mpv on its own render thread, while the egui and Slint spikes render mpv on the UI thread once per display frame. Rendering mpv on a separate thread with a shared GL context may close the gap in Slint or egui, but that is unproven. Run-to-run variation is a few frames (an earlier egui run scored 0 on the 720p clip).
+- A first round of runs took a screenshot at 8 s. That was the cause of a single 400 to 800 ms stall and 12 to 17 dropped frames in Qt (`grabWindow` re-renders and reads back the whole window). Sampling the drop counter every 5 s showed all drops in that window and none after. The table above is from a second round with screenshots turned off. Lesson for the app: never read back the window during playback (FR-PLAY-020 screenshots should come from mpv's own `screenshot` command).
+- Cold start to first frame (NFR-PERF-006) was not measured in this spike.
+
 
 ## S-2 Audio sync
 
@@ -232,3 +288,82 @@ Review file for the owner (not in git, contains subtitle text): `~/anuvox-m0-rev
 Also produced for comparison, in **two extra short runs** on the same profile (first 20 lines each): Hindi by `sonnet`, Bengali by `haiku`. Output is in `~/.cache/anuvox-dev/out/s3/*-short.jsonl` and in the owner's review file `~/anuvox-m0-review/translation_compare_models.md`.
 
 Spike scripts take the Claude config directory as an argument (`conf.sh <config-dir> <test>`, `translate_bench.py <claude> <config-dir> …`). The scaffold directories under `/tmp` are test fixtures only.
+
+---
+
+## M0 hand-off
+
+### "Done when" checklist (requirements section 13)
+
+| Criterion | State |
+| --- | --- |
+| A short results file records the numbers | This file |
+| A default engine combination is chosen for each target language | **Proposed below, waiting for the owner's listening verdict** |
+| The targets in section 11 are confirmed or revised | Done below, except the ones only measurable in M1 to M3 |
+| Open questions marked M0 are answered | #1 and #3 need the owner's ear and budget decision. #4 (toolkit) has a recommendation below. #12 (name) is due before M1 |
+
+**M0 is not closed.** Voice quality and translation quality are the owner's call.
+
+### Proposed default chain
+
+| Stage | Proposal | Evidence |
+| --- | --- | --- |
+| Voice activity detection | Silero VAD v6.2.0 (whisper.cpp built-in) | S-0 |
+| ASR | whisper.cpp `large-v3-turbo-q5_0` on Vulkan. `small-q5_1` as the CPU-only fallback | 6x to 9x real time on the 780M, 5% to 7% errors on talks |
+| Source text when the media has subtitles | Use them instead of ASR (FR-ASR-005) | ASR misses short film lines and misspells names |
+| Translation | Claude Code bridge, `sonnet`, `--effort low`, persistent process restarted every 10 to 15 minutes of media | 11x real time, under 1% of the five-hour window per 10 minutes of film. `haiku` is an option if the owner finds its output good enough (`translation_compare_models.md`) |
+| TTS English | Kokoro or Piper (owner's ear) | Both fast and clear (round-trip 0%) |
+| TTS Hindi | Kokoro, OmniVoice (GPU) or Piper `rohan` (owner's ear) | All intelligible (round-trip 1% to 3%) |
+| TTS Bengali | **Undecided.** Candidates: Piper `bn_BD-google-medium`, MMS `ben`, OmniVoice (GPU). Indic Parler-TTS and IndicF5 not yet tested (gated) | The tightest constraint, as the requirements predicted |
+| Dub playback | Anuvox's own audio stream scheduled on mpv's clock | S-2: p95 about 11 ms |
+| Dub as a second audio track | Mux the finished track into a copy (FR-DUB-010). OmniVoice's `--srt` mode already produces a timeline WAV | S-0 |
+
+### Section 11 targets
+
+| ID | Target | M0 finding |
+| --- | --- | --- |
+| NFR-PERF-001 | 10 s startup, cloud engines | Not applicable to the default chain (no cloud engines) |
+| NFR-PERF-002 | 30 s startup, local engines | Plausible: first 30 s of audio through ASR in about 5 s, one translation batch in about 6 s, first voice lines in under 1 s (Piper, Kokoro, MMS) or 3 to 5 s (OmniVoice on GPU). Measured end to end in M3 |
+| NFR-PERF-003 | Pipeline at least 1.5x real time | Met by ASR (6x to 9x), translation (11x) and the light voices (3x to 40x). **OmniVoice on the GPU is borderline** (about 1.5x at 16 steps, and it shares the GPU with ASR). With OmniVoice, prepare mode is the safe path |
+| NFR-SYNC-001 | Within 300 ms | The scheduler's share is about 11 ms (p95). The rest depends on line boundaries from ASR, which are coarse (S-0). Measured in M1 |
+| NFR-RES-002 | Under 5 GB, local engines | About 1 GB for ASR plus 0.3 to 0.7 GB for light voices, or about 1 GB for OmniVoice C++ (2.8 GB for the PyTorch version). Fits |
+| NFR-RES-003 | Playback never stuttered by pipeline work | ASR on the same GPU did not affect playback in any toolkit (S-1) |
+| NFR-PERF-007 | No drops plain mpv would not have | Met by Qt Quick (0 to 1 per 30 s). egui and Slint drop about 0.5% of frames in the spike |
+| NFR-PERF-006, NFR-PERF-008 | Cold start, seek latency | Not measured in M0 (M2) |
+
+### GUI toolkit (open question 4)
+
+| | Qt Quick + cxx-qt | Slint | egui |
+| --- | --- | --- | --- |
+| Bengali / Hindi shaping | Pass | Pass | Pass |
+| mpv embedding, zero-copy VA-API | Yes | Yes | Yes |
+| Dropped frames vs plain mpv | **Same as mpv** | About 0.5% more | About 0.5% more |
+| Blurred glass over video | Built in (`MultiEffect`), best looking | Custom GL code (Anuvox owns the video texture, so a proper blur shader is possible) | Custom GL code |
+| Animation and polish | Mature (states, transitions, shaders) | Good (declarative, built-in animations) | Manual (immediate mode) |
+| Language for the UI | QML plus a small C++ mpv item, Rust behind it through cxx-qt | `.slint` markup plus Rust, one toolchain | Rust only |
+| Windows and macOS | Qt must be bundled (tens of MB), mature platform integration | Simple Rust build, smaller bundle | Simple Rust build |
+| Proven with mpv elsewhere | Yes (mpv's own example, many players) | Not widely | Some hobby projects |
+
+**Recommendation: Qt Quick, with Rust for everything except the QML views and a small C++ mpv item.** It is the only candidate that matched plain mpv's frame pacing, it has the best glass effect for the "Quiet Cinema" design, and its mpv integration is proven. This bends the "Rust for all application code" constraint in the same way the requirements already allow a web layer for Tauri. **If the owner prefers pure Rust,** Slint is the second choice, with one more spike first: render mpv on its own thread into a shared texture and check that the extra drops disappear. egui is not recommended for a designed, animated interface.
+
+### Decisions needed from the owner
+
+1. **Listen to the voices** (`~/anuvox-m0-review/tts/README.md`, rating table inside) and say which Bengali, Hindi and English voices are acceptable (open question 1). The most important answer of M0.
+2. **Read the translations** (`~/anuvox-m0-review/translation_ja-bn_sonnet.md`, and `translation_compare_models.md` for sonnet against haiku). Is the Bengali natural? Is haiku good enough?
+3. **If no local Bengali voice is good enough:** is a paid voice service acceptable, and up to what monthly cost (open question 3)?
+4. **GUI toolkit** (open question 4): Qt Quick (recommended) or Slint?
+5. **Name** (open question 12): keep "Anuvox"? Needed before M1.
+6. **Optional:** accept the terms of the two gated AI4Bharat models and log in to Hugging Face, so Indic Parler-TTS and IndicF5 can be tested for Bengali.
+
+### Proposed changes for requirements v1.4
+
+- FR-ASR-005 (use the media's own subtitles as source text) from S to **M**.
+- Claude Code bridge (9.3): translation calls use `--safe-mode`, `--tools ""`, an own `--system-prompt` and `--json-schema`; the permission mode is always passed explicitly; `--bare` is never used; permission relay uses `--permission-prompts host --permission-prompt-tool stdio` (not listed in `--help`); the translation process restarts every 10 to 15 minutes of media with a carried-over glossary.
+- Permissions (9.4): only path-scoped allow rules; the shell runs only inside the Claude Code sandbox configured as a read allowlist (S-3 rules 1 to 5); re-test on Windows and macOS in M5.
+- FR-SRC-004: also detect a JavaScript runtime for yt-dlp (deno or node).
+- 8.2: the dub audio path is Anuvox's own output stream scheduled on mpv's clock (S-2). Mixing inside mpv is used only for export.
+- 8.2 and 8.3: libmpv's render API is OpenGL only on Linux and macOS (D3D11 on Windows). Render with `BLOCK_FOR_TARGET_TIME = 0`, pass the Wayland display, render through `libmpv2-sys`; never read back the window during playback.
+- 8.5 audio: use cpal's native PipeWire or PulseAudio host, not ALSA's `pulse` device; rebuild the stream on error.
+- FR-DUB-003: add "generate to the slot length" (OmniVoice `duration`) as a first fitting option where the engine supports it.
+- 3.1 machine table: Rust 1.100.1, libmpv 2.6.0, glslc installed.
+- Section 11: split NFR-SYNC-001 into a scheduler budget (under 20 ms) and a line-boundary budget (rest of the 300 ms, measured in M1).

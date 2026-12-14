@@ -27,7 +27,7 @@ PY
   kill $pid; wait $pid 2>/dev/null
 }
 run_tk(){ # toolkit label media
-  local shot="$OUT/$1-$2.png"
+  local shot="${SHOT:-$OUT/$1-$2.png}"
   case $1 in
     egui) $T/release/embed-egui "$3" "$SECS" "$shot" "$2" >> "$R" 2>/dev/null;;
     slint) $T/release/embed-slint "$3" "$SECS" "$shot" "$2" >> "$R" 2>/dev/null;;
@@ -36,12 +36,12 @@ run_tk(){ # toolkit label media
   esac
   sleep 2
 }
-for tk in mpv egui qt slint; do
+for tk in ${TOOLKITS:-mpv egui qt slint}; do
   run_tk $tk film720 "$FILM"
   run_tk $tk uhd-hevc "$UHD"
   asr_loop & AP=$!; sleep 3
   run_tk $tk film720+asr "$FILM"
-  kill $AP; pkill -f 'whisper-cli -m .*talk_ja' ; wait $AP 2>/dev/null
+  kill $AP; wait $AP 2>/dev/null; pkill -x whisper-cli
   sleep 2
 done
 echo done

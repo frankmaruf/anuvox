@@ -38,6 +38,7 @@ class MpvObject : public QQuickFramebufferObject {
 public:
     mpv_handle *mpv;
     int renders = 0;
+    mpv_render_context *rc = nullptr;
     MpvObject(QQuickItem *parent = nullptr) : QQuickFramebufferObject(parent) {
         mpv = mpv_create();
         mpv_set_option_string(mpv, "vo", "libmpv");
@@ -78,6 +79,7 @@ QOpenGLFramebufferObject *MpvRenderer::createFramebufferObject(const QSize &size
         p.push_back({MPV_RENDER_PARAM_INVALID, nullptr});
         if (mpv_render_context_create(&rc, obj->mpv, p.data()) < 0) qFatal("mpv_render_context_create failed");
         mpv_render_context_set_update_callback(rc, on_update, obj);
+        obj->rc = rc;
         fprintf(stderr, "wayland display: %s\n", wl ? "yes" : "no");
         QMetaObject::invokeMethod(obj, "startPending", Qt::QueuedConnection);
     }
@@ -117,9 +119,14 @@ int main(int argc, char **argv) {
         qint64 now = clock.nsecsElapsed();
         if (now > 1'000'000'000LL) dts.push_back((now - last) / 1e6);
         last = now;
-        if (video) { /* report swaps to mpv for timing */ }
+        if (video && video->rc) mpv_render_context_report_swap(video->rc);
     }, Qt::DirectConnection);
-    QTimer::singleShot(8000, win, [&]() { win->grabWindow().save(shot); });
+    if (shot != "-") QTimer::singleShot(8000, win, [&]() { win->grabWindow().save(shot); });
+    auto *sampler = new QTimer(win);
+    QObject::connect(sampler, &QTimer::timeout, win, [&]() {
+        fprintf(stderr, "t=%.0fs drops=%lld\n", clock.elapsed() / 1000.0, (long long)video->prop("frame-drop-count"));
+    });
+    sampler->start(5000);
     QTimer::singleShot(int(run_s * 1000), win, [&]() {
         std::vector<double> d = dts; std::sort(d.begin(), d.end());
         size_t n = std::max<size_t>(d.size(), 1);
