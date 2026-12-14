@@ -204,6 +204,11 @@ fn main() {
             image::save_buffer(&shot, s.as_bytes(), s.width(), s.height(), image::ColorType::Rgba8).unwrap();
         }
     }); }
+    let sampler = slint::Timer::default();
+    let t_start = Instant::now();
+    sampler.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(5), move || {
+        eprintln!("t={:.0}s drops={}", t_start.elapsed().as_secs_f64(), mpv.get_property::<i64>("frame-drop-count").unwrap_or(-1));
+    });
     let (d3, r3) = (dts.clone(), renders.clone());
     slint::Timer::single_shot(std::time::Duration::from_secs_f64(run_s), move || {
         let mut d = d3.borrow().clone();

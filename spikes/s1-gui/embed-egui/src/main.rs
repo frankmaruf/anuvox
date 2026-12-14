@@ -104,6 +104,7 @@ struct App {
     shot_done: Arc<AtomicBool>,
     shot_sent: bool,
     mpv_renders: u32,
+    next_sample: f32,
 }
 
 impl App {
@@ -205,6 +206,10 @@ impl eframe::App for App {
                 done.store(true, Ordering::SeqCst);
             })));
         }
+        if el >= self.next_sample {
+            eprintln!("t={:.0}s drops={}", el, self.mpv.get_property::<i64>("frame-drop-count").unwrap_or(-1));
+            self.next_sample += 5.0;
+        }
         if el > self.run_s {
             self.report();
             std::process::exit(0);
@@ -287,6 +292,7 @@ fn main() -> eframe::Result {
             shot_done: Arc::new(AtomicBool::new(false)),
             shot_sent: false,
             mpv_renders: 0,
+            next_sample: 5.0,
         }))
     }))
 }

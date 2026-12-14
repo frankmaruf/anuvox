@@ -29,19 +29,22 @@ PY
 run_tk(){ # toolkit label media
   local shot="${SHOT:-$OUT/$1-$2.png}"
   case $1 in
-    egui) $T/release/embed-egui "$3" "$SECS" "$shot" "$2" >> "$R" 2>/dev/null;;
-    slint) $T/release/embed-slint "$3" "$SECS" "$shot" "$2" >> "$R" 2>/dev/null;;
-    qt) $T/qt/embed-qt "$HERE/embed-qt/main.qml" "$3" "$SECS" "$shot" "$2" >> "$R" 2>/dev/null;;
+    egui) $T/release/embed-egui "$3" "$SECS" "$shot" "$2" >> "$R" 2>"$OUT/$1-$2.samples";;
+    slint) $T/release/embed-slint "$3" "$SECS" "$shot" "$2" >> "$R" 2>"$OUT/$1-$2.samples";;
+    qt) $T/qt/embed-qt "$HERE/embed-qt/main.qml" "$3" "$SECS" "$shot" "$2" >> "$R" 2>"$OUT/$1-$2.samples";;
     mpv) mpv_baseline "$2" "$3";;
   esac
   sleep 2
 }
+for rep in $(seq ${REPS:-1}); do
 for tk in ${TOOLKITS:-mpv egui qt slint}; do
-  run_tk $tk film720 "$FILM"
-  run_tk $tk uhd-hevc "$UHD"
+  run_tk $tk film720-r$rep "$FILM"
+  run_tk $tk uhd-hevc-r$rep "$UHD"
+  [ "${SKIP_ASR:-}" = 1 ] && continue
   asr_loop & AP=$!; sleep 3
-  run_tk $tk film720+asr "$FILM"
+  run_tk $tk film720+asr-r$rep "$FILM"
   kill $AP; wait $AP 2>/dev/null; pkill -x whisper-cli
   sleep 2
+done
 done
 echo done

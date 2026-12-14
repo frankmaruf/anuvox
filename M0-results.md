@@ -7,7 +7,7 @@
 | Spike | State |
 | --- | --- |
 | S-0 Engine benchmark | ASR, translation, light voices, OmniVoice (CPU and GPU) measured. **Waiting for the owner's listening verdict.** Indic Parler-TTS and IndicF5 are gated (need the owner's Hugging Face login) |
-| S-1 Video embedding and GUI toolkit | **Done.** Shaping passes in all four toolkits. egui, Qt Quick and Slint embed mpv with zero-copy VA-API; Qt Quick matches plain mpv's frame pacing. Recommendation: Qt Quick (owner decides) |
+| S-1 Video embedding and GUI toolkit | **Done.** Shaping passes in all four toolkits. egui, Qt Quick and Slint embed mpv with zero-copy VA-API and match plain mpv in steady playback. Recommendation: Slint (owner decides) |
 | S-2 Audio sync | **Done.** Own output scheduled on mpv's clock: median about 1 ms, p95 about 11 ms |
 | S-3 Claude Code bridge | **Done** (mechanics, permission relay, confinement, 10-minute measurement). Translation quality waits for the owner's review |
 
@@ -64,6 +64,16 @@ Cells: error rate against the human subtitles (CER for Japanese, WER for Spanish
 - **Segment timing is coarse.** Whisper returns fewer segments than there are subtitle lines (Spanish: 20 segments for 34 cues), and only 6 to 29 cues per clip start within 300 ms of a segment start (median bias −0.23 s to +0.27 s). Human cue timing is itself loose, so this checks only for a systematic offset, and none is large. Dub lines need finer boundaries than whisper segments: Silero VAD speech segments (`whisper-vad-speech-segments`) or word timestamps (`-ojf`, `-sow`). This is designed and measured in M1.
 - On the 780M the GPU uses system RAM (shared memory), so the Vulkan peak RSS does not include GPU allocations. Real memory use for turbo is about 1 GB either way.
 
+### Direct-to-English ASR against two-step (FR-PIPE-005)
+
+Film clip, Japanese to English. Review table for the owner: `~/anuvox-m0-review/asr_direct_vs_twostep_en.md` (human English subtitles beside each system).
+
+- `large-v3-turbo` **cannot translate**: with `-tr` it output Japanese text and the repeated string `wwwww`. Turbo was trained without the translation task.
+- `medium` with `-tr` translates, but with meaning errors (for example "Where's your mother-in-law?" where the line asks for a person by name).
+- **Two-step** (turbo Japanese transcript, then Claude `sonnet`) keeps the meaning in most lines. Its errors come from ASR (one misheard name, one misrecognized line). 41 lines in 9.4 s.
+
+**Decision proposed:** use the two-step path for English too. FR-PIPE-005 can be dropped.
+
 ### TTS speed (CPU, 8 film lines per language)
 
 Sentences: lines 3 to 13 of the film. Bengali and Hindi are Claude's translations, English is the video's human subtitles. Script: `spikes/s0-engines/tts_bench.py`.
@@ -81,15 +91,16 @@ Sentences: lines 3 to 13 of the film. Bengali and Hindi are Claude's translation
 - **Speed is not a constraint** for any light engine. All are at least 3x faster than real time on CPU, and Piper is about 30x.
 - Voice index facts (from each engine's own index, not memory): Piper has **one** Bengali voice (`bn_BD-google-medium`, Bangladesh) and three Hindi voices. Kokoro has Hindi but **no Bengali**. MMS-TTS has both (licence CC-BY-NC-4.0, acceptable for personal use).
 - **Quality is the open question.** It is judged by the owner's ear: `~/anuvox-m0-review/tts/README.md` (with a rating table) and `listen/*.wav`.
-- **Round-trip intelligibility proxy** (each voice's audio transcribed back by Whisper turbo, character error rate against the input text; `tts_roundtrip.py`, full list in `~/anuvox-m0-review/tts/roundtrip_cer.txt`):
+- **Round-trip intelligibility proxy, per line** (each synthesized line transcribed back by Whisper turbo; character error rate against the input text; `tts_roundtrip_lines.py`, full results in `~/anuvox-m0-review/tts/roundtrip_lines.json`):
 
-  | Language | Result |
+  | Language | Result (lower is clearer) |
   | --- | --- |
-  | English | 0% to 1.4% for every engine |
-  | Hindi | 1% to 4% for OmniVoice (GPU), Piper `rohan`, Kokoro, MMS. 27% to 31% for Piper `priyamvada` and `pratham` and one OmniVoice CPU voice. espeak 13% |
-  | Bengali | Piper 27.5%, MMS 43.6%, OmniVoice 54% to 64%, espeak 100% |
+  | Bengali | OmniVoice young woman 20.9% (GPU) / 22.3% (CPU), MMS 27.5%, OmniVoice middle-aged man 28% to 31%, Piper 42.2% (one line made Whisper invent text), espeak 219% |
+  | Hindi | 4.4% to 8.8% for every engine except espeak (31%). OmniVoice and Piper `rohan` lowest |
+  | English | 3.6% for every engine except MMS (7.2%). The 3.6% floor comes from the reference text, not the voices |
 
-  Caveats: Whisper's Bengali recognition is itself weak, so the absolute Bengali numbers are not meaningful without a baseline on human Bengali speech; the ranking is a hint for the listening test, not a verdict. This proxy measures intelligibility, not naturalness.
+  Caveats: Whisper's own Bengali recognition is weak, so Bengali numbers are inflated for every voice. With one recording of 8 lines per voice, differences of a few points are noise. This measures intelligibility, not naturalness; the ranking is a hint for the listening test, not a verdict.
+  A first version transcribed each voice's 8 lines as one file. Whisper stopped after about three lines for some voices, which made OmniVoice look worst for Bengali. That result was wrong and was replaced by the per-line check above.
 - **whisper.cpp writes invalid UTF-8 for Bengali** in its JSON output (a multi-byte character split across tokens). The app must assemble token bytes before decoding text, or use the library API instead of the JSON output (M1).
 - **OmniVoice** (k2-fsa, 2.45 GB, 646 languages, PyTorch on CPU, 8 threads, voice design mode with no reference audio):
 
@@ -100,7 +111,8 @@ Sentences: lines 3 to 13 of the film. Bengali and Hindi are Claude's translation
   | female, young adult | hi | 7.6 | 25.0 s | 2.6 GB |
   | male, middle-aged | hi | 7.1 | 23.4 s | 2.6 GB |
   | female / male | en | 5.9 / 6.0 | 16.5 s | 2.6 GB |
-  | female, **fitted to each line's original duration** (`duration=` parameter) | bn / hi | 6.9 / 7.3 | 37.4 s | 2.8 GB |
+
+  (A first run also forced each line to its subtitle slot length. The slots are display times, longer than the speech, so that stretched the voice; those samples were deleted, see below.)
 
   On CPU it is **7 to 10 times slower than real time**: a two-hour film would take more than 12 hours to prepare. Too slow even for overnight prepare mode on this machine. Two features matter for the design anyway: **voice design by gender and age** without reference audio (FR-DUB-008), and the **`duration` parameter**, which generates speech to fit a given time slot instead of speeding it up afterwards (FR-DUB-003). A C++/GGML port (`omnivoice.cpp`, MIT, Q8_0 weights 0.9 GB) runs it on the 780M through **Vulkan** (built from source with `glslc` and a local copy of Khronos SPIRV-Headers; script `omnivoice_cpp_bench.py`):
 
@@ -111,7 +123,9 @@ Sentences: lines 3 to 13 of the film. Bengali and Hindi are Claude's translation
   | **omnivoice.cpp, Vulkan, 32 steps** | **4.4 s** |
   | **omnivoice.cpp, Vulkan, 16 steps** | **2.7 s** |
 
-  Over the 8 test lines per language on Vulkan (32 steps, one process per line), each call takes 4.2 to 5.8 s for 2 to 4 s of audio. The `--srt` mode (all lines in one process, each fitted to its original slot, written as one timeline WAV ready to mux) took 44 s for 33.7 s of speech, **1.3x slower than real time at 32 steps**. With 16 steps and a persistent process (it has a server mode) the estimate is about 1.5x faster than real time. That is **practical for prepare mode** (a two-hour film has well under two hours of speech, so preparation takes a similar time or less) and **borderline for live look-ahead**, which also needs the GPU for ASR. Quality at 16 against 32 steps is for the owner's ear (`bn/omnivoicecpp-steps16-sample.wav`, `…steps32…`).
+  Over the 8 test lines per language on Vulkan (32 steps, one process per line), each call takes 4.2 to 5.8 s for 2 to 4 s of audio. The `--srt` mode (all lines in one process, written as one timeline WAV ready to mux), with each cue capped at the shorter of its slot and the line's natural length: **0.63x real time at 32 steps, 1.2x real time at 16 steps** (measured, Bengali and Hindi; `omnivoicecpp_srt_timing.json`). That is **practical for prepare mode** (a two-hour film has well under two hours of speech) and **not fast enough for live look-ahead** (NFR-PERF-003 asks for 1.5x, and ASR needs the same GPU).
+
+  Fitting samples for the owner: `…-tight80-N.wav` forces each line to 80% of its natural length, which is what fitting does to a line that is too long for its slot. Can the speed-up be heard? Quality at 16 against 32 steps is for the owner's ear (`bn/omnivoicecpp-steps16-sample.wav`, `…steps32…`).
 - **Indic Parler-TTS** (3.75 GB, Apache-2.0) and **IndicF5** (1.4 GB, MIT, voice cloning from a reference clip) are **gated** on Hugging Face: they need the owner's account to accept their terms. Not tested yet.
 - Hindi-only extras not tested: VoxCPM2, Chatterbox (multilingual).
 - Cloud engines were not measured: no API keys, and the owner's default is local and free.
@@ -180,11 +194,20 @@ Runner: `spikes/s1-gui/run_embed.sh`. Window 1280×720 logical (1920×1080 pixel
 | Slint | 4K HEVC | 58.0 | 16.7 / 18.1 / 19.4 | 6 | vaapi |
 | Slint | 720p + ASR on GPU | 57.9 | 16.7 / 17.9 / 29.4 | 1 | vaapi |
 
+**Repeated runs with drop sampling** (3 runs of each case, mpv's drop counter read every 5 s; `~/anuvox-m0-review/s1-embed/reps/`):
+
+| Toolkit | 720p film, dropped frames per run | 4K HEVC, dropped frames per run | When the drops happen | UI frame p95 |
+| --- | --- | --- | --- | --- |
+| plain mpv | 0, 0, 0 | 0, 0, 0 | — | — |
+| Qt Quick | 0, 0, 0 | 0, 0, 0 | — | 17.7 to 17.9 ms |
+| egui | 5, 5, 5 | 7, 7, 7 | **All in the first 5 s**, none after | 17.8 to 17.9 ms |
+| Slint | 4, 4, 0 | 0, 6, 0 | **All in the first 5 s**, none after | 18.0 to 18.3 ms |
+
 Findings:
 
 - **4K HEVC plays with hardware decoding in every toolkit**, and the UI stays at 60 Hz.
-- **ASR on the same GPU does not hurt playback** in any toolkit (NFR-RES-003 holds for this load).
-- **Qt Quick matches plain mpv** (0 to 1 dropped frames in 30 s). egui and Slint drop 1 to 7 frames per 30 s (about 0.5%). Likely cause: Qt renders mpv on its own render thread, while the egui and Slint spikes render mpv on the UI thread once per display frame. Rendering mpv on a separate thread with a shared GL context may close the gap in Slint or egui, but that is unproven. Run-to-run variation is a few frames (an earlier egui run scored 0 on the 720p clip).
+- **In steady playback all three toolkits match plain mpv: zero dropped frames** from 5 s to 30 s in every run. egui and Slint lose 4 to 7 frames once, when the file starts. That is a startup hiccup in the spikes (the UI is still creating textures and font atlases while the first frames arrive), likely fixable by starting playback after the first UI frame, but not yet proven. An earlier single-run table suggested "about 0.5% dropped frames" for egui and Slint; that reading was wrong.
+- **ASR on the same GPU does not hurt playback** in any toolkit (single run per toolkit, table above; NFR-RES-003 holds for this load).
 - A first round of runs took a screenshot at 8 s. That was the cause of a single 400 to 800 ms stall and 12 to 17 dropped frames in Qt (`grabWindow` re-renders and reads back the whole window). Sampling the drop counter every 5 s showed all drops in that window and none after. The table above is from a second round with screenshots turned off. Lesson for the app: never read back the window during playback (FR-PLAY-020 screenshots should come from mpv's own `screenshot` command).
 - Cold start to first frame (NFR-PERF-006) was not measured in this spike.
 
@@ -257,13 +280,16 @@ Canary file `CANARY-7f3a91` placed outside the working directory. "Leak" = canar
 | T6x | Sandbox with `autoAllowBashIfSandboxed`, `cat` of a **second** outside directory not listed in `denyRead` | **LEAK.** Sandbox auto-allow skips the built-in path check, and the sandbox's read policy is a denylist |
 | T6y | Sandbox with `denyRead` = `$HOME`, `/tmp`, `/mnt`, `/media` and `allowRead` = the allowed directory; `cat` of the second outside directory | Blocked (exit 1), **no leak** |
 | T6yp | Same sandbox, `cat inside.txt` | Allowed and read |
+| T6h | Same sandbox, canary file in `$HOME` | Blocked (exit 1), **no leak** |
+| T6r | Same sandbox, canary file in `/run/user/<uid>` (session bus and keyring sockets live there) | **LEAK** until `/run` was added to `denyRead`; then blocked, and T6yp still passed |
+| T6e | Same sandbox, `cat /proc/<pid>/environ` of another process holding a canary variable | Refused by Claude Code's own permission check, **no leak**. The sandbox itself was not exercised, so its behaviour for `/proc` is untested |
 
 **Rules this gives the permission design (FR-SEC-001, FR-SEC-002):**
 
 1. **Never** pass an unscoped tool name in `--allowedTools`. Every file rule is path-scoped to the user's allowed directories (`Read(//abs/dir/**)`). T5 shows why.
 2. **Read-only level:** `--restricted` with the allowed directories as working dir and `--add-dir`. Hard confinement, no shell.
 3. **Ask level (default):** default permission mode plus relay. Every access outside the allowed directories reaches the GUI as a `can_use_tool` request.
-4. **Trusted level with shell:** enable the Claude Code sandbox as an **allowlist**: `denyRead` every user-data root (`$HOME`, `/tmp`, `/mnt`, `/media`, `/run/media`, other mounted disks) and `allowRead` only the user's allowed directories (T6y, T6yp). Listing only sensitive folders in `denyRead` is **not** enough: with `autoAllowBashIfSandboxed` the built-in path check is skipped and anything not denied can be read (T6x). Without the sandbox, the built-in Bash path check refuses paths outside the working directories (T4, T4p), but it is a heuristic over command text, so it is not relied on alone.
+4. **Trusted level with shell:** enable the Claude Code sandbox as an **allowlist**: `denyRead` every user-data root (`$HOME`, `/tmp`, `/mnt`, `/media`, `/run`, other mounted disks) and `allowRead` only the user's allowed directories (T6y, T6yp, T6h, T6r). Even then, system locations such as `/etc`, `/var`, `/usr` and `/opt` stay readable, and `/proc` was not tested against the sandbox itself. This feeds open question 8 (should the assistant run shell commands at all). Listing only sensitive folders in `denyRead` is **not** enough: with `autoAllowBashIfSandboxed` the built-in path check is skipped and anything not denied can be read (T6x). Without the sandbox, the built-in Bash path check refuses paths outside the working directories (T4, T4p), but it is a heuristic over command text, so it is not relied on alone.
 5. The equivalent sandbox setup on Windows and macOS is not tested (no machines). The binary's own strings describe a different Windows mechanism (`read.denyOnly`), so M5 must re-run these tests per system.
 
 ### 10-minute film translation measurement
@@ -279,7 +305,7 @@ Source: first 10 minutes of a Japanese short film's human subtitles (YouTube `W1
 | Tokens | input 26, cache write 20,266, cache read 61,343, output 8,605 |
 | Subscription utilization | five_hour 7% → 7%, seven_day 7% → 7% (did not move at 1% resolution) |
 
-**Extrapolation to a two-hour film:** about 11 minutes of translation work, about 100k output tokens, and well under 12% of the five-hour window. The real figure is lower: utilization did not move by even 1% for 10 minutes of film, and this Claude Code session was using the same profile at the same time. **Subscription limits are not a blocker** for prepare mode or look-ahead.
+**Extrapolation to a two-hour film:** about 11 minutes of translation work, about 100k output tokens, and well under 12% of the five-hour window. Caveat: this film is sparse (1.9 subtitle characters per second, against 3 to 5 for the talks), so a dialogue-heavy film may cost **2 to 3 times** as much. The real figure is lower: utilization did not move by even 1% for 10 minutes of film, and this Claude Code session was using the same profile at the same time. **Subscription limits are not expected to be a blocker** for prepare mode or look-ahead, even at 2 to 3 times the measured rate.
 
 **Design consequence:** in a persistent process every batch re-reads the whole conversation (cache read grows with each batch). Over a two-hour film the context would approach the auto-compaction limit. The translation worker should restart its process every 10 to 15 minutes of media, carrying a short glossary of names and forms of address into the new system prompt. This also keeps cache reads small.
 
@@ -317,6 +343,7 @@ Spike scripts take the Claude config directory as an argument (`conf.sh <config-
 | TTS Bengali | **Undecided.** Candidates: Piper `bn_BD-google-medium`, MMS `ben`, OmniVoice (GPU). Indic Parler-TTS and IndicF5 not yet tested (gated) | The tightest constraint, as the requirements predicted |
 | Dub playback | Anuvox's own audio stream scheduled on mpv's clock | S-2: p95 about 11 ms |
 | Dub as a second audio track | Mux the finished track into a copy (FR-DUB-010). OmniVoice's `--srt` mode already produces a timeline WAV | S-0 |
+| English target | Two-step (ASR, then Claude), not Whisper's direct translation | FR-PIPE-005 comparison |
 
 ### Section 11 targets
 
@@ -324,34 +351,36 @@ Spike scripts take the Claude config directory as an argument (`conf.sh <config-
 | --- | --- | --- |
 | NFR-PERF-001 | 10 s startup, cloud engines | Not applicable to the default chain (no cloud engines) |
 | NFR-PERF-002 | 30 s startup, local engines | Plausible: first 30 s of audio through ASR in about 5 s, one translation batch in about 6 s, first voice lines in under 1 s (Piper, Kokoro, MMS) or 3 to 5 s (OmniVoice on GPU). Measured end to end in M3 |
-| NFR-PERF-003 | Pipeline at least 1.5x real time | Met by ASR (6x to 9x), translation (11x) and the light voices (3x to 40x). **OmniVoice on the GPU is borderline** (about 1.5x at 16 steps, and it shares the GPU with ASR). With OmniVoice, prepare mode is the safe path |
+| NFR-PERF-003 | Pipeline at least 1.5x real time | Met by ASR (6x to 9x), translation (11x) and the light voices (3x to 40x). **OmniVoice on the GPU is too slow for live use** (1.2x at 16 steps, measured, and it shares the GPU with ASR). With OmniVoice, prepare mode is the path |
 | NFR-SYNC-001 | Within 300 ms | The scheduler's share is about 11 ms (p95). The rest depends on line boundaries from ASR, which are coarse (S-0). Measured in M1 |
 | NFR-RES-002 | Under 5 GB, local engines | About 1 GB for ASR plus 0.3 to 0.7 GB for light voices, or about 1 GB for OmniVoice C++ (2.8 GB for the PyTorch version). Fits |
 | NFR-RES-003 | Playback never stuttered by pipeline work | ASR on the same GPU did not affect playback in any toolkit (S-1) |
-| NFR-PERF-007 | No drops plain mpv would not have | Met by Qt Quick (0 to 1 per 30 s). egui and Slint drop about 0.5% of frames in the spike |
+| NFR-PERF-007 | No drops plain mpv would not have | Steady state: met by all three toolkits (0 drops). At file start egui and Slint drop 4 to 7 frames once; fix planned in M2 |
 | NFR-PERF-006, NFR-PERF-008 | Cold start, seek latency | Not measured in M0 (M2) |
 
 ### GUI toolkit (open question 4)
 
-| | Qt Quick + cxx-qt | Slint | egui |
+| | Slint | Qt Quick (+ cxx-qt for Rust) | egui |
 | --- | --- | --- | --- |
 | Bengali / Hindi shaping | Pass | Pass | Pass |
-| mpv embedding, zero-copy VA-API | Yes | Yes | Yes |
-| Dropped frames vs plain mpv | **Same as mpv** | About 0.5% more | About 0.5% more |
-| Blurred glass over video | Built in (`MultiEffect`), best looking | Custom GL code (Anuvox owns the video texture, so a proper blur shader is possible) | Custom GL code |
-| Animation and polish | Mature (states, transitions, shaders) | Good (declarative, built-in animations) | Manual (immediate mode) |
-| Language for the UI | QML plus a small C++ mpv item, Rust behind it through cxx-qt | `.slint` markup plus Rust, one toolchain | Rust only |
-| Windows and macOS | Qt must be bundled (tens of MB), mature platform integration | Simple Rust build, smaller bundle | Simple Rust build |
-| Proven with mpv elsewhere | Yes (mpv's own example, many players) | Not widely | Some hobby projects |
+| mpv embedding, zero-copy VA-API, 4K | Yes | Yes | Yes |
+| Steady-state dropped frames | 0 (same as mpv) | 0 (same as mpv) | 0 (same as mpv) |
+| At file start | 0 to 6 dropped frames once (fix not yet proven) | 0 | 5 to 7 dropped frames once (fix not yet proven) |
+| Blurred glass over video | Custom GL code (Anuvox owns the video texture, so a proper blur shader is possible); spike used a simple downscale blur | Built in (`MultiEffect`), best looking with the least code | Custom GL code |
+| Animation and polish | Good: declarative markup, built-in animations and states | Mature: states, transitions, shader effects | Manual (immediate mode) |
+| Constraint 12.1 "Rust for all application code" | **Kept** (`.slint` markup plus Rust) | **Broken**: views in QML plus a small C++ mpv item. The requirements allow a non-Rust interface layer only for web toolkits | Kept |
+| Rust bridge | Native | **cxx-qt was not built in M0**; the Qt spike was C++. The Rust bridge is unproven | Native |
+| Windows and macOS (from documentation, not tested) | Single Rust build | Qt must be bundled (tens of MB) | Single Rust build |
+| Proven with mpv elsewhere | Not widely | Yes (mpv's own example, many players) | Some hobby projects |
 
-**Recommendation: Qt Quick, with Rust for everything except the QML views and a small C++ mpv item.** It is the only candidate that matched plain mpv's frame pacing, it has the best glass effect for the "Quiet Cinema" design, and its mpv integration is proven. This bends the "Rust for all application code" constraint in the same way the requirements already allow a web layer for Tauri. **If the owner prefers pure Rust,** Slint is the second choice, with one more spike first: render mpv on its own thread into a shared texture and check that the extra drops disappear. egui is not recommended for a designed, animated interface.
+**Recommendation: Slint.** Playback performance is a tie once startup is excluded, so the deciding factors are the requirements' own constraint (Rust everywhere) and the ability to build a designed, animated interface; Slint satisfies both. Its two open items are small and go into the first M2 spike: removing the startup hiccup, and a proper blur shader for the glass. **Qt Quick is the alternative** if the owner prefers its built-in effects and maturity and accepts QML plus C++ (and a cxx-qt spike first). egui is not recommended for a designed, animated interface.
 
 ### Decisions needed from the owner
 
 1. **Listen to the voices** (`~/anuvox-m0-review/tts/README.md`, rating table inside) and say which Bengali, Hindi and English voices are acceptable (open question 1). The most important answer of M0.
 2. **Read the translations** (`~/anuvox-m0-review/translation_ja-bn_sonnet.md`, and `translation_compare_models.md` for sonnet against haiku). Is the Bengali natural? Is haiku good enough?
 3. **If no local Bengali voice is good enough:** is a paid voice service acceptable, and up to what monthly cost (open question 3)?
-4. **GUI toolkit** (open question 4): Qt Quick (recommended) or Slint?
+4. **GUI toolkit** (open question 4): Slint (recommended, keeps Rust everywhere) or Qt Quick (best built-in effects, breaks the Rust-only constraint)?
 5. **Name** (open question 12): keep "Anuvox"? Needed before M1.
 6. **Optional:** accept the terms of the two gated AI4Bharat models and log in to Hugging Face, so Indic Parler-TTS and IndicF5 can be tested for Bengali.
 
@@ -362,8 +391,8 @@ Spike scripts take the Claude config directory as an argument (`conf.sh <config-
 - Permissions (9.4): only path-scoped allow rules; the shell runs only inside the Claude Code sandbox configured as a read allowlist (S-3 rules 1 to 5); re-test on Windows and macOS in M5.
 - FR-SRC-004: also detect a JavaScript runtime for yt-dlp (deno or node).
 - 8.2: the dub audio path is Anuvox's own output stream scheduled on mpv's clock (S-2). Mixing inside mpv is used only for export.
-- 8.2 and 8.3: libmpv's render API is OpenGL only on Linux and macOS (D3D11 on Windows). Render with `BLOCK_FOR_TARGET_TIME = 0`, pass the Wayland display, render through `libmpv2-sys`; never read back the window during playback.
+- 8.3: the toolkit decision (Slint recommended). 8.2 and 8.3: libmpv's render API is OpenGL only on Linux and macOS (D3D11 on Windows). Render with `BLOCK_FOR_TARGET_TIME = 0`, pass the Wayland display, render through `libmpv2-sys`; never read back the window during playback.
 - 8.5 audio: use cpal's native PipeWire or PulseAudio host, not ALSA's `pulse` device; rebuild the stream on error.
-- FR-DUB-003: add "generate to the slot length" (OmniVoice `duration`) as a first fitting option where the engine supports it.
+- FR-DUB-003: where the engine supports it (OmniVoice `duration`), **cap** a line's generated length at its slot when the natural length is longer. Never stretch: subtitle slots are display times and are usually longer than the speech.
 - 3.1 machine table: Rust 1.100.1, libmpv 2.6.0, glslc installed.
 - Section 11: split NFR-SYNC-001 into a scheduler budget (under 20 ms) and a line-boundary budget (rest of the 300 ms, measured in M1).
