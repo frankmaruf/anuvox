@@ -23,6 +23,7 @@ Speed: 10 minutes prepared in **301 s, 2.0x real time** (recognition 70 s, trans
 - **cpal's default buffer on PulseAudio is about 2 s.** Steady playback hid it; after a seek the old dub kept playing. With a 40 ms buffer the first line after a seek is on time. Found by `tools/sync-check.sh`, which measures the real player.
 - **The voice engine fails silently on one-letter lines.** Near-silent clips are dropped and the original is heard.
 - **Loudness differs per film.** The dub is matched to the film's own speech level, with a soft limiter. This film needed almost nothing (-0.4 dB); `prepare` prints the value.
+- **Five long-term problems were fixed the same day** (requirements section 18): dubs no longer hold absolute paths and were opened under another home folder with the film renamed; finished clips moved from the cache folder to the data folder; a dub with another voice no longer replaces the first; voice engines are settings; a line can carry its speaker.
 - **An interrupted run continues.** Killed with `kill -9` in the middle of the voice stage: no engine was left running, and the next run kept the transcript, translation and 40 finished clips.
 
 ## Deviations from the requirements

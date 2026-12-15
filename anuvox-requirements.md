@@ -5,7 +5,7 @@
 **Platform:** Linux first (developed on Kali, KDE Plasma, Wayland), then Windows and macOS from the same code
 **Language:** Rust
 **Document date:** 2026-12-14
-**Status:** Draft v1.4 (v1.3 plus the owner's decisions on toolkit and name, and the M0 measurements, 2026-12-15; changes listed in section 17), written to be built step by step with Claude Code. Measurements behind these decisions: `M0-results.md`
+**Status:** Draft v1.5 (v1.4 plus the remaining decisions, delegated by the owner on 2026-12-15, and the 5 to 7 year plan in section 18), written to be built step by step with Claude Code. Measurements behind these decisions: `M0-results.md`
 
 Labels used in this document:
 
@@ -40,7 +40,7 @@ The motivating case: the owner is watching a film that is neither in their nativ
 | G-10 | A full everyday video player for normal playback. Dubbing is optional and the player is complete without it | Client Requirement |
 | G-11 | Playback speed control (faster and slower) and selection between multiple audio tracks | Client Requirement |
 | G-12 | A polished, stylish, modern interface | Client Requirement |
-| G-13 | Future-proof: usable as the main player for the next 3 to 5 years without missing features | Client Requirement |
+| G-13 | Future-proof: usable as the main player for the next 5 to 7 years without missing features | Client Requirement |
 | G-14 | Builds for Windows and macOS as well as Linux | Client Requirement |
 | G-15 | Claude Code profiles are managed in settings: add a profile by its location, switch between profiles | Client Requirement |
 
@@ -64,7 +64,7 @@ The motivating case: the owner is watching a film that is neither in their nativ
 
 | **Claude profile: `claude-work-2` is used now. Profiles must be switchable and addable in settings, with nothing hardcoded.** | FR-CC-004 and FR-CC-009. On first use the owner adds the profile location (`~/.claude-work-2`). |
 | **Anuvox must be a real daily video player. Dubbing is optional.** | Section 5.0. The app works fully with no AI configured. The desktop player moves earlier in the plan (M2). |
-| **Future-proof for 3 to 5 years, no missing-feature regret.** | Analyst Recommendation: nobody can list every feature that will be wanted in five years, so the answer is structural. Anuvox is built on mpv, which already supports nearly every format and playback feature and keeps being updated. Anuvox exposes mpv's full power through an advanced settings escape hatch (FR-PLAY-030), so a feature Anuvox has no button for is still reachable. Section 5.0 lists what gets a proper UI. |
+| **Future-proof for 5 to 7 years, no missing-feature regret** (extended from 3 to 5 years on 2026-12-15). | Analyst Recommendation: nobody can list every feature that will be wanted in five years, so the answer is structural. Anuvox is built on mpv, which already supports nearly every format and playback feature and keeps being updated. Anuvox exposes mpv's full power through an advanced settings escape hatch (FR-PLAY-030), so a feature Anuvox has no button for is still reachable. Section 5.0 lists what gets a proper UI, and section 18 covers what will certainly change in that time. |
 | **Windows and macOS builds too.** | Section 8.5 and milestone M7. Every technology choice must be cross-platform from the start. Linux is built and tested first. |
 | **GUI toolkit: Slint** (decided after spike S-1). | Section 8.3. The interface is written in Slint markup with Rust behind it, keeping constraint 12.1 (Rust for all application code). Before M2 interface work, a short follow-up spike must remove a one-off frame drop at file start, check behaviour after seeks, and run the embedded player on the owner's Windows machine. If that fails, Qt Quick is the fallback. |
 | **Name: Anuvox** (kept). | Folder, crate and binary names stay `anuvox`. |
@@ -154,11 +154,22 @@ Priority: **M** = must have for version 1, **S** = should have, **L** = later.
 | FR-PLAY-045 | Bookmarks: mark positions in a file with an optional note, list them, jump to them. Stored per item. | S |
 | FR-PLAY-046 | Gestures on touchpads and touch screens: two-finger horizontal swipe to seek, vertical to change volume, pinch to zoom, double-tap left or right side to jump back or forward. Configurable and can be turned off. | S |
 | FR-PLAY-047 | Decoder switch: hardware or software decoding changed from the menu during playback without restarting the file, with the active decoder shown in a "stats" overlay (codec, resolution, frame rate, dropped frames, decoder). Automatic fallback to software decoding if hardware decoding fails. | M |
-| FR-PLAY-039 | Online subtitle search and download. | L |
-| FR-PLAY-040 | Media library view of chosen folders with posters and watched state. | L |
-| FR-PLAY-041 | Casting to a TV (Chromecast, DLNA), and browsing network shares and DLNA servers inside the app. | L |
+| FR-PLAY-039 | Online subtitle search and download. Also feeds the dub: good subtitles are a better source than speech recognition (FR-ASR-005). | S |
+| FR-PLAY-040 | Media library view of chosen folders with posters and watched state, and a search across everything ever watched, including what was said (transcripts). | S |
+| FR-PLAY-041 | **Send to a TV** (Chromecast, DLNA), with the dub as the sound, and browsing network shares and DLNA servers inside the app. | S |
 | FR-PLAY-042 | Audio passthrough to a receiver (Dolby, DTS), DVD and Blu-ray discs without DRM. | L |
-| FR-PLAY-043 | Plugin or scripting interface of Anuvox's own. | L |
+| FR-PLAY-043 | Plugin or scripting interface of Anuvox's own, as one of the users of the control interface (FR-FUT-004). | S |
+| FR-PLAY-048 | **Memory per audio output:** delay, volume and device settings are remembered for each output, so a Bluetooth headset and the speakers each stay in sync. | M |
+| FR-PLAY-049 | The queue, positions, tracks and window are saved all the time and restored after closing or a crash. | M |
+| FR-PLAY-050 | Skip intro, recap and credits: from chapters, or marked once and then recognized in every episode of the series. | S |
+| FR-PLAY-051 | Skip or speed through silence, for lectures, talks and podcasts. | S |
+| FR-PLAY-052 | Save a part (A to B) as its own file without re-encoding, or as a short clip or GIF, with the original or the dubbed sound. | S |
+| FR-PLAY-053 | Clear speech: lifts voices over music and effects, for quiet dialogue. | S |
+| FR-PLAY-054 | Picture enhancement with simple on and off choices: sharper upscaling of old or small videos, smoother motion, less banding, HDR and Dolby Vision output where the system supports it. Off by default. | S |
+| FR-PLAY-055 | Music mode: small window with cover art, playback without gaps, lyrics. | S |
+| FR-PLAY-056 | Phone as remote control: a page served by Anuvox on the home network, opened with a QR code. No phone app needed. Off by default, paired with a code. | S |
+| FR-PLAY-057 | Private session: nothing is remembered. | S |
+| FR-PLAY-058 | Watching together with someone elsewhere, tracking services (Trakt and similar), 360 degree video. | L |
 
 ### 5.1 Media sources and playback
 
@@ -169,6 +180,10 @@ Priority: **M** = must have for version 1, **S** = should have, **L** = later.
 | FR-SRC-003 | If a URL cannot be resolved (unsupported site, DRM, geo-block, login needed), show the yt-dlp reason in plain words and suggest updating yt-dlp. Never fail silently. | M |
 | FR-SRC-004 | Detect on startup whether mpv, ffmpeg and yt-dlp are present and recent enough. Show a clear setup message naming the missing tool. | M |
 | FR-SRC-005 | Recent items list with resume position per item. | S |
+| FR-SRC-006 | yt-dlp is kept up to date by Anuvox itself, independent of Anuvox releases and of the system's package. Sites change every few weeks, so an old copy stops working. | M |
+| FR-SRC-007 | Online playlists and channels open as a queue. Sponsored segments can be skipped (SponsorBlock). | S |
+| FR-SRC-008 | Keep an online video for offline viewing, for personal use and where the site allows it. | S |
+| FR-SRC-009 | Sites that need a login use the login of a chosen browser. Proxy setting. | S |
 | FR-PLAY-001 | Standard controls: play, pause, seek bar, plus and minus 10 seconds (step configurable), volume, mute, fullscreen, playback speed. | M |
 | FR-PLAY-002 | Keyboard shortcuts for all controls in FR-PLAY-001, using mpv's familiar defaults where possible. | M |
 | FR-PLAY-003 | A three-way audio mode switch, reachable with one key: **Dub**, **Original**, **Mixed** (dub with quiet original underneath). | M |
@@ -183,9 +198,10 @@ Priority: **M** = must have for version 1, **S** = should have, **L** = later.
 | FR-ASR-002 | Allow the user to override the detected language manually. | M |
 | FR-ASR-003 | Produce a transcript in the original language with start and end timestamps per segment. | M |
 | FR-ASR-004 | Skip non-speech (music, silence, effects) using voice activity detection so that no dub is generated for it. | M |
-| FR-ASR-005 | If the media already has subtitles (embedded track, sidecar `.srt`/`.vtt`/`.ass`, or subtitles offered by the site), offer to use them as the source text instead of speech recognition. This is faster, cheaper and usually more accurate. | S |
+| FR-ASR-005 | If the media already has subtitles (embedded track, sidecar `.srt`/`.vtt`/`.ass`, or subtitles offered by the site), offer to use them as the source text instead of speech recognition. This is faster, cheaper and usually more accurate. | M |
 | FR-ASR-006 | Handle a change of language inside one media item (re-detect when recognition confidence drops). | L |
-| FR-ASR-007 | Label speakers (speaker A, speaker B) in the transcript. | L |
+| FR-ASR-007 | Tell speakers apart (speaker A, speaker B), with a guess of male or female and age group. Needed for FR-DUB-008. The data format holds a speaker per line since M1. | M |
+| FR-ASR-008 | Subtitles used as source are checked against the detected speech and shifted or stretched when they are out of sync. | M |
 
 ### 5.3 Translation
 
@@ -197,7 +213,8 @@ Priority: **M** = must have for version 1, **S** = should have, **L** = later.
 | FR-TR-004 | Translate for speaking, not for reading: the instruction to the model asks for natural spoken phrasing that fits within the time of the original line (see FR-DUB-003). | M |
 | FR-TR-005 | The target language can be changed during playback. Already-recognized text is re-translated, not re-recognized. | S |
 | FR-TR-006 | The target language list is data-driven, so more languages can be added without code changes where the engines support them. | S |
-| FR-TR-007 | User glossary: fixed translations for chosen words or names. | L |
+| FR-TR-007 | User glossary: fixed translations for chosen words or names. | S |
+| FR-TR-008 | Any language the engines support can be a target, not only the first three. | S |
 
 ### 5.4 Dubbing (speech synthesis, timing and mixing)
 
@@ -210,10 +227,13 @@ Priority: **M** = must have for version 1, **S** = should have, **L** = later.
 | FR-DUB-005 | Voice choice per target language in settings, with a preview button. | M |
 | FR-DUB-006 | If the pipeline falls behind the playhead, behaviour is configurable: **wait** (pause and buffer, default) or **keep playing** (original audio until the dub catches up). In both cases a small unobtrusive indicator shows the state. | M |
 | FR-DUB-007 | Seeking: if the target position is cached, the dub resumes immediately. If not, the pipeline restarts at the new position with the startup buffer. | M |
-| FR-DUB-008 | Different voices for different speakers (at least male and female). | L |
-| FR-DUB-009 | Remove the original voices but keep music and effects (source separation) instead of ducking everything. | L |
+| FR-DUB-008 | Different voices for different speakers: at least matching male, female and child. A speaker keeps the same voice for the whole film. | M |
+| FR-DUB-009 | Remove the original voices but keep music and effects (source separation) instead of ducking everything. | S |
 | FR-DUB-010 | **Dub as a second audio track.** For a local video, the finished dub can be written into a copy of the file as an additional audio track, labelled with its language (for example "Bengali (Anuvox dub)"), with video and existing tracks copied without re-encoding. The result plays in any player, where the user picks the track from the audio menu. The track contains the mixed result (dub over ducked original), so it sounds the same as in Anuvox. Options: write a new file next to the original (default, as `.mkv`), or write only a separate audio file. The original file is never modified or overwritten. | M |
 | FR-DUB-011 | The same for URL sources: save the dub as a separate audio file that Anuvox, or mpv with an external audio file, plays alongside the stream. The video itself is not downloaded for this. | S |
+| FR-DUB-012 | Prepare whole folders and series as a queue, which continues after a restart and can wait until the computer is idle or on mains power. | S |
+| FR-DUB-013 | A series shares its memory: names, terms and the voice of each character stay the same in every episode. | S |
+| FR-DUB-014 | **Dubs are versions.** Making one with a newer engine or voice keeps the old one; they can be compared, chosen and deleted. The storage for this exists since M1. | M |
 
 ### 5.5 Transcript
 
@@ -224,7 +244,7 @@ Priority: **M** = must have for version 1, **S** = should have, **L** = later.
 | FR-TS-003 | Export the transcript as SRT, VTT, plain text and Markdown, for original, translation, or both. | M |
 | FR-TS-004 | Search inside the transcript. | S |
 | FR-TS-005 | On-screen subtitles are available as an option but are **off by default**, because the product's purpose is to avoid reading. | S |
-| FR-TS-006 | Correct a transcript or translation line by hand. The dub for that line is regenerated. | L |
+| FR-TS-006 | Correct a transcript or translation line by hand. The dub for that line is regenerated. | S |
 
 ### 5.6 Caching and offline processing
 
@@ -261,7 +281,7 @@ Rules for the pipeline:
 - **FR-PIPE-003 (M):** A seek, a target language change or an engine change cancels in-flight work that is no longer needed.
 - **FR-PIPE-004 (M):** Every stage failure is handled per segment: retry with backoff, then fall back (for example, play the original audio for that line) and record the error. One failed line never stops the film.
 - **FR-PIPE-006 (M):** Translation requests are batched: many transcript lines per request, returned as structured data keyed by line ID. This is required for the Claude Code backend, where each call has startup overhead and the subscription has usage limits. Look-ahead mode uses small batches (for example the next 60 to 90 seconds of speech), prepare mode uses large ones.
-- **FR-PIPE-005 (S):** For English as the target, an ASR engine that can translate directly to English may be used as a single combined step. Quality against the two-step path is compared in M0.
+- **FR-PIPE-005 (set aside):** Translating directly to English inside speech recognition. Compared in M0: the two-step path was better, so English works like the other languages.
 
 ## 7. Pluggable engines
 
@@ -285,7 +305,7 @@ Requirements:
 | FR-ENG-003 | The default combination is: local ASR, Claude (through the Claude Code bridge) for translation, local TTS. It must work for English, Hindi and Bengali. If M0 finds no acceptable local voice for a language, a cloud TTS engine is offered for that language and the cost is shown. | M |
 | FR-ENG-004 | A "test engines" button that runs a 10 second sample through the chosen combination and reports latency and errors. | S |
 | FR-ENG-005 | Running cost meter: estimated cost of the current session and per hour of media for paid engines, with an optional spending cap per session that pauses dubbing when reached. | S |
-| FR-ENG-006 | Local models are downloaded on demand with size shown beforehand, stored in one models directory, and removable from settings. | S |
+| FR-ENG-006 | Local models are downloaded on demand with size shown beforehand, stored in one models directory, and removable from settings. | M |
 
 ## 8. Architecture
 
@@ -403,7 +423,7 @@ A chat panel inside Anuvox, hidden by default like the transcript. It knows what
 | FR-CC-009 | **Switching profiles.** The active profile is chosen from a selector in the assistant panel and in settings. The switch applies to the next message or translation batch with no restart. Translation and the assistant may use different profiles. On this machine the owner currently uses `claude-work-2` (location `~/.claude-work-2`), added by the owner on first use. | M |
 | FR-CC-010 | The plain `claude` shell command on this machine is an alias, and aliases are not visible to a child process, so Anuvox locates the real binary on the `PATH` itself and lets the user override the path. | M |
 | FR-CC-005 | Anuvox passes context to Claude Code (media title, position, where the transcript file is) through an appended system prompt and by exposing the transcript as a file in an allowed directory. | M |
-| FR-CC-006 | Expose Anuvox's player tools (FR-AI-003) to Claude Code through a small local MCP server. | L |
+| FR-CC-006 | Expose Anuvox's player tools (FR-AI-003) to Claude Code through a small local MCP server, as one of the users of the control interface (FR-FUT-004). | S |
 | FR-CC-008 | **Permission relay.** A headless Claude Code process has no terminal to ask in. Confirmation requests must be relayed to the Anuvox GUI and answered there (candidate mechanism: `--permission-prompts host` with a permission prompt tool, to be proven in S-3). If relay is not possible, the bridge runs with prompts set to `none`, so anything that would ask is denied, and only pre-approved tools work. | M |
 | FR-CC-007 | If the binary is missing, not logged in, or exits with an error, show the reason and offer another backend. | M |
 
@@ -551,6 +571,8 @@ Downloading or re-processing streams can be against a site's terms of service, a
 
 ## 13. Milestones
 
+Section 18.3 lists what v1.5 adds to each milestone.
+
 Each milestone is a separate Claude Code working session or set of sessions, and ends with the listed acceptance check. Do not start a milestone before the previous one passes.
 
 ### M0: Feasibility spikes (throwaway code, measurements kept)
@@ -620,20 +642,20 @@ Live streams through delayed playback, speaker-aware voices, background-preservi
 
 | # | Question | Decide by |
 | --- | --- | --- |
-| 1 | Which TTS engine and voice for Bengali, and for Hindi? | M0 |
+| 1 | ~~Which TTS engine and voice for Bengali, and for Hindi?~~ **Decided:** OmniVoice on the GPU for all three languages. It was the clearest Bengali voice measured and can design a voice per speaker. The owner's ear can overturn this at any time: voices are a setting. | Closed |
 | 2 | ~~Cloud default and budget~~ **Answered:** Claude subscription is the default AI, no other paid service by default (section 2.3). | Closed |
-| 3 | ~~Where speech processing runs~~ **Answered:** local by default, paid speech engines only as an optional upgrade (section 2.3). Remaining part: if the local Bengali voice is not good enough, is a paid voice engine acceptable, and up to what monthly cost? | M0 |
+| 3 | ~~Where speech processing runs, and paid voices~~ **Answered:** local and free. No paid service is ever used without the owner switching it on. | Closed |
 | 4 | ~~GUI toolkit~~ **Answered:** Slint, with a gate spike before M2 interface work and Qt Quick as fallback (section 8.3). | Closed |
-| 5 | Default when the dub falls behind: wait or keep playing? (Default proposed: wait.) | M2 |
-| 6 | Default level of the original audio under the dub, and should Mixed mode be the default instead of Dub? | M2 |
+| 5 | ~~Default when the dub falls behind~~ **Decided:** wait. After 10 s of waiting, a quiet button offers to go on with the original sound. | Closed |
+| 6 | ~~Default level of the original, Dub or Mixed~~ **Decided:** Dub, with the original at 15 % while a line is spoken. Once voices can be removed (FR-DUB-009), music and effects stay at full level. | Closed |
 | 7 | ~~Claude profile~~ **Answered:** `claude-work-2` now, managed and switchable in settings, nothing hardcoded (FR-CC-004, FR-CC-009). | Closed |
-| 8 | Should the assistant be allowed to run shell commands at all, or only read and write files? | M5 |
-| 9 | Is male/female voice matching important enough to pull FR-DUB-008 into version 1? | After M2 |
-| 10 | Are live streams (M8) a real need or only a nice extra? | After M4 |
+| 8 | ~~May the assistant run shell commands?~~ **Decided:** off by default. It may read, and write after asking, in folders the owner allows. Commands can be switched on for one session, only inside the sandbox from M0, never remembered. | Closed |
+| 9 | ~~Is male/female voice matching needed in version 1?~~ **Decided:** yes (FR-ASR-007, FR-DUB-008). One woman speaking every role is the first thing anyone notices. Built in M3. | Closed |
+| 10 | ~~Are live streams a real need?~~ **Decided:** nice extra, stays in M8. The pipeline must not assume that a file has an end. | Closed |
 | 13 | ~~Test machines~~ **Answered:** Windows available, tested by the owner by hand. No Mac, so macOS stays unverified (section 8.5). | Closed |
 | 14 | ~~Current players~~ **Answered:** PotPlayer, VLC, MX Player, stock Linux player. Lessons in section 10.3. | Closed |
 | 15 | ~~Style references~~ **Answered:** none, an original design is wanted (section 10.2). Remaining: owner approval of the mockups (FR-UI-004). | M2 |
-| 11 | Moonshot base URL and current model names, from official documentation. | M5 |
+| 11 | ~~Moonshot base URL and models~~ **Answered** from the official documentation (platform.kimi.ai, 2026-12-15): `https://api.moonshot.ai/v1`, OpenAI-compatible. Model names change often and are always read from the provider, never written into Anuvox. | Closed |
 | 12 | ~~Final name~~ **Answered:** Anuvox is kept. | Closed |
 
 ## 16. Traceability
@@ -652,7 +674,7 @@ Live streams through delayed playback, speaker-aware voices, background-preservi
 | G-10 Everyday player, dubbing optional | Section 5.0, FR-PLAY-010, FR-PLAY-011, M2 |
 | G-11 Speed and multiple audio tracks | FR-PLAY-012, FR-PLAY-013, FR-DUB-010 |
 | G-12 Stylish interface | Sections 10.1 to 10.3, FR-UI-001 to FR-UI-004, M2 mockups |
-| G-13 Future-proof | Section 5.0, FR-PLAY-030, NFR-LONG-001, mpv as the core |
+| G-13 Future-proof | Section 18, FR-FUT-*, section 5.0, FR-PLAY-030, NFR-LONG-001, mpv as the core |
 | G-14 Windows and macOS | Section 8.5, NFR-COMPAT-002, M7 |
 | G-15 Claude profiles in settings | FR-CC-004, FR-CC-009, FR-CC-010 |
 
@@ -672,7 +694,54 @@ Everything here is an **Analyst Recommendation** based on measurements in `M0-re
 | 9.4 | Allow-rules are always scoped to a path. Shell commands run only inside the Claude Code sandbox, set up as a read allowlist with `allowUnsandboxedCommands: false`. Re-test per operating system in M5 |
 | 11 NFR-SYNC-001 | The 300 ms is split: under 20 ms for the playback scheduler, the rest for line start detection |
 
-**Proposed, waiting for the owner:**
+## 18. Made for 5 to 7 years
 
-- FR-ASR-005 (use the media's own subtitles as source text) from S to **M**.
-- FR-PIPE-005 (Whisper translating directly to English) set aside: English uses the two-step path like the other languages.
+The owner delegated the open questions on 2026-12-15 with this goal: *still easy to use in 5 to 7 years, and never "I wish it had that too"*. Nobody can list every feature wanted in 2033, so the answer has two parts: **nothing that is certain to change may be built in**, and features are ordered by what people demonstrably miss.
+
+### 18.1 What will certainly change, and the answer
+
+| Will change | Answer | Requirement |
+| --- | --- | --- |
+| **AI models and voices**, every year | Engines are settings, not code. Any program that reads a line of text and writes sound can be a voice. Old dubs stay, new versions stand beside them | FR-FUT-001 (M, voices done in M1), FR-DUB-014 |
+| **Claude, its price, its plans, or the whole provider** | Every AI step also has a working local engine. Version 1 is not finished until a film can be dubbed with no account and no internet | FR-FUT-002 (M) |
+| **Websites** | yt-dlp updates on its own | FR-SRC-006 (M) |
+| **The computer** | All own data in one folder, names relative, tested by moving it to another user and computer. One command backs up and restores everything. At a hardware change, Anuvox measures again and picks the engines that fit (graphics card, AI chip, or processor only) | FR-FUT-003 (M, portability done in M1), FR-FUT-006 (S) |
+| **Windows, macOS, Linux graphics and sound systems** | Everything specific to a system sits behind one small module each. Picture and formats come from mpv and ffmpeg, which are updated, not rewritten | Section 8.5, NFR-LONG-001 |
+| **Ways to control a player** (phone, voice, AI agents, home automation) | One control interface for everything the player can do. The window, shortcuts, command line, phone remote, plugins and the assistant all use the same one, so a new way to control Anuvox never needs a rebuild | FR-FUT-004 (M) |
+| **Downloads disappear**, projects are abandoned | A "keep kit": the exact engines, models and source code in use, with checksums, stored by the owner. Anuvox can be rebuilt from it with no internet | FR-FUT-005 (S) |
+| **Old data formats** | Settings and database have versions. Every older version ever released is kept as a test file and must still open | FR-FUT-007 (M, versions done in M1) |
+| **Nobody looks after it** | A monthly automatic build with the newest libraries shows breakage early; one page describes the yearly check | FR-FUT-008 (S) |
+
+Rules for every milestone from now on: no model name, voice, provider, site or path in code; no data that only Anuvox can read (subtitles as SRT, sound as WAV or Opus, the rest as documented SQLite and JSON); a feature is added only if it can be switched off.
+
+### 18.2 What people miss in other players
+
+Checked on 2026-12-15 in the issue trackers of IINA, mpv, Celluloid and mpv.net (votes by users) and in the feature lists of open dubbing tools.
+
+| Wanted there | Votes | Anuvox |
+| --- | --- | --- |
+| Send to a TV (AirPlay 529, Chromecast 307 and 80, DLNA 110) | **over 1,000** | FR-PLAY-041, raised from "later" |
+| Control by scripts | 69 | FR-FUT-004 |
+| Tracking services | 59 | FR-PLAY-058, later |
+| Bookmarks | 51 | FR-PLAY-045, was planned |
+| Skipping silence | 40 | FR-PLAY-051, new |
+| Saving a part of a video | 30 | FR-PLAY-052, new |
+| Preview on the seek bar, queue saved, position remembered, music mode, small floating window | 17, 9, 7, 7, 7 | FR-PLAY-026, 049, 019, 055, 031 |
+| Different speakers, correcting lines by hand (dubbing tools) | standard there | FR-DUB-008 and FR-TS-006, raised |
+
+AirPlay is left out for now: it is Apple's own protocol. **Assumption:** the TV is not an Apple TV.
+
+### 18.3 What this does to the plan
+
+Version 1 grows by the **M** items only. The **S** items have a place to go without rebuilding anything, and are added in M6 and after, in the order the owner misses them.
+
+| Milestone | Added |
+| --- | --- |
+| M2 Player | Memory per output, always-saved queue, the control interface underneath the window |
+| M3 Dubbing in the app | Existing subtitles as source with sync check, speakers with their own voices, choosing between dub versions |
+| M4 Online | yt-dlp updates itself |
+| M6 Release | Dubbing with no account and no internet, backup and restore, then the S items |
+
+### 18.4 Not decided for the owner
+
+Three things need the owner's own eyes, ears or money and stay open: whether the dub *sounds* good and feels in time, whether the mockups please (FR-UI-004), and spending anything.
