@@ -77,7 +77,7 @@ voice = "ria"
 
 ```sh
 cargo test --workspace && cargo clippy --workspace --all-targets
-cargo test --workspace --features anuvox-player/libmpv   # also mpv as a library, as the window will use it
+cargo test --workspace                   # needs mpv, libmpv-dev and ffmpeg; `-p anuvox-cli` builds without libmpv
 tools/sync-check.sh                      # measures dub timing, ducking and volume on a silent virtual output
 tools/hidden-screen.sh tools/window-tour.sh out film.mkv   # clicks through the whole window on an invisible screen
 tools/hidden-screen.sh tools/window-check.sh film.mkv      # measures it: first picture, lost pictures, seeks

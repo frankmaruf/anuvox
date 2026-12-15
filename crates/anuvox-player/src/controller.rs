@@ -252,6 +252,11 @@ impl Controller {
                 if found.is_empty() {
                     bail!("nothing to play in {}", items.join(", "));
                 }
+                // A wrong name must not end the film that is running.
+                let exists = |f: &String| queue::is_address(f) || Path::new(f).exists();
+                if open && !found.iter().any(exists) {
+                    bail!("there is no file or link '{}'", items.join(", "));
+                }
                 let idle = self.queue.current().is_none() || self.finished;
                 if add && !idle {
                     self.queue.add(found);

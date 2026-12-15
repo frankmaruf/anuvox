@@ -37,8 +37,9 @@ export component App inherits Window {
     // Open menu: "volume", "sound", "subtitles", "speed", "more". Open panel: "queue".
     in-out property <string> menu;
     in-out property <string> side;
+    in-out property <bool> figures;
+    out property <string> typed: start.typed;
     property <bool> awake: true;
-    property <bool> figures: false;
 
     title: name;
     preferred-width: 1280px;
@@ -53,8 +54,14 @@ export component App inherits Window {
     property <bool> watching: Player.open;
     changed watching => { keys.focus(); root.menu = ""; root.wake(); if (!root.watching) { root.side = ""; } }
 
+    // A button that vanishes under the pointer cannot take its hint back itself.
+    property <int> rows: Player.queue.length;
+    changed rows => { Hint.text = ""; }
+    changed side => { Hint.text = ""; }
+
     function wake() { root.awake = true; rest.restart(); }
-    public function show-menu(name: string) { root.menu = name; }
+    // Letters pressed while no film is open are the start of a name.
+    public function type(text: string) { start.type(text); }
     rest := Timer { interval: 3s; running: root.awake && root.menu == ""; triggered => { if (!island.hovered && !island.busy) { root.awake = false; } } }
 
     keys := FocusScope {

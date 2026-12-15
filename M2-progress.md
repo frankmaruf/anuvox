@@ -12,9 +12,13 @@ Three threads: the window draws, the player does everything else, mpv runs by it
 | Pictures lost in 30 s, with a seek, controls hidden | 0 | 0 | as mpv alone (0) |
 | The same with menu and glass drawn all the time | 0 | 0 | as mpv alone (0) |
 | Exact seek | 60 to 90 ms | **210 to 270 ms** | 150 ms |
-| Processor, start screen | under 1 % of one core | | near zero |
+| Processor while playing, controls hidden (mpv alone) | 13.8 % of one core (14.5 %) | 10.7 % (11.4 %) | as mpv alone |
+| Processor while paused | 1.2 % | 1.5 % | near zero |
+| Processor on the start screen | under 1 % | | near zero |
 
-A tour clicks through 25 steps (buttons, seek bar, all menus, queue, typing a name, full screen, small window) and checks each. Checked by hand: hard kill, ending by signal and by command, the screen stays on while a film plays and may switch off afterwards.
+A tour clicks through 29 steps (buttons, seek bar, all menus, queue, typing a name, saving a picture, full screen, small window) and checks each. Checked besides: hard kill, ending by signal and by command, the request to keep the screen on is made and withdrawn. Found and fixed on the way: controls vanished under a resting pointer so that the next click paused the film, `q` on the start screen closed the program instead of being typed, pasted nonsense ended the running film.
+
+**All of this used made-up clicks and keys on an invisible screen.** Not tried yet: a real keyboard and mouse, the file dialog, and whether the owner's desktop really keeps the screen on. The window builds for Windows but has not run there.
 
 **Works:** film, start screen with the last films and their pictures, play and seek, volume and output, sound tracks and dubs, level of the original under the dub, subtitles with delay and size, speed, queue with shuffle, repeat and dragging, full screen, saving a picture, picture facts, messages and short answers to keys.
 
@@ -61,7 +65,7 @@ mpv is reached in two ways behind one interface: as a separate program with its 
 
 ## Tests
 
-113 automated tests, 36 of them whole-player scenarios against real mpv; repeated runs of about a thousand scenarios had no failure. Two tools measure the real sound:
+115 automated tests, 38 of them whole-player scenarios against real mpv; repeated runs of about a thousand scenarios had no failure. Two tools measure the real sound:
 
 - `tools/sync-check.sh`: dub +7 to +9 ms from the film, also after seek and pause.
 - `tools/play-through.sh`: the whole 10 minute film through `anuvox play`: 129 of 130 dubbed lines found in the recording, +7 to +11 ms from the film, no drift. The same as M1 measured with the code this replaced.

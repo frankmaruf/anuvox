@@ -62,6 +62,7 @@ scenarios! {
     usual_keys_work
     shows_a_new_place_at_once
     play_goes_on_with_the_last_queue
+    a_wrong_name_does_not_end_the_film
 }
 
 struct Place {
@@ -234,6 +235,7 @@ fn skips_what_cannot_be_played(connect: Connect) {
     open(&mut c, &["/nowhere/gone.mkv", broken.to_str().unwrap(), &good]);
     until(&mut c, 5.0, "the good one", |s| s.title == "good" && s.status == Status::Playing);
     assert!(notice(c.state()).starts_with("Cannot play broken: "), "{}", notice(c.state()));
+    c.apply(C::Close); // a running film would simply go on
     c.apply(C::Repeat { mode: Repeat::All });
     open(&mut c, &["/nowhere/1.mkv", "/nowhere/2.mkv"]);
     assert_eq!(c.state().status, Status::Idle, "gives up instead of turning in circles");
@@ -561,6 +563,17 @@ fn shows_a_new_place_at_once(connect: Connect) {
     c.apply(C::Skip { by: -100.0, rough: false });
     assert_eq!(c.state().position, 0.0);
     assert_eq!((c.state().picture.width, c.state().picture.height), (64, 64));
+}
+
+fn a_wrong_name_does_not_end_the_film(connect: Connect) {
+    let p = Place::new(connect);
+    let film = p.film("film.mkv", 40.0, &["eng"]);
+    let mut c = p.player();
+    open(&mut c, &[&film]);
+    c.apply(C::Open { items: vec!["some words".into()], add: false });
+    run(&mut c, 0.3);
+    assert_eq!((c.state().title.as_str(), c.state().status, c.state().queue.len()), ("film", Status::Playing, 1));
+    assert!(c.state().notice.as_ref().unwrap().1.contains("some words"));
 }
 
 fn play_goes_on_with_the_last_queue(connect: Connect) {

@@ -50,6 +50,9 @@ struct Args {
     /// With a menu open, so that controls and glass are drawn all the time.
     #[arg(long, hide = true, requires = "check")]
     check_menu: bool,
+    /// Pauses after two seconds, to see that a resting window costs nothing.
+    #[arg(long, hide = true, requires = "check")]
+    check_paused: bool,
     /// Clicks through every screen and saves pictures into this folder.
     #[arg(long, hide = true)]
     tour: Option<PathBuf>,
@@ -99,6 +102,10 @@ fn main() -> Result<()> {
         let weak = app.as_weak();
         // Opening a film closes menus, so it is opened after that.
         slint::Timer::single_shot(Duration::from_secs(2), move || weak.upgrade().into_iter().for_each(|app| app.set_menu("sound".into())));
+    }
+    if args.check_paused {
+        let send = send.clone();
+        slint::Timer::single_shot(Duration::from_secs(2), move || drop(send.send(Command::Pause)));
     }
     if let Some(folder) = args.tour {
         tour::start(&app, folder, args.items, send.clone(), window::state);

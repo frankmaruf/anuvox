@@ -32,6 +32,13 @@ fn key(app: &App, text: &str) {
     app.window().dispatch_event(WindowEvent::KeyReleased { text: text.into() });
 }
 
+/// Width and height of a PNG file.
+fn image_size(file: &str) -> Option<(u32, u32)> {
+    let b = std::fs::read(file).ok()?;
+    let number = |at: usize| Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?));
+    Some((number(16)?, number(20)?))
+}
+
 pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Command>, state: fn() -> State) {
     let press = |from_middle: f32, y: f32| -> Box<dyn Fn(&App)> {
         Box::new(move |app| {
@@ -39,86 +46,71 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             click(app, x, y);
         })
     };
-    let yes = || -> Box<dyn Fn(&App) -> bool> { Box::new(|_| true) };
     let menu = |name: &'static str| -> Box<dyn Fn(&App) -> bool> { Box::new(move |app| app.get_menu() == name) };
-    let open = send.clone();
-    let typed = items.last().cloned().unwrap_or_default();
+    let special = |k: Key| -> Box<dyn Fn(&App)> { Box::new(move |app| key(app, &SharedString::from(k))) };
+    let letter = |k: &'static str| -> Box<dyn Fn(&App)> { Box::new(move |app| key(app, k)) };
+    let playing = || -> Box<dyn Fn(&App) -> bool> { Box::new(move |_| state().status == Status::Playing) };
+    let paused = || -> Box<dyn Fn(&App) -> bool> { Box::new(move |_| state().status == Status::Paused) };
+    let point = |app: &App, x: f32, y: f32| at(app, |position| WindowEvent::PointerMoved { position }, x, y);
+    let (open, typed, count) = (send.clone(), items.last().cloned().unwrap_or_default(), items.len());
     // Name, how long to wait before looking, what to do, what must be true then.
+    #[rustfmt::skip]
     let steps: Vec<Step> = vec![
         ("start", 2500, Box::new(|_| ()), Box::new(|app| app.global::<Player>().get_recent().row_count() > 0)),
-        (
-            "typed",
-            1800,
-            Box::new(move |app| {
-                click(app, 500.0, 254.0);
-                typed.chars().for_each(|c| key(app, &c.to_string()));
-                key(app, &SharedString::from(Key::Return));
-            }),
-            Box::new(move |_| state().status == Status::Playing),
-        ),
-        ("keys-after-typing", 500, Box::new(|app| key(app, " ")), Box::new(move |_| state().status == Status::Paused)),
-        ("player", 2500, Box::new(move |_| drop(open.send(Command::Open { items: items.clone(), add: false }))), Box::new(move |_| state().status == Status::Playing)),
-        ("paused", 500, press(0.0, 74.0), Box::new(move |_| state().status == Status::Paused)),
-        ("playing", 500, press(0.0, 74.0), Box::new(move |_| state().status == Status::Playing)),
-        ("seek", 700, press(-360.0 + 84.0 + 552.0 * 0.5, 26.0), Box::new(move |_| (state().position / state().duration - 0.5).abs() < 0.02)),
+        ("q-is-a-letter-here", 400, letter("q"), Box::new(|app| app.get_typed() == "q")),
+        ("typed", 1800, Box::new(move |app| {
+            click(app, 500.0, 254.0);
+            key(app, &SharedString::from(Key::Backspace));
+            typed.chars().for_each(|c| key(app, &c.to_string()));
+            key(app, &SharedString::from(Key::Return));
+        }), playing()),
+        ("keys-after-typing", 500, letter(" "), paused()),
+        ("player", 2500, Box::new(move |_| drop(open.send(Command::Open { items: items.clone(), add: false }))), playing()),
+        ("paused", 500, press(0.0, 74.0), paused()),
+        ("playing", 500, press(0.0, 74.0), playing()),
+        ("seek", 700, press(0.0, 26.0), Box::new(move |_| (state().position / state().duration - 0.5).abs() < 0.02)),
         ("volume", 500, press(360.0 - 202.0, 74.0), menu("volume")),
         ("sound", 500, press(360.0 - 160.0, 74.0), menu("sound")),
         ("subtitles", 500, press(360.0 - 118.0, 74.0), menu("subtitles")),
         ("speed", 500, press(360.0 - 78.0, 74.0), menu("speed")),
         ("closed-by-click-beside", 400, Box::new(|app| click(app, 100.0, 300.0)), Box::new(move |app| app.get_menu().is_empty() && state().status == Status::Playing)),
-        ("louder", 300, Box::new(|app| key(app, &SharedString::from(Key::UpArrow))), yes()),
+        ("louder", 300, special(Key::UpArrow), Box::new(move |_| state().volume == 105.0)),
         ("more", 500, Box::new(|app| click(app, app.get_stage_width() - 50.0, 50.0)), menu("more")),
-        ("escape", 300, Box::new(|app| key(app, &SharedString::from(Key::Escape))), menu("")),
-        (
-            "queue",
-            700,
-            Box::new(|app| click(app, app.get_stage_width() - 94.0, 50.0)),
-            Box::new(|app| app.get_side() == "queue" && app.get_stage_width() < app.window().size().to_logical(app.window().scale_factor()).width),
-        ),
-        ("facts", 700, Box::new(|app| key(app, "i")), yes()),
-        (
-            "full-screen",
-            900,
-            Box::new(|app| {
-                key(app, "i");
-                app.set_side("".into());
-                click(app, 300.0, 200.0);
-                click(app, 300.0, 200.0);
-            }),
-            Box::new(move |_| state().fullscreen && state().status == Status::Playing),
-        ),
-        ("window-again", 900, Box::new(|app| key(app, "f")), Box::new(move |_| !state().fullscreen)),
-        (
-            "narrow",
-            900,
-            Box::new(|app| {
-                app.window().set_size(LogicalSize::new(600.0, 400.0));
-                at(app, |position| WindowEvent::PointerMoved { position }, 310.0, 90.0);
-            }),
-            Box::new(|app| (app.get_stage_width() - 600.0).abs() < 1.0),
-        ),
+        ("escape", 300, special(Key::Escape), menu("")),
+        ("saved", 1500, letter("s"), Box::new(move |_| state().notice.is_some_and(|n| n.1.strip_prefix("Saved ").and_then(image_size) == Some((1280, 720))))),
+        ("pasted-nonsense", 700, Box::new(|app| app.global::<Player>().invoke_open_item("some words".into())), Box::new(move |_| state().status == Status::Playing && state().queue.len() == count)),
+        ("queue", 700, Box::new(|app| click(app, app.get_stage_width() - 94.0, 50.0)), Box::new(|app| app.get_side() == "queue" && app.get_stage_width() < 1000.0)),
+        ("facts", 700, letter("i"), Box::new(|app| app.get_figures() && app.global::<Player>().get_statistics().contains("720"))),
+        // The button vanishes under the pointer, and its hint must go with it.
+        ("removed-under-the-pointer", 5000, Box::new(move |app| {
+            let (x, y) = (app.get_stage_width(), 120.0 + 52.0 * (count - 1) as f32 + 25.0);
+            key(app, "i");
+            point(app, x + 100.0, y);
+            click(app, x + 400.0 - 12.0 - 24.0, y);
+            point(app, 300.0, 300.0);
+        }), Box::new(move |app| state().queue.len() == count - 1 && !app.get_glass())),
+        ("full-screen", 900, Box::new(|app| {
+            app.set_side("".into());
+            click(app, 300.0, 200.0);
+            click(app, 300.0, 200.0);
+        }), Box::new(move |_| state().fullscreen && state().status == Status::Playing)),
+        ("window-again", 900, letter("f"), Box::new(move |_| !state().fullscreen)),
+        ("narrow", 900, Box::new(move |app| {
+            app.window().set_size(LogicalSize::new(600.0, 400.0));
+            point(app, 310.0, 90.0);
+        }), Box::new(|app| (app.get_stage_width() - 600.0).abs() < 1.0)),
         ("narrow-menu", 600, press(284.0 - 160.0, 74.0), menu("sound")),
-        (
-            "wide",
-            900,
-            Box::new(|app| {
-                key(app, &SharedString::from(Key::Escape));
-                app.window().set_size(LogicalSize::new(1280.0, 720.0));
-            }),
-            menu(""),
-        ),
+        ("wide", 900, Box::new(|app| {
+            key(app, &SharedString::from(Key::Escape));
+            app.window().set_size(LogicalSize::new(1280.0, 720.0));
+        }), menu("")),
         // Longer than the controls stay by themselves: under a resting pointer they must not go.
-        (
-            "resting-on-play",
-            4500,
-            Box::new(|app| {
-                let (x, y) = island(app, 0.0, 74.0);
-                at(app, |position| WindowEvent::PointerMoved { position }, x, 300.0);
-                at(app, |position| WindowEvent::PointerMoved { position }, x, y);
-            }),
-            Box::new(|app| app.get_glass()),
-        ),
-        ("calm", 4500, Box::new(|app| at(app, |position| WindowEvent::PointerMoved { position }, 640.0, 300.0)), Box::new(|app| !app.get_glass())),
+        ("resting-on-play", 4500, Box::new(move |app| {
+            let (x, y) = island(app, 0.0, 74.0);
+            point(app, x, 300.0);
+            point(app, x, y);
+        }), Box::new(|app| app.get_glass())),
+        ("calm", 4500, Box::new(move |app| point(app, 640.0, 300.0)), Box::new(|app| !app.get_glass())),
         ("closed", 1500, Box::new(move |_| drop(send.send(Command::Close))), Box::new(move |_| state().status == Status::Idle)),
     ];
     let (weak, n, failed) = (app.as_weak(), RefCell::new(0), Rc::new(RefCell::new(0)));

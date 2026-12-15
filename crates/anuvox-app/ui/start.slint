@@ -4,6 +4,8 @@ import { Tap } from "parts.slint";
 
 export component Start inherits Rectangle {
     in property <bool> can-drop;
+    out property <string> typed: address.text;
+    public function type(text: string) { address.text += text; address.focus(); address.set-selection-offsets(10000, 10000); }
     // Opens what was copied elsewhere, at once.
     public function paste() {
         address.text = ""; address.focus(); address.paste();

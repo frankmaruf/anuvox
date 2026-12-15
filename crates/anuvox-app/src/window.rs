@@ -354,7 +354,14 @@ pub fn connect(app: &App, mpv: Handle, dirs: &Dirs, config: &Config, send: &Send
     let own = config.shortcuts.iter().map(|(k, v)| Ok((k.clone(), v.clone().try_into().with_context(|| format!("shortcut '{k}' in the settings"))?)));
     let shortcuts = keys::Keys::new(own.collect::<Result<_>>()?);
     let to_player = send.clone();
-    app.global::<Keys>().on_pressed(move |text, ctrl, alt, shift| shortcuts.command(&text, ctrl, alt, shift).is_some_and(|c| to_player.send(c).is_ok()));
+    let weak = app.as_weak();
+    app.global::<Keys>().on_pressed(move |text, ctrl, alt, shift| {
+        if state().status == Status::Idle && keys::writes(&text, ctrl, alt) {
+            weak.upgrade().into_iter().for_each(|app| app.invoke_type(text.clone()));
+            return true;
+        }
+        shortcuts.command(&text, ctrl, alt, shift).is_some_and(|c| to_player.send(c).is_ok())
+    });
     connect_actions(app, dirs, send);
     SHOWN.with_borrow_mut(|s| s.dirs = Some(dirs.clone()));
     look_up_recent(app);

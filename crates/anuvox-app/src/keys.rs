@@ -55,6 +55,12 @@ impl Keys {
     }
 }
 
+/// Whether a key writes something. The space bar does not count: it plays.
+pub fn writes(text: &str, ctrl: bool, alt: bool) -> bool {
+    let letter = |c: char| !c.is_control() && !c.is_whitespace() && !('\u{e000}'..'\u{f8ff}').contains(&c);
+    !ctrl && !alt && text.chars().next().is_some_and(letter)
+}
+
 /// mpv's name of a key, or nothing for keys that mean nothing alone.
 fn name(text: &str, ctrl: bool, alt: bool, shift: bool) -> Option<String> {
     let special = [
@@ -113,6 +119,8 @@ mod tests {
         assert_eq!(name("+", false, false, true).unwrap(), "PLUS");
         assert_eq!(name(&key(Key::Shift), false, false, true), None);
         assert_eq!(name("", false, false, false), None);
+        assert!(writes("q", false, false) && writes("ক", false, false));
+        assert!(!writes(" ", false, false) && !writes("q", true, false) && !writes(&key(Key::F11), false, false));
     }
 
     #[test]
