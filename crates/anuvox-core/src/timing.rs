@@ -116,7 +116,7 @@ pub fn lines(windows: &[Region], segments: &[Vec<Segment>], regions: &[Region]) 
         // The line ends with the last speech that starts inside it.
         let spoken = regions.iter().filter(|r| r.start < end.min(next) && r.end > *start).map(|r| r.end).fold(f64::NAN, f64::max);
         let end = if spoken.is_nan() { *end } else { spoken }.max(start + MERGE).min(next);
-        out.push(Line { id: out.len() as u32 + 1, start: *start, end, text: text.clone() });
+        out.push(Line { id: out.len() as u32 + 1, start: *start, end, text: text.clone(), speaker: None });
     }
     out
 }

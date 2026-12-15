@@ -19,6 +19,8 @@ use std::{
 };
 
 pub struct Options {
+    /// Folder with the dub's clips.
+    pub clips: std::path::PathBuf,
     pub duck_level: f32,
     /// Moves the dub later (positive) or earlier, in seconds.
     pub offset: f64,
@@ -35,7 +37,7 @@ const DUCK_LEAD: f64 = 0.12;
 
 /// Plays until mpv is closed.
 pub fn play(media: &Path, dub: &Dub, opts: &Options) -> Result<()> {
-    let track = Track::new(dub.clips()?.into_iter().map(|(start, a)| (start + opts.offset, a)).collect());
+    let track = Track::new(dub.clips(&opts.clips)?.into_iter().map(|(start, a)| (start + opts.offset, a)).collect());
     let spans = mix::duck_spans(track.spans());
 
     let mut mpv = Mpv::start(media, opts.device.as_deref(), &opts.mpv_args)?;

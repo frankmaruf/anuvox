@@ -13,7 +13,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -28,7 +28,8 @@ pub struct DubLine {
     pub line: Line,
     /// Empty when the line could not be translated; the original is heard then.
     pub translation: String,
-    pub clip: Option<PathBuf>,
+    /// File name relative to the clip folder.
+    pub clip: Option<String>,
     pub start: f64,
     pub seconds: f64,
     /// How much faster than natural the clip is.
@@ -39,6 +40,8 @@ pub struct DubLine {
 pub struct Dub {
     pub source: String,
     pub target: String,
+    /// The translator and voice that made it.
+    pub made_with: String,
     /// Factor that brings the voice to the level of the film's own speech.
     #[serde(default = "unchanged")]
     pub gain: f32,
@@ -54,12 +57,12 @@ const SILENT_DB: f64 = -40.0;
 
 impl Dub {
     /// Reads all clips at their final loudness, with the time each one starts.
-    pub fn clips(&self) -> Result<Vec<(f64, Audio)>> {
+    pub fn clips(&self, folder: &Path) -> Result<Vec<(f64, Audio)>> {
         self.lines
             .iter()
             .filter_map(|l| Some((l.start, l.clip.as_ref()?)))
-            .map(|(start, path)| {
-                let mut a = wav::read(path).context("the dub is incomplete; run prepare again")?;
+            .map(|(start, name)| {
+                let mut a = wav::read(&folder.join(name)).context("the dub is incomplete; run prepare again")?;
                 a.samples.iter_mut().for_each(|s| *s = mix::amplify(*s, self.gain));
                 Ok((start, a))
             })
@@ -139,22 +142,22 @@ pub async fn prepare(media: &Media, cache: &mut Cache, engines: Engines<'_>, opt
     }
 
     // Fit each clip to its time and place it.
-    let mut clips: HashMap<u32, (PathBuf, f64, f64)> = HashMap::new();
-    for (id, Spoken { path, seconds, .. }) in &spoken {
+    let mut clips: HashMap<u32, (String, f64, f64)> = HashMap::new();
+    for (id, Spoken { name, seconds, .. }) in &spoken {
         let rate = match fit::fit(*seconds, slots[id], opts.max_rate) {
             Fit::Natural => 1.0,
             Fit::Faster(r) => r,
             Fit::TooLong => opts.max_rate,
         };
         let placed = if rate > 1.001 {
-            let quick = path.with_extension(format!("x{:04}.wav", (rate * 1000.0).round() as u32));
-            if !quick.exists() {
-                media::faster(path, &quick, rate)?;
+            let quick = name.replace(".wav", &format!(".x{:04}.wav", (rate * 1000.0).round() as u32));
+            let file = cache.clips().join(&quick);
+            if !file.exists() {
+                media::faster(&cache.clips().join(name), &file, rate)?;
             }
-            let seconds = wav::read(&quick)?.seconds();
-            (quick, seconds, rate)
+            (quick, wav::read(&file)?.seconds(), rate)
         } else {
-            (path.clone(), *seconds, 1.0)
+            (name.clone(), *seconds, 1.0)
         };
         clips.insert(*id, placed);
     }
@@ -167,6 +170,7 @@ pub async fn prepare(media: &Media, cache: &mut Cache, engines: Engines<'_>, opt
         gain: voice.map_or(1.0, |v| mix::match_level(film, v)),
         source,
         target: opts.target.code.into(),
+        made_with: format!("{engine} + {}", tts.id()),
         lines: lines
             .into_iter()
             .map(|line| {
@@ -296,7 +300,7 @@ async fn with_retry(translator: &mut dyn Translator, batch: &[TranslateItem]) ->
 }
 
 struct Spoken {
-    path: PathBuf,
+    name: String,
     seconds: f64,
     /// Loudness in dB.
     level: f64,
@@ -305,11 +309,11 @@ struct Spoken {
 /// Speaks every text that has no clip yet; returns the audible clips.
 async fn speak(cache: &Cache, tts: &dyn Tts, texts: &HashMap<u32, Translation>, target: Lang, report: Report<'_>) -> Result<HashMap<u32, Spoken>> {
     let engine = tts.id();
-    let paths: HashMap<u32, PathBuf> = texts.iter().map(|(id, t)| (*id, cache.clip(&key(&[&engine, target.code, &t.text])))).collect();
+    let names: HashMap<u32, String> = texts.iter().map(|(id, t)| (*id, Cache::clip_name(&key(&[&engine, target.code, &t.text])))).collect();
     let mut todo: Vec<(u32, String)> = Vec::new();
     let mut seen = HashSet::new();
     for (id, t) in texts {
-        if !paths[id].exists() && seen.insert(&paths[id]) {
+        if !cache.clips().join(&names[id]).exists() && seen.insert(&names[id]) {
             todo.push((*id, t.text.clone()));
         }
     }
@@ -319,11 +323,12 @@ async fn speak(cache: &Cache, tts: &dyn Tts, texts: &HashMap<u32, Translation>, 
     report("Speaking", done, total);
     if !todo.is_empty() {
         let mut made = Vec::new();
+        let folder = cache.clips();
         let result = tts
             .speak(&todo, target, &mut |id, audio| {
-                let path = paths.get(&id).context("the voice engine returned an unknown line")?;
+                let path = folder.join(names.get(&id).context("the voice engine returned an unknown line")?);
                 // A silent clip is stored too, so the line is not tried forever; it is skipped below.
-                wav::write(path, &wav::trim(&audio))?;
+                wav::write(&path, &wav::trim(&audio))?;
                 made.push(path);
                 done += 1;
                 report("Speaking", done, total);
@@ -338,7 +343,8 @@ async fn speak(cache: &Cache, tts: &dyn Tts, texts: &HashMap<u32, Translation>, 
         }
     }
     let mut out = HashMap::new();
-    for (id, path) in paths {
+    for (id, name) in names {
+        let path = cache.clips().join(&name);
         if !path.exists() {
             tracing::warn!("line {id} has no voice clip; the original is heard there");
             continue;
@@ -346,7 +352,7 @@ async fn speak(cache: &Cache, tts: &dyn Tts, texts: &HashMap<u32, Translation>, 
         let clip = wav::read(&path)?;
         let (seconds, level) = (clip.seconds(), mix::level(&clip.samples));
         if seconds > 0.05 && level > SILENT_DB {
-            out.insert(id, Spoken { path, seconds, level });
+            out.insert(id, Spoken { name, seconds, level });
         }
     }
     Ok(out)
@@ -361,7 +367,6 @@ mod tests {
     };
     use async_trait::async_trait;
     use std::{
-        path::Path,
         process::Command,
         sync::{
             Mutex,
@@ -491,7 +496,8 @@ mod tests {
         let dub = go(&mut s, &asr, &mut translator(8, 4), &tts).await.unwrap();
         assert_eq!(dub.lines.len(), 4);
         assert_eq!(dub.lines.iter().map(|l| l.start).collect::<Vec<_>>(), [1.0, 3.0, 10.0, 29.0]);
-        assert!(dub.lines.iter().all(|l| l.clip.as_ref().unwrap().exists() && l.rate == 1.0));
+        assert!(dub.lines.iter().all(|l| s.cache.clips().join(l.clip.as_ref().unwrap()).exists() && l.rate == 1.0));
+        assert!(!serde_json::to_string(&dub).unwrap().contains(s._dir.path().to_str().unwrap()), "a dub can move to another computer");
         assert_eq!(s.cache.dub(&s.media.id, Some("bn")).unwrap().unwrap(), dub);
         assert!(s.cache.dub(&s.media.id, Some("hi")).unwrap().is_none());
 
@@ -535,7 +541,7 @@ mod tests {
         let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25 };
         let engines = Engines { asr: &asr("ja"), translator: &mut translator(8, 4), tts: &Miscounts };
         assert!(prepare(&s.media, &mut s.cache, engines, &opts, &mut |_, _, _| {}).await.is_err());
-        assert!(!s.cache.clip(&key(&["miscounts", "bn", "00000001"])).exists());
+        assert!(!s.cache.clips().join(Cache::clip_name(&key(&["miscounts", "bn", "00000001"]))).exists());
     }
 
     #[tokio::test]
@@ -556,7 +562,7 @@ mod tests {
         let engines = Engines { asr: &asr("ja"), translator: &mut translator(8, 4), tts: &Mute };
         let dub = prepare(&s.media, &mut s.cache, engines, &opts, &mut |_, _, _| {}).await.unwrap();
         assert_eq!(dub.lines.iter().filter(|l| l.clip.is_none()).map(|l| l.line.id).collect::<Vec<_>>(), [2]);
-        assert_eq!((dub.clips().unwrap().len(), dub.translated().len()), (3, 4), "the translation is still exported");
+        assert_eq!((dub.clips(s.cache.clips()).unwrap().len(), dub.translated().len()), (3, 4), "the translation is still exported");
         assert!(dub.gain < 1.0, "the test film's quiet tone lowers the loud voice: {}", dub.gain);
     }
 
@@ -595,7 +601,7 @@ mod tests {
         let mut s = setup();
         let before = std::fs::read(&s.media.path).unwrap();
         let dub = go(&mut s, &asr("ja"), &mut translator(8, 4), &FakeTts::default()).await.unwrap();
-        let clips = dub.clips().unwrap().iter().map(|(at, a)| crate::mix::Clip::new(*at, a)).collect();
+        let clips = dub.clips(s.cache.clips()).unwrap().iter().map(|(at, a)| crate::mix::Clip::new(*at, a)).collect();
         let out = s.media.dubbed_path();
         let bn = lang::target("bn").unwrap();
         s.media.write_dubbed(&out, bn, crate::mix::Mixer::new(clips, 0.15)).unwrap();

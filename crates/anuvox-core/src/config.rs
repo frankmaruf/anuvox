@@ -33,6 +33,9 @@ pub struct Config {
     /// Claude Code profiles, added by the user. None is assumed.
     pub claude_profiles: Vec<ClaudeProfile>,
     pub omnivoice: OmniVoiceConfig,
+    /// Further voice engines by name: any program that speaks one line of text at a time.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub voice_engines: BTreeMap<String, VoiceEngine>,
     /// Voice per target language code.
     pub voices: BTreeMap<String, Voice>,
     pub dub: DubConfig,
@@ -78,10 +81,21 @@ pub struct OmniVoiceConfig {
     pub steps: u32,
 }
 
+/// A program that stays open, reads one text per line and writes one WAV (mono, 16 bit) per
+/// line to its output. `{voice}`, `{seed}`, `{lang}` (bn) and `{language}` (Bengali) are
+/// replaced in the arguments, and `{models}` by the models folder.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VoiceEngine {
+    pub program: PathBuf,
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Voice {
-    /// "omnivoice" or "espeak".
+    /// "omnivoice", "espeak" or a name from `voice_engines`.
     pub engine: String,
     /// OmniVoice: a description such as "female, young adult, moderate pitch".
     #[serde(default)]
@@ -115,6 +129,7 @@ impl Default for Config {
             translation: TranslationConfig::default(),
             claude_profiles: vec![],
             omnivoice: OmniVoiceConfig::default(),
+            voice_engines: BTreeMap::new(),
             voices: crate::lang::TARGETS.iter().map(|l| (l.code.to_string(), voice(female))).collect(),
             dub: DubConfig::default(),
         }
@@ -237,6 +252,14 @@ mod tests {
         assert_eq!(Config::parse(&text).unwrap().omnivoice.steps, 16);
         let c = Config::parse("[dub]\noffset_ms = -80\n").unwrap();
         assert_eq!((c.dub.offset_ms, c.dub.max_rate), (-80, 1.25));
+    }
+
+    #[test]
+    fn a_new_voice_engine_needs_only_settings() {
+        let c =
+            Config::parse("[voice_engines.next]\nprogram = \"next-tts\"\nargs = [\"--lang\", \"{lang}\", \"{voice}\"]\n[voices.bn]\nengine = \"next\"\nvoice = \"ria\"").unwrap();
+        assert_eq!(c.voice_engines["next"].args.len(), 3);
+        assert_eq!(c.voices["bn"].engine, "next");
     }
 
     #[test]

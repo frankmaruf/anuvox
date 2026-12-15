@@ -62,7 +62,7 @@ mod tests {
     use super::*;
 
     fn l(id: u32, start: f64, end: f64) -> Line {
-        Line { id, start, end, text: String::new() }
+        Line { id, start, end, text: String::new(), speaker: None }
     }
 
     #[test]

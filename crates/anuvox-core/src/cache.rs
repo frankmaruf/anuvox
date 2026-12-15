@@ -18,6 +18,11 @@ const MIGRATIONS: &[&str] = &[
     CREATE TABLE dub (media TEXT NOT NULL, target TEXT NOT NULL, made INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (media, target));
 ",
     "ALTER TABLE transcript ADD COLUMN level REAL;",
+    // Dubs made with other voices or translators stand side by side. Earlier rows held absolute
+    // paths; running prepare again rebuilds them from the stored clips.
+    "DROP TABLE dub;
+     CREATE TABLE dub (id INTEGER PRIMARY KEY, media TEXT NOT NULL, target TEXT NOT NULL, made_with TEXT NOT NULL,
+        made INTEGER NOT NULL, data TEXT NOT NULL, UNIQUE (media, target, made_with));",
 ];
 
 pub struct Cache {
@@ -30,6 +35,13 @@ pub struct Translation {
     pub text: String,
     /// Already shortened once to fit its time; it is not shortened again.
     pub shortened: bool,
+}
+
+pub struct StoredDub {
+    pub id: i64,
+    /// Local date and time.
+    pub made: String,
+    pub dub: Dub,
 }
 
 /// Joins everything that determines a result into one key.
@@ -101,22 +113,35 @@ impl Cache {
         Ok(())
     }
 
-    pub fn clip(&self, key: &str) -> PathBuf {
-        self.clips.join(&key[..2]).join(format!("{key}.wav"))
+    /// Where clips are. A dub names its clips relative to this folder, so that everything can
+    /// move to another computer or user.
+    pub fn clips(&self) -> &Path {
+        &self.clips
+    }
+
+    pub fn clip_name(key: &str) -> String {
+        format!("{}/{key}.wav", &key[..2])
     }
 
     pub fn save_dub(&self, media: &str, dub: &Dub) -> Result<()> {
-        self.db.execute("INSERT OR REPLACE INTO dub VALUES (?, ?, unixepoch(), ?)", params![media, dub.target, serde_json::to_string(dub)?])?;
+        self.db.execute(
+            "INSERT INTO dub (media, target, made_with, made, data) VALUES (?, ?, ?, unixepoch(), ?)
+             ON CONFLICT DO UPDATE SET made = excluded.made, data = excluded.data",
+            params![media, dub.target, dub.made_with, serde_json::to_string(dub)?],
+        )?;
         Ok(())
     }
 
-    /// The dub of a media item in one language, or the newest one.
+    /// All dubs of a media item, newest first.
+    pub fn dubs(&self, media: &str) -> Result<Vec<StoredDub>> {
+        let mut q = self.db.prepare("SELECT id, datetime(made, 'unixepoch', 'localtime'), data FROM dub WHERE media = ? ORDER BY made DESC, id DESC")?;
+        let rows = q.query_map([media], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?)))?;
+        rows.map(|r| r.map_err(Into::into).and_then(|(id, made, data)| Ok(StoredDub { id, made, dub: serde_json::from_str(&data)? }))).collect()
+    }
+
+    /// The newest dub of a media item, in one language when it is named.
     pub fn dub(&self, media: &str, target: Option<&str>) -> Result<Option<Dub>> {
-        let data = self
-            .db
-            .query_row("SELECT data FROM dub WHERE media = ?1 AND (?2 IS NULL OR target = ?2) ORDER BY made DESC LIMIT 1", params![media, target], |r| r.get::<_, String>(0))
-            .optional()?;
-        data.map(|d| Ok(serde_json::from_str(&d)?)).transpose()
+        Ok(self.dubs(media)?.into_iter().map(|d| d.dub).find(|d| target.is_none_or(|t| d.target == t)))
     }
 }
 
@@ -162,10 +187,23 @@ mod tests {
     }
 
     #[test]
+    fn a_dub_with_another_voice_does_not_replace_the_first() {
+        let c = cache();
+        let dub = |with: &str, gain| Dub { source: "ja".into(), target: "bn".into(), made_with: with.into(), gain, lines: vec![] };
+        for (with, gain) in [("voice A", 1.0), ("voice B", 1.0), ("voice A", 2.0)] {
+            c.save_dub("m", &dub(with, gain)).unwrap();
+        }
+        let all = c.dubs("m").unwrap();
+        assert_eq!(all.len(), 2);
+        assert!(all.iter().any(|d| d.dub == dub("voice A", 2.0)) && all.iter().any(|d| d.dub == dub("voice B", 1.0)));
+        assert!(c.dub("m", Some("hi")).unwrap().is_none());
+    }
+
+    #[test]
     fn reopening_keeps_data_and_a_newer_database_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("x/anuvox.db");
-        let line = Line { id: 1, start: 0.5, end: 1.0, text: "はい".into() };
+        let line = Line { id: 1, start: 0.5, end: 1.0, text: "はい".into(), speaker: None };
         Cache::open(&path, dir.path()).unwrap().save_transcript("k", "m", "ja", std::slice::from_ref(&line)).unwrap();
         let c = Cache::open(&path, dir.path()).unwrap();
         assert_eq!(c.transcript("k").unwrap().unwrap(), ("ja".into(), vec![line]));

@@ -2,7 +2,7 @@
 //! can never take Anuvox down with it.
 
 pub mod espeak;
-pub mod omnivoice;
+pub mod voice;
 pub mod whisper;
 
 use anyhow::{Result, anyhow};

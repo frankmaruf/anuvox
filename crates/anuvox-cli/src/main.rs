@@ -10,7 +10,11 @@ use anuvox_core::{
     prepare::{Dub, Engines, Options, prepare, transcript},
     srt,
 };
-use anuvox_engines::{espeak::Espeak, omnivoice::OmniVoice, whisper::Whisper};
+use anuvox_engines::{
+    espeak::Espeak,
+    voice::{OmniVoice, VoiceProgram},
+    whisper::Whisper,
+};
 use anuvox_llm::claude_code::{ClaudeCode, ClaudeTranslator};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
@@ -59,6 +63,9 @@ enum Cmd {
         /// Which dub, when there are several (default: the newest)
         #[arg(long)]
         to: Option<String>,
+        /// A dub by its number from `anuvox dubs`
+        #[arg(long)]
+        dub: Option<i64>,
         /// Audio output (PulseAudio or PipeWire sink name)
         #[arg(long)]
         audio_device: Option<String>,
@@ -71,10 +78,15 @@ enum Cmd {
         file: PathBuf,
         #[arg(long)]
         to: Option<String>,
+        /// A dub by its number from `anuvox dubs`
+        #[arg(long)]
+        dub: Option<i64>,
         /// Folder for the files (default: next to the original)
         #[arg(long)]
         folder: Option<PathBuf>,
     },
+    /// List the dubs made for a file
+    Dubs { file: PathBuf },
     /// Manage Claude Code profiles
     Profile {
         #[command(subcommand)]
@@ -121,13 +133,19 @@ async fn run(command: Cmd) -> Result<()> {
             print!("{}", srt::write(&lines));
             Ok(())
         }
-        Cmd::Play { file, to, audio_device, mpv } => {
-            let (media, dub) = find_dub(&dirs, &file, to.as_deref())?;
-            let opts = anuvox_player::Options { duck_level: config.dub.duck_level, offset: f64::from(config.dub.offset_ms) / 1000.0, device: audio_device, mpv_args: mpv };
+        Cmd::Play { file, to, dub, audio_device, mpv } => {
+            let (media, dub) = find_dub(&dirs, &file, to.as_deref(), dub)?;
+            let opts = anuvox_player::Options {
+                clips: open_cache(&dirs)?.clips().into(),
+                duck_level: config.dub.duck_level,
+                offset: f64::from(config.dub.offset_ms) / 1000.0,
+                device: audio_device,
+                mpv_args: mpv,
+            };
             anuvox_player::play(&media.path, &dub, &opts)
         }
-        Cmd::Export { file, to, folder } => {
-            let (media, dub) = find_dub(&dirs, &file, to.as_deref())?;
+        Cmd::Export { file, to, dub, folder } => {
+            let (media, dub) = find_dub(&dirs, &file, to.as_deref(), dub)?;
             let stem = media.path.file_stem().context("file has no name")?.to_string_lossy().into_owned();
             let folder = folder.unwrap_or_else(|| media.path.parent().unwrap_or(Path::new(".")).into());
             for (code, lines) in [(&dub.source, dub.original()), (&dub.target, dub.translated())] {
@@ -143,19 +161,27 @@ async fn run(command: Cmd) -> Result<()> {
             }
             Ok(())
         }
+        Cmd::Dubs { file } => {
+            for d in open_cache(&dirs)?.dubs(&Media::open(&file)?.id)? {
+                println!("{:>4}  {}  {} -> {}  {}", d.id, d.made, d.dub.source, d.dub.target, d.dub.made_with);
+            }
+            Ok(())
+        }
         Cmd::Profile { command } => profiles(&dirs, config, command).await,
     }
 }
 
 fn open_cache(dirs: &Dirs) -> Result<Cache> {
-    Cache::open(&dirs.data.join("anuvox.db"), &dirs.cache.join("clips"))
+    // Finished dubs are hours of work, so they do not live in the cache folder that systems clean up.
+    Cache::open(&dirs.data.join("anuvox.db"), &dirs.data.join("clips"))
 }
 
-fn find_dub(dirs: &Dirs, file: &Path, to: Option<&str>) -> Result<(Media, Dub)> {
+fn find_dub(dirs: &Dirs, file: &Path, to: Option<&str>, id: Option<i64>) -> Result<(Media, Dub)> {
     let media = Media::open(file)?;
-    let dub = open_cache(dirs)?.dub(&media.id, to)?;
-    let dub = dub.with_context(|| format!("no dub has been made for this file yet. Run: anuvox prepare '{}' --to {}", file.display(), to.unwrap_or("bn")))?;
-    Ok((media, dub))
+    let dubs = open_cache(dirs)?.dubs(&media.id)?;
+    let wanted = dubs.into_iter().find(|d| to.is_none_or(|t| d.dub.target == t) && id.is_none_or(|i| d.id == i));
+    let hint = || format!("no such dub has been made for this file. See 'anuvox dubs', or run: anuvox prepare '{}' --to {}", file.display(), to.unwrap_or("bn"));
+    Ok((media, wanted.with_context(hint)?.dub))
 }
 
 fn claude(config: &Config, profile: Option<&ClaudeProfile>) -> Result<ClaudeCode> {
@@ -183,7 +209,7 @@ fn voice(dirs: &Dirs, config: &Config, target: Lang) -> Result<Box<dyn Tts>> {
     let Voice { engine, voice, seed } = config.voices.get(target.code).with_context(|| format!("no voice is set for {}", target.name))?.clone();
     let o = &config.omnivoice;
     Ok(match engine.as_str() {
-        "omnivoice" => Box::new(OmniVoice {
+        "omnivoice" => Box::new(VoiceProgram::from(OmniVoice {
             program: config::program(&o.program).context("the OmniVoice engine is not set up (omnivoice.program in the settings)")?,
             model: config::model(dirs, &o.model)?,
             codec: config::model(dirs, &o.codec)?,
@@ -191,9 +217,18 @@ fn voice(dirs: &Dirs, config: &Config, target: Lang) -> Result<Box<dyn Tts>> {
             steps: o.steps,
             voice,
             seed,
-        }),
+        })),
         "espeak" => Box::new(Espeak { program: config::program(Path::new("espeak-ng"))? }),
-        other => bail!("unknown voice engine '{other}'. Available: omnivoice, espeak"),
+        other => {
+            let Some(e) = config.voice_engines.get(other) else {
+                let known: Vec<&str> = ["omnivoice", "espeak"].into_iter().chain(config.voice_engines.keys().map(String::as_str)).collect();
+                bail!("unknown voice engine '{other}'. Available: {}", known.join(", "))
+            };
+            let models = dirs.data.join("models").to_string_lossy().into_owned();
+            let fill = |a: &String| a.replace("{voice}", &voice).replace("{seed}", &seed.to_string()).replace("{models}", &models);
+            let args: Vec<String> = e.args.iter().map(fill).collect();
+            Box::new(VoiceProgram { program: config::program(&e.program)?, id: format!("{other}:{}", args.join(" ")), args })
+        }
     })
 }
 
@@ -262,7 +297,7 @@ async fn prepare_file(dirs: &Dirs, config: &Config, file: &Path, target: Lang, s
         eprintln!("Note: this Claude profile has used {:.0}% of a usage window.", translator.usage * 100.0);
     }
     if mux {
-        let mixer = Mixer::new(dub.clips()?.iter().map(|(at, a)| Clip::new(*at, a)).collect(), config.dub.duck_level);
+        let mixer = Mixer::new(dub.clips(cache.clips())?.iter().map(|(at, a)| Clip::new(*at, a)).collect(), config.dub.duck_level);
         media.write_dubbed(&copy, target, mixer)?;
         println!("{}", copy.display());
     }

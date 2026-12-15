@@ -1,4 +1,6 @@
-//! Speech synthesis with omnivoice.cpp. One process stays loaded and speaks line after line.
+//! A voice engine as any program that stays loaded, reads one line of text at a time and
+//! writes one WAV file per line to its output. omnivoice.cpp works this way; other engines can
+//! be added in the settings without a new version of Anuvox.
 
 use crate::failure;
 use anuvox_core::{
@@ -14,6 +16,15 @@ use tokio::{
     process::Command,
 };
 
+pub struct VoiceProgram {
+    pub program: PathBuf,
+    /// Arguments. `{lang}` becomes the language code, `{language}` its English name.
+    pub args: Vec<String>,
+    /// Everything that changes the sound; part of the cache key.
+    pub id: String,
+}
+
+/// The settings of omnivoice.cpp.
 pub struct OmniVoice {
     pub program: PathBuf,
     pub model: PathBuf,
@@ -23,6 +34,21 @@ pub struct OmniVoice {
     /// Description of the voice, for example "female, young adult, moderate pitch".
     pub voice: String,
     pub seed: u32,
+}
+
+impl From<OmniVoice> for VoiceProgram {
+    fn from(o: OmniVoice) -> Self {
+        let name = o.model.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let id = format!("omnivoice:{name}:{}:{}:{}", o.voice, o.seed, o.steps);
+        let path = |p: &PathBuf| p.to_string_lossy().into_owned();
+        let mut args: Vec<String> = ["--model".into(), path(&o.model), "--codec".into(), path(&o.codec), "--lang".into(), "{language}".into()].into();
+        args.extend(["--instruct".into(), o.voice, "--seed".into(), o.seed.to_string(), "--steps".into(), o.steps.to_string()]);
+        if !o.device.is_empty() {
+            args.extend(["--device".into(), o.device]);
+        }
+        args.extend(["--stream-by-line", "-o", "-"].map(String::from));
+        VoiceProgram { program: o.program, args, id }
+    }
 }
 
 /// Cuts the engine's output into WAV files. Streamed headers carry no length, so a file is
@@ -64,15 +90,10 @@ impl Splitter {
     }
 }
 
-impl OmniVoice {
+impl VoiceProgram {
     fn command(&self, lang: Lang) -> Command {
         let mut c = Command::new(&self.program);
-        c.arg("--model").arg(&self.model).arg("--codec").arg(&self.codec);
-        c.args(["--lang", lang.name, "--instruct", &self.voice, "--seed", &self.seed.to_string(), "--steps", &self.steps.to_string()]);
-        if !self.device.is_empty() {
-            c.args(["--device", &self.device]);
-        }
-        c.args(["--stream-by-line", "-o", "-"]).kill_on_drop(true);
+        c.args(self.args.iter().map(|a| a.replace("{language}", lang.name).replace("{lang}", lang.code))).kill_on_drop(true);
         c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         c
     }
@@ -123,10 +144,9 @@ fn one_line(text: &str) -> String {
 }
 
 #[async_trait]
-impl Tts for OmniVoice {
+impl Tts for VoiceProgram {
     fn id(&self) -> String {
-        let model = self.model.file_name().unwrap_or_default().to_string_lossy();
-        format!("omnivoice:{model}:{}:{}:{}", self.voice, self.seed, self.steps)
+        self.id.clone()
     }
 
     async fn speak(&self, items: &[(u32, String)], lang: Lang, on_clip: &mut (dyn FnMut(u32, Audio) -> Result<()> + Send)) -> Result<()> {
@@ -184,6 +204,16 @@ mod tests {
     }
 
     #[test]
+    fn omnivoice_is_one_configuration_of_the_general_engine() {
+        let o = OmniVoice { program: "p".into(), model: "/m/a.gguf".into(), codec: "/m/c.gguf".into(), device: "Vulkan0".into(), steps: 16, voice: "female".into(), seed: 42 };
+        let v = VoiceProgram::from(o);
+        assert_eq!(v.id, "omnivoice:a.gguf:female:42:16");
+        let c = v.command(lang::target("bn").unwrap());
+        let args: Vec<_> = c.as_std().get_args().map(|a| a.to_str().unwrap()).collect();
+        assert!(args.windows(2).any(|w| w == ["--lang", "Bengali"]) && args.ends_with(&["--stream-by-line", "-o", "-"]), "{args:?}");
+    }
+
+    #[test]
     fn line_breaks_never_reach_the_engine() {
         assert_eq!(one_line(" মা,\n তুমি\r\n ভালো "), "মা, তুমি ভালো");
     }
@@ -194,7 +224,7 @@ mod tests {
 
     /// A stand-in engine: one clip per line, and it dies on the word "crash".
     #[cfg(unix)]
-    fn fake_engine(dir: &std::path::Path) -> OmniVoice {
+    fn fake_engine(dir: &std::path::Path) -> VoiceProgram {
         use std::os::unix::fs::PermissionsExt;
         std::fs::write(dir.join("clip.wav"), file(2400)).unwrap();
         let program = dir.join("engine.sh");
@@ -202,7 +232,7 @@ mod tests {
             format!("#!/bin/sh\nwhile read -r line; do\n case \"$line\" in *crash*) echo 'bad line' >&2; exit 1;; esac\n cat '{}'\ndone\n", dir.join("clip.wav").display());
         std::fs::write(&program, script).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        OmniVoice { program, model: "m".into(), codec: "c".into(), device: String::new(), steps: 16, voice: "v".into(), seed: 1 }
+        VoiceProgram { program, args: vec![], id: "fake".into() }
     }
 
     #[cfg(unix)]

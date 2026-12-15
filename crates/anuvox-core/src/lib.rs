@@ -22,6 +22,9 @@ pub struct Line {
     pub start: f64,
     pub end: f64,
     pub text: String,
+    /// Who speaks, numbered per media item. Unknown until speakers are told apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<u32>,
 }
 
 impl Line {
