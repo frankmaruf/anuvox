@@ -44,7 +44,7 @@ All keys can be changed in the window under Settings, Shortcuts. In the settings
 "b" = { do = "sound", to = { dub = "bn" } }
 "o" = { do = "output_delay", to = -0.1 }
 "m" = "none"                 # this key does nothing
-"Tab" = { window = "queue" }  # only in Anuvox's window: queue, facts, browse, settings
+"TAB" = { window = "queue" }  # only in Anuvox's window: queue, facts, browse, settings
 ```
 
 ## Needs
