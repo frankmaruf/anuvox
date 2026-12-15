@@ -16,7 +16,7 @@ Three threads: the window draws, the player does everything else, mpv runs by it
 | Processor while paused | 1.2 % | 1.5 % | near zero |
 | Processor on the start screen | under 1 % | | near zero |
 
-A tour clicks through 29 steps (buttons, seek bar, all menus, queue, typing a name, saving a picture, full screen, small window) and checks each. Checked besides: hard kill, ending by signal and by command, the request to keep the screen on is made and withdrawn. Found and fixed on the way: controls vanished under a resting pointer so that the next click paused the film, `q` on the start screen closed the program instead of being typed, pasted nonsense ended the running film.
+A tour clicks through 47 steps (buttons, seek bar, all menus, queue, typing and pasting a name, saving a picture, full screen, small window, all settings) and checks each. Checked besides: hard kill, ending by signal and by command, the request to keep the screen on is made and withdrawn. Found and fixed on the way: controls vanished under a resting pointer so that the next click paused the film, `q` on the start screen closed the program instead of being typed, pasted nonsense ended the running film, all keys were dead after leaving a text field, and two parts of the program creating the database at the first start got in each other's way.
 
 **All of this used made-up clicks and keys on an invisible screen.** Not tried yet: a real keyboard and mouse, the file dialog, and whether the owner's desktop really keeps the screen on. The window builds for Windows but has not run there.
 
@@ -24,7 +24,13 @@ A tour clicks through 29 steps (buttons, seek bar, all menus, queue, typing a na
 
 **Differs from the mockups on purpose:** transcript, assistant and TV have no buttons until they exist (M3, M5, M6). Previous and next appear when there is a queue. Without a dub there is no dub button.
 
-**Missing in the window:** settings page; dropping a file on it (Slint cannot receive files on Wayland, so this needs code of our own); choice of chapters from a list; subtitle position and style; copying a picture to the clipboard; changing the decoder from the menu; remembering the window's size; looking at a film by touch.
+**Settings page:** eight sections, search, and every change saved at once. It changes single lines of `config.toml`; comments and everything else stay, and a file with a mistake is never overwritten. A mistake there no longer keeps the window from opening. Changes reach the running film. Every shortcut can be changed; a key that had another use says so. The sliders and sizes in the film's own menus are the same settings.
+
+It differs from mockup 7: only settings that do something are there. Voice for every speaker, the film's own subtitles, waiting for the dub, the choice of the Claude profile and voice samples come with M3; assistant, appearance and backup with M5 and M6.
+
+**Dropping files** works on Wayland with code of our own, because neither Slint nor winit reports it there. KDE tells only the first listener of a program, and that was Slint's clipboard, so a small change in a copy of that library lets ours register first (`vendor/README.md`). Tested with real drags by a simulated mouse on the invisible screen: a film, subtitles onto a running film, two films, a name as text, and something unusable. Windows and X11 use winit's own reports, **not tried yet**.
+
+**Missing in the window:** choice of chapters from a list; copying a picture to the clipboard; looking at a film by touch.
 
 ## Structure
 
@@ -65,7 +71,7 @@ mpv is reached in two ways behind one interface: as a separate program with its 
 
 ## Tests
 
-115 automated tests, 38 of them whole-player scenarios against real mpv; repeated runs of about a thousand scenarios had no failure. Two tools measure the real sound:
+132 automated tests, 42 of them whole-player scenarios against real mpv; repeated runs of about a thousand scenarios had no failure. Two tools measure the real sound:
 
 - `tools/sync-check.sh`: dub +7 to +9 ms from the film, also after seek and pause.
 - `tools/play-through.sh`: the whole 10 minute film through `anuvox play`: 129 of 130 dubbed lines found in the recording, +7 to +11 ms from the film, no drift. The same as M1 measured with the code this replaced.

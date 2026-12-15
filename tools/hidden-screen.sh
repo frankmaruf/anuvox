@@ -4,7 +4,8 @@
 # usage: hidden-screen.sh <command> [arguments]
 set -u
 NAME=anuvox-hidden-$$; LOG=$(mktemp)
-env -u WAYLAND_DISPLAY -u DISPLAY dbus-run-session -- kwin_wayland --virtual --width 2560 --height 1600 --scale 1.5 --no-lockscreen --no-global-shortcuts --socket "$NAME" > "$LOG" 2>&1 & K=$!
+# The simulated mouse of examples/drag.rs needs the permission; this screen shows nothing else.
+env -u WAYLAND_DISPLAY -u DISPLAY KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 dbus-run-session -- kwin_wayland --virtual --width 2560 --height 1600 --scale 1.5 --no-lockscreen --no-global-shortcuts --socket "$NAME" > "$LOG" 2>&1 & K=$!
 quit() { pkill -P $K 2>/dev/null; kill $K 2>/dev/null; wait $K 2>/dev/null; rm -f "$LOG"; }
 trap quit EXIT
 for _ in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/$NAME" ] && break; sleep .1; done

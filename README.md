@@ -2,7 +2,7 @@
 
 Listen to a video in your own language: Anuvox recognizes the speech of a film, translates it and speaks it in Bengali, Hindi or English, in time with the picture.
 
-Status: the dubbing tool (M1) and the player behind it (first part of M2) work from the command line. Anuvox's own window is new: it plays, but has no settings page yet. What it should become is in [anuvox-requirements.md](anuvox-requirements.md), the measurements behind the design are in [M0-results.md](M0-results.md), [M1-results.md](M1-results.md) and [M2-progress.md](M2-progress.md).
+Status: the dubbing tool (M1) and the player behind it (first part of M2) work from the command line. Anuvox's own window is new. What it should become is in [anuvox-requirements.md](anuvox-requirements.md), the measurements behind the design are in [M0-results.md](M0-results.md), [M1-results.md](M1-results.md) and [M2-progress.md](M2-progress.md).
 
 ## Use
 
@@ -36,13 +36,15 @@ All of mpv's usual keys work (space, arrows, `f`, `m`, `9` and `0`, `[` and `]`,
 | `s` `S` | Screenshot with and without subtitles, into `Pictures/Anuvox` |
 | Backspace | Normal speed |
 
-Any key can send any command. All commands are in [control.rs](crates/anuvox-player/src/control.rs):
+All keys can be changed in the window under Settings, Shortcuts. In the settings file any key can send any command, also with details the window does not offer. All commands are in [control.rs](crates/anuvox-player/src/control.rs):
 
 ```toml
 [shortcuts]
 "Ctrl+RIGHT" = { do = "skip", by = 60.0 }
 "b" = { do = "sound", to = { dub = "bn" } }
 "o" = { do = "output_delay", to = -0.1 }
+"m" = "none"                 # this key does nothing
+"Tab" = { window = "queue" }  # only in Anuvox's window: queue, facts, browse, settings
 ```
 
 ## Needs
@@ -81,6 +83,7 @@ cargo test --workspace                   # needs mpv, libmpv-dev and ffmpeg; `-p
 tools/sync-check.sh                      # measures dub timing, ducking and volume on a silent virtual output
 tools/hidden-screen.sh tools/window-tour.sh out film.mkv   # clicks through the whole window on an invisible screen
 tools/hidden-screen.sh tools/window-check.sh film.mkv      # measures it: first picture, lost pictures, seeks
+tools/hidden-screen.sh tools/drop-check.sh a.mkv b.mkv     # drags real files onto it with a simulated mouse
 tools/play-through.sh film.mkv bn          # plays a whole film silently and finds every dubbed line in the sound
 tools/windows-test.sh film.mkv 4k.mkv out   # packs the picture test for a Windows computer
 tools/check-dub.py film.anuvox.mkv latest   # finds every line in a finished dub track

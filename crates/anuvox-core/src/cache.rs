@@ -70,17 +70,30 @@ pub(crate) fn database(path: &Path) -> Result<Connection> {
 }
 
 fn migrate(mut db: Connection) -> Result<Connection> {
-    db.pragma_update(None, "journal_mode", "WAL")?;
-    db.busy_timeout(std::time::Duration::from_secs(10))?;
-    let have: usize = db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? as usize;
-    if have > MIGRATIONS.len() {
-        bail!("the Anuvox database was written by a newer version");
+    let patience = std::time::Duration::from_secs(10);
+    db.busy_timeout(patience)?;
+    // The change to this mode does not wait for others by itself, as everything else does.
+    let until = std::time::Instant::now() + patience;
+    while let Err(e) = db.pragma_update(None, "journal_mode", "WAL") {
+        if e.sqlite_error_code() != Some(rusqlite::ErrorCode::DatabaseBusy) || std::time::Instant::now() > until {
+            return Err(e.into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    for (i, sql) in MIGRATIONS.iter().enumerate().skip(have) {
-        let tx = db.transaction()?;
-        tx.execute_batch(sql)?;
-        tx.pragma_update(None, "user_version", i as i64 + 1)?;
+    let version = |db: &Connection| db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).map(|v| v as usize);
+    while version(&db)? < MIGRATIONS.len() {
+        // Another part of the program may be doing the same. Only one gets through here, and
+        // the version counts as it is then.
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let have = version(&tx)?;
+        if let Some(sql) = MIGRATIONS.get(have) {
+            tx.execute_batch(sql)?;
+            tx.pragma_update(None, "user_version", have as i64 + 1)?;
+        }
         tx.commit()?;
+    }
+    if version(&db)? > MIGRATIONS.len() {
+        bail!("the Anuvox database was written by a newer version");
     }
     Ok(db)
 }
@@ -181,6 +194,24 @@ mod tests {
         assert_eq!(t[&1], Translation { text: "short".into(), shortened: true });
         assert_eq!(t.len(), 2);
         assert!(c.translations("t", "e1", "hi").unwrap().is_empty());
+    }
+
+    #[test]
+    fn several_parts_of_the_program_may_open_a_new_database_at_once() {
+        for _ in 0..20 {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("new.db");
+            let open = || {
+                std::thread::spawn({
+                    let path = path.clone();
+                    move || database(&path).map(drop)
+                })
+            };
+            let all: Vec<_> = (0..6).map(|_| open()).collect();
+            for t in all {
+                t.join().unwrap().unwrap();
+            }
+        }
     }
 
     #[test]

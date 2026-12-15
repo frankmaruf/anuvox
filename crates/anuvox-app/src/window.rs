@@ -3,6 +3,7 @@
 use crate::{
     App, Choice, Film, Keys, Player, Queued, Recent, awake,
     check::Check,
+    drop::{self, Drag},
     keys,
     page::Page,
     picture::{Handle, Picture},
@@ -10,19 +11,24 @@ use crate::{
     settings::Input,
     view,
 };
-use anuvox_core::config::{Dirs, Wheel};
+use anuvox_core::{
+    config::{Dirs, Wheel},
+    library::Library,
+};
 use anuvox_player::control::{Command, Mode, Repeat, Sound, State, Status};
 use anyhow::{Context, Result};
 use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
-use slint::{ComponentHandle, GraphicsAPI, Model, ModelRc, RenderingState, SharedString, VecModel};
+use slint::{ComponentHandle, GraphicsAPI, Model, ModelRc, RenderingState, SharedString, Timer, TimerMode, VecModel};
 use std::{
     cell::{Cell, RefCell},
+    path::PathBuf,
     rc::Rc,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::Sender,
     },
+    time::Duration,
 };
 
 /// The player's side: hands a new state to the window without waiting for it.
@@ -34,6 +40,8 @@ pub struct StateSender {
     awake: Sender<bool>,
     check: Option<Sender<State>>,
 }
+
+const SUBTITLES: [&str; 7] = ["srt", "ass", "ssa", "vtt", "sub", "sup", "idx"];
 
 thread_local! {
     /// What the window shows now, on the window's thread.
@@ -290,7 +298,7 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
     let send = to_player.clone();
     p.on_move_entry(move |id, to| send(Command::MoveEntry { id: id as u64, to: to as usize }));
     let send = to_player.clone();
-    p.on_open_item(move |item| send(Command::Open { items: vec![as_typed(&item)], add: false }));
+    p.on_open_item(move |item| send(Command::Open { items: vec![drop::item(&item)], add: false }));
     let (send, settings, turned) = (to_player.clone(), page.clone(), Cell::new(0.0));
     p.on_wheel(move |by| {
         // A wheel moves by 60 at once, a touchpad by many small steps.
@@ -328,24 +336,43 @@ fn snap(x: f32, to: f64, within: f64) -> f64 {
     if (x - to).abs() < within { to } else { x }
 }
 
-/// Files copied in a file manager arrive as "file:///…", paths often with quotes around them.
-pub fn as_typed(text: &str) -> String {
-    let t = text.lines().next().unwrap_or_default().trim().trim_matches(['"', '\'']);
-    let Some(path) = t.strip_prefix("file://") else { return t.into() };
-    let bytes = path.as_bytes();
-    let (mut out, mut i) = (Vec::new(), 0);
-    while i < bytes.len() {
-        let hex = (bytes[i] == b'%').then(|| path.get(i + 1..i + 3)).flatten().and_then(|h| u8::from_str_radix(h, 16).ok());
-        out.push(hex.unwrap_or(bytes[i]));
-        i += if hex.is_some() { 3 } else { 1 };
+/// What the window does with dropped files. Subtitles belong to the film that is open.
+fn dropped(app: &App, files: Vec<String>, over_queue: bool, send: &Sender<Command>) {
+    let subtitles = |f: &String| {
+        let end = f.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
+        SUBTITLES.contains(&end.as_str())
+    };
+    let open = state().status != Status::Idle;
+    if app.get_settings() {
+        app.invoke_close_settings();
     }
-    String::from_utf8_lossy(&out).into_owned()
+    if open && files.iter().all(subtitles) {
+        files.into_iter().for_each(|file| drop(send.send(Command::AddSubtitle { file })));
+    } else {
+        send.send(Command::Open { items: files, add: over_queue }).ok();
+    }
+}
+
+fn drag(app: &App, what: Drag, send: &Sender<Command>) {
+    thread_local!(static OVER_QUEUE: Cell<bool> = const { Cell::new(false) });
+    match what {
+        Drag::Over(x) => {
+            let over_queue = app.get_side() == "queue" && x > app.get_stage_width();
+            OVER_QUEUE.set(over_queue);
+            app.set_dropping(if over_queue { "Add to the queue" } else { "Let go to watch" }.into());
+        }
+        Drag::Left => app.set_dropping("".into()),
+        Drag::Dropped(files) => {
+            app.set_dropping("".into());
+            dropped(app, files, OVER_QUEUE.take(), send);
+        }
+    }
 }
 
 fn browse(app: &App, what: String, send: impl Fn(Command) + 'static) {
     let mut d = rfd::AsyncFileDialog::new().set_parent(&app.window().window_handle());
     d = match what.as_str() {
-        "subtitle" => d.set_title("Add a subtitle file").add_filter("Subtitles", &["srt", "ass", "ssa", "vtt", "sub", "sup", "idx"]),
+        "subtitle" => d.set_title("Add a subtitle file").add_filter("Subtitles", &SUBTITLES),
         "sound" => d.set_title("Add a sound file"),
         _ => d.set_title("Open"),
     };
@@ -360,6 +387,41 @@ fn browse(app: &App, what: String, send: impl Fn(Command) + 'static) {
     });
     if let Err(e) = opened {
         tracing::error!("no file dialog: {e}");
+    }
+}
+
+/// Opens the window in the size it had last, and writes every new size down.
+struct Size {
+    database: PathBuf,
+    known: Cell<(f32, f32)>,
+    timer: Timer,
+}
+
+impl Size {
+    const NAME: &'static str = "window";
+
+    fn restore(app: &App, dirs: &Dirs) -> Size {
+        let database = dirs.data.join("anuvox.db");
+        let known = Library::open(&database).and_then(|l| l.recall(Self::NAME)).unwrap_or_default();
+        if let Some((width, height)) = known {
+            app.window().set_size(slint::LogicalSize::new(width, height));
+        }
+        Size { database, known: Cell::new(known.unwrap_or_default()), timer: Timer::default() }
+    }
+
+    fn look(&self, w: &slint::Window) {
+        let size = w.size().to_logical(w.scale_factor());
+        let size = (size.width.round(), size.height.round());
+        // The size of the whole screen is none to come back to.
+        if size == self.known.get() || w.is_fullscreen() || w.is_maximized() {
+            return;
+        }
+        self.known.set(size);
+        let database = self.database.clone();
+        self.timer.start(TimerMode::SingleShot, Duration::from_secs(1), move || {
+            let database = database.clone();
+            std::thread::spawn(move || Library::open(&database).and_then(|l| l.keep(Self::NAME, &size)).unwrap_or_else(|e| tracing::warn!("window: {e:#}")));
+        });
     }
 }
 
@@ -386,12 +448,23 @@ pub fn connect(app: &App, mpv: Handle, dirs: &Dirs, page: &Rc<Page>, send: &Send
         }
     });
     connect_actions(app, dirs, page, send);
+    let to_player = send.clone();
+    drop::listen(app, move |app, what| drag(app, what, &to_player));
+    #[cfg(target_os = "linux")]
+    {
+        let (weak, to_player) = (app.as_weak(), send.clone());
+        drop::tell(move |what| {
+            let to_player = to_player.clone();
+            weak.upgrade_in_event_loop(move |app| drag(&app, what, &to_player)).ok();
+        });
+    }
+    app.set_can_drop(true);
     SHOWN.with_borrow_mut(|s| s.dirs = Some(dirs.clone()));
     look_up_recent(app);
 
     let states = check.as_ref().map(Check::states);
     let check = Rc::new(RefCell::new(check));
-    let (weak, mut picture) = (app.as_weak(), None::<Picture>);
+    let (weak, mut picture, size) = (app.as_weak(), None::<Picture>, Size::restore(app, dirs));
     app.window()
         .set_rendering_notifier(move |step, api| {
             let Some(app) = weak.upgrade() else { return };
@@ -408,6 +481,7 @@ pub fn connect(app: &App, mpv: Handle, dirs: &Dirs, page: &Rc<Page>, send: &Send
                 },
                 RenderingState::BeforeRendering => {
                     let Some(p) = &mut picture else { return };
+                    size.look(app.window());
                     let scale = app.window().scale_factor();
                     let pixels = |length: f32| (length * scale).round() as u32;
                     match p.draw(pixels(app.get_stage_width()), pixels(app.get_stage_height()), app.get_glass()) {
@@ -437,16 +511,20 @@ pub fn connect(app: &App, mpv: Handle, dirs: &Dirs, page: &Rc<Page>, send: &Send
 
 fn set_up(app: &App, mpv: Handle, api: &GraphicsAPI<'_>) -> Result<Picture> {
     let GraphicsAPI::NativeOpenGL { get_proc_address } = api else { anyhow::bail!("the window does not draw with OpenGL") };
-    let display = app.window().window_handle();
-    let wayland = match display.display_handle().map(|h| h.as_raw()) {
-        Ok(RawDisplayHandle::Wayland(h)) => Some(h.display.as_ptr()),
-        _ => None,
-    };
     let weak = app.as_weak();
     let redraw = move || {
         weak.upgrade_in_event_loop(|app| app.window().request_redraw()).ok();
     };
-    Picture::new(mpv, get_proc_address, wayland, Box::new(redraw))
+    Picture::new(mpv, get_proc_address, wayland(app), Box::new(redraw))
+}
+
+/// The connection to the desktop, where that is Wayland.
+fn wayland(app: &App) -> Option<*mut std::ffi::c_void> {
+    let window = app.window().window_handle();
+    match window.display_handle().map(|h| h.as_raw()) {
+        Ok(RawDisplayHandle::Wayland(h)) => Some(h.display.as_ptr()),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -454,10 +532,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn understands_what_people_paste() {
-        assert_eq!(as_typed(" \"/films/a b.mkv\"\n"), "/films/a b.mkv");
-        assert_eq!(as_typed("file:///films/a%20b%E0%A6%AB.mkv\nfile:///second"), "/films/a bফ.mkv");
-        assert_eq!(as_typed("https://example.org/100%25.mp4"), "https://example.org/100%25.mp4");
+    fn sticks_to_normal_and_starts_sentences_large() {
         assert_eq!((snap(98.0, 100.0, 4.0), snap(50.5, 100.0, 4.0)), (100.0, 50.5));
         assert_eq!(sentence("nothing to play"), "Nothing to play");
     }

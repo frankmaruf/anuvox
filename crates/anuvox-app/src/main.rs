@@ -6,6 +6,7 @@
 
 mod awake;
 mod check;
+mod drop;
 mod keys;
 mod page;
 mod picture;
@@ -79,6 +80,8 @@ fn main() -> Result<()> {
     let versions = format!("Version {}, with {}", env!("CARGO_PKG_VERSION"), mpv.get("mpv-version")?.as_str().unwrap_or("mpv"));
     let handle = Handle(mpv.handle());
 
+    #[cfg(target_os = "linux")]
+    drop::prepare();
     slint::BackendSelector::new().backend_name("winit".into()).renderer_name("femtovg".into()).require_opengl().select().context("no window with OpenGL is possible here")?;
     let app = App::new().context("the window cannot be opened")?;
     let (send, commands) = channel();
@@ -125,6 +128,8 @@ fn main() -> Result<()> {
         send.send(Command::Open { items: args.items, add: false })?;
     }
     let shown = app.run().context("the window failed");
+    #[cfg(target_os = "linux")]
+    drop::end();
     page.write_waiting(); // a slider moved just before the end
     send.send(Command::Quit).ok(); // fails when the player has already ended
     drop((app, send));

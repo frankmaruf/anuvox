@@ -12,6 +12,7 @@ trap 'pactl unload-module "$MOD"; rm -rf "$W"' EXIT
 rm -f "$OUT"/*.ppm "$OUT"/*.png
 run() { XDG_DATA_HOME="$W/data" XDG_CONFIG_HOME="$W/config" XDG_CACHE_HOME="$W/cache" XDG_PICTURES_DIR="$W" "$BIN" --audio-device "pulse/$SINK" "$@"; }
 for film in "$@"; do run "$film" --check /dev/null & P=$!; sleep 14; kill $P; wait $P 2>/dev/null || true; done   # a history to show
+if command -v wl-copy >/dev/null; then printf "%s" "$(realpath "$1")" | wl-copy; export ANUVOX_COPIED=1; else echo "(no wl-copy: pasting is not tried)"; fi
 run "$@" --tour "$OUT" | tee "$W/said"
 for f in "$OUT"/*.ppm; do ffmpeg -nostdin -v error -y -i "$f" "${f%.ppm}.png"; rm "$f"; done
 grep -q '^0 of' "$W/said"

@@ -58,11 +58,18 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
     let playing = || -> Box<dyn Fn(&App) -> bool> { Box::new(move |_| state().status == Status::Playing) };
     let paused = || -> Box<dyn Fn(&App) -> bool> { Box::new(move |_| state().status == Status::Paused) };
     let point = |app: &App, x: f32, y: f32| at(app, |position| WindowEvent::PointerMoved { position }, x, y);
-    let (open, typed, count) = (send.clone(), items.last().cloned().unwrap_or_default(), items.len());
+    let (open, close, typed, count) = (send.clone(), send.clone(), items.last().cloned().unwrap_or_default(), items.len());
     // Name, how long to wait before looking, what to do, what must be true then.
     #[rustfmt::skip]
     let steps: Vec<Step> = vec![
         ("start", 2500, Box::new(|_| ()), Box::new(|app| app.global::<Player>().get_recent().row_count() > 0)),
+        // What tools/window-tour.sh has copied, with the clipboard of the real desktop.
+        ("copied-elsewhere", 1800, Box::new(|app| {
+            app.window().dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
+            key(app, "v");
+            app.window().dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
+        }), Box::new(move |_| std::env::var_os("ANUVOX_COPIED").is_none() || state().status == Status::Playing)),
+        ("closed-again", 900, Box::new(move |_| drop(close.send(Command::Close))), Box::new(move |_| state().status == Status::Idle)),
         ("q-is-a-letter-here", 400, letter("q"), Box::new(|app| app.get_typed() == "q")),
         ("field-left", 400, special(Key::Escape), Box::new(|app| app.get_typed().is_empty())),
         ("keys-after-the-field", 400, letter("x"), Box::new(|app| app.get_typed() == "x")),
@@ -151,7 +158,8 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             app.window().set_size(LogicalSize::new(1280.0, 720.0));
             key(app, &SharedString::from(Key::Escape));
         }), Box::new(move |app| !app.get_settings() && state().status == Status::Playing && state().hardware_decoder.is_empty())),
-        ("calm", 4500, Box::new(move |app| point(app, 640.0, 300.0)), Box::new(|app| !app.get_glass())),
+        ("dropping", 300, Box::new(|app| app.set_dropping("Let go to watch".into())), Box::new(|_| true)),
+        ("calm", 4500, Box::new(move |app| { app.set_dropping("".into()); point(app, 640.0, 300.0) }), Box::new(|app| !app.get_glass())),
         ("closed", 1500, Box::new(move |_| drop(send.send(Command::Close))), Box::new(move |_| state().status == Status::Idle)),
     ];
     let (weak, n, failed) = (app.as_weak(), RefCell::new(0), Rc::new(RefCell::new(0)));
