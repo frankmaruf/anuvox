@@ -295,6 +295,8 @@ dependencies = [
  "slint",
  "slint-build",
  "tempfile",
+ "toml",
+ "toml_edit",
  "tracing",
  "tracing-subscriber",
 ]
@@ -309,6 +311,7 @@ dependencies = [
  "anuvox-player",
  "anyhow",
  "clap",
+ "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -328,6 +331,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml",
+ "toml_edit",
  "tracing",
 ]
 

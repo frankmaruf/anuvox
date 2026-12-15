@@ -18,7 +18,7 @@ use anuvox_engines::{
 };
 use anuvox_llm::claude_code::{ClaudeCode, ClaudeTranslator};
 use anuvox_player::{
-    control::{Command, Sound, Status, default_shortcuts},
+    control::{Command, Sound, Status, default_shortcuts, read_shortcuts},
     controller::{Controller, Settings},
     ipc::MpvProcess,
 };
@@ -212,16 +212,17 @@ fn play(dirs: &Dirs, config: &Config, items: Vec<String>, to: Option<String>, du
         mpv.push(format!("--audio-device={d}"));
     }
     mpv.push("--force-window=yes".into());
-    let shortcuts = config
-        .shortcuts
-        .iter()
-        .map(|(k, v)| Ok((k.clone(), v.clone().try_into::<Command>().with_context(|| format!("shortcut '{k}' in the settings"))?)))
-        .collect::<Result<Vec<_>>>()?;
+    let (shortcuts, mistakes) = read_shortcuts(&config.shortcuts, serde_json::to_value);
+    mistakes.iter().for_each(|m| eprintln!("{m}"));
+    mpv.extend(config.player.mpv.iter().map(|(k, v)| format!("--{k}={v}")));
     let settings = Settings { player: config.player.clone(), dub: config.dub.clone(), show_notices: true, silent: false };
     let library = Library::open(&dirs.data.join("anuvox.db"))?;
     let mut player = Controller::new(Box::new(MpvProcess::start(&mpv)?), library, open_cache(dirs)?, settings, Box::new(anuvox_player::system_output))?;
-    for (key, command) in default_shortcuts().into_iter().chain(shortcuts) {
-        player.bind(&key, &command)?;
+    for (key, command) in default_shortcuts() {
+        player.bind(&key, Some(&command))?;
+    }
+    for (key, command) in shortcuts {
+        player.bind(&key, command.as_ref())?;
     }
     match to.as_deref() {
         Some("original") => player.want_sound(Sound::Original),

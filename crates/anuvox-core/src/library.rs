@@ -123,6 +123,17 @@ impl Library {
         Ok(())
     }
 
+    /// Small things a window wants back next time, such as its size. They are no settings.
+    pub fn recall<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
+        let data = self.db.query_row("SELECT data FROM memory WHERE name = ?", [name], |r| r.get::<_, String>(0)).optional()?;
+        Ok(data.and_then(|d| serde_json::from_str(&d).ok()))
+    }
+
+    pub fn keep<T: Serialize>(&self, name: &str, value: &T) -> Result<()> {
+        self.db.execute("INSERT OR REPLACE INTO memory VALUES (?, ?)", params![name, serde_json::to_string(value)?])?;
+        Ok(())
+    }
+
     /// The open queue and whatever else the player wants back after closing.
     pub fn session<T: DeserializeOwned>(&self) -> Result<Option<T>> {
         let data = self.db.query_row("SELECT data FROM player_session", [], |r| r.get::<_, String>(0)).optional()?;

@@ -29,6 +29,7 @@ const MIGRATIONS: &[&str] = &[
      CREATE TABLE output (name TEXT PRIMARY KEY, volume REAL NOT NULL, delay REAL NOT NULL);
      CREATE TABLE player_session (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);",
     "ALTER TABLE item ADD COLUMN added TEXT NOT NULL DEFAULT '[]';",
+    "CREATE TABLE memory (name TEXT PRIMARY KEY, data TEXT NOT NULL);",
 ];
 
 pub struct Cache {

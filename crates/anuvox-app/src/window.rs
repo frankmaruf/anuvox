@@ -4,10 +4,13 @@ use crate::{
     App, Choice, Film, Keys, Player, Queued, Recent, awake,
     check::Check,
     keys,
+    page::Page,
     picture::{Handle, Picture},
-    recent, view,
+    recent,
+    settings::Input,
+    view,
 };
-use anuvox_core::config::{Config, Dirs};
+use anuvox_core::config::{Dirs, Wheel};
 use anuvox_player::control::{Command, Mode, Repeat, Sound, State, Status};
 use anyhow::{Context, Result};
 use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
@@ -86,7 +89,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// Changes only the rows that differ, so that the row under the pointer stays the same one.
-fn fill<T: Clone + PartialEq + 'static>(now: &ModelRc<T>, new: Vec<T>, set: impl FnOnce(ModelRc<T>)) {
+pub fn fill<T: Clone + PartialEq + 'static>(now: &ModelRc<T>, new: Vec<T>, set: impl FnOnce(ModelRc<T>)) {
     let Some(model) = now.as_any().downcast_ref::<VecModel<T>>() else { return set(ModelRc::new(VecModel::from(new))) };
     if model.row_count() != new.len() {
         return model.set_vec(new);
@@ -157,13 +160,19 @@ fn take_in(app: &App, s: State) {
     fill(&p.get_chapters(), marks.collect(), |m| p.set_chapters(m));
     let queue = s.queue.iter().map(|e| Queued { id: e.id as i32, title: e.title.as_str().into(), now: Some(e.id) == s.current });
     fill(&p.get_queue(), queue.collect(), |m| p.set_queue(m));
-    if let Some((n, text)) = s.notice.as_ref().filter(|n| old.notice.as_ref().is_none_or(|o| o.0 != n.0)) {
-        p.set_notice(sentence(text).into());
-        p.set_notice_number(*n as i32);
+    if let Some((_, text)) = s.notice.as_ref().filter(|n| old.notice.as_ref().is_none_or(|o| o.0 != n.0)) {
+        tell(app, text);
     }
     if !open && old.status != Status::Idle {
         look_up_recent(app);
     }
+}
+
+/// Shows a message for a few seconds.
+pub fn tell(app: &App, text: &str) {
+    let p = app.global::<Player>();
+    p.set_notice(sentence(text).into());
+    p.set_notice_number(p.get_notice_number() + 1);
 }
 
 /// Messages come as parts of a sentence; alone on the screen they start like one.
@@ -201,7 +210,7 @@ fn look_up_recent(app: &App) {
 }
 
 /// The window's buttons, as commands of the control interface.
-fn connect_actions(app: &App, dirs: &Dirs, send: &Sender<Command>) {
+fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Command>) {
     let p = app.global::<Player>();
     // A failed send means the player is ending, and the window with it.
     let to_player = {
@@ -235,7 +244,11 @@ fn connect_actions(app: &App, dirs: &Dirs, send: &Sender<Command>) {
     let send = to_player.clone();
     p.on_set_speed(move |x| send(Command::Speed { to: f64::from(x) }));
     let send = to_player.clone();
-    p.on_set_under_dub(move |to| send(Command::UnderDub { to }));
+    let settings = page.clone();
+    p.on_set_under_dub(move |to| {
+        send(Command::UnderDub { to });
+        settings.later(if state().mode == Mode::Mixed { "mixed_level" } else { "duck_level" }, Input::Level(to));
+    });
     let send = to_player.clone();
     p.on_choose_sound(move |id| {
         let s = state();
@@ -258,13 +271,16 @@ fn connect_actions(app: &App, dirs: &Dirs, send: &Sender<Command>) {
         }
     });
     let send = to_player.clone();
+    let settings = page.clone();
     p.on_step(move |what, n| {
+        if what == "subtitle-size" {
+            return settings.input("subtitle_size", Input::Step(n)); // for all films
+        }
         let (s, n) = (state(), f64::from(n));
         let moved = |now: f64, step: f64, normal: f64| if n == 0.0 { normal } else { ((now + n * step) / step).round() * step };
         send(match what.as_str() {
             "audio-delay" => Command::AudioDelay { to: moved(s.audio_delay, 0.05, 0.0) },
-            "subtitle-delay" => Command::SubtitleDelay { to: moved(s.subtitle_delay, 0.1, 0.0) },
-            _ => Command::SubtitleSize { to: moved(s.subtitle_size, 0.1, 1.0) },
+            _ => Command::SubtitleDelay { to: moved(s.subtitle_delay, 0.1, 0.0) },
         });
     });
     let send = to_player.clone();
@@ -275,14 +291,19 @@ fn connect_actions(app: &App, dirs: &Dirs, send: &Sender<Command>) {
     p.on_move_entry(move |id, to| send(Command::MoveEntry { id: id as u64, to: to as usize }));
     let send = to_player.clone();
     p.on_open_item(move |item| send(Command::Open { items: vec![as_typed(&item)], add: false }));
-    let (send, turned) = (to_player.clone(), Cell::new(0.0));
+    let (send, settings, turned) = (to_player.clone(), page.clone(), Cell::new(0.0));
     p.on_wheel(move |by| {
         // A wheel moves by 60 at once, a touchpad by many small steps.
         turned.set(turned.get() + by);
         let steps = (turned.get() / 60.0).trunc();
         if steps != 0.0 {
             turned.set(turned.get() - steps * 60.0);
-            send(Command::VolumeBy { by: f64::from(steps) * 5.0 });
+            let by = f64::from(steps) * 5.0;
+            match settings.config().player.wheel {
+                Wheel::Volume => send(Command::VolumeBy { by }),
+                Wheel::Seek => send(Command::Skip { by, rough: false }),
+                Wheel::Nothing => {}
+            }
         }
     });
     let (weak, send) = (app.as_weak(), to_player.clone());
@@ -308,7 +329,7 @@ fn snap(x: f32, to: f64, within: f64) -> f64 {
 }
 
 /// Files copied in a file manager arrive as "file:///…", paths often with quotes around them.
-fn as_typed(text: &str) -> String {
+pub fn as_typed(text: &str) -> String {
     let t = text.lines().next().unwrap_or_default().trim().trim_matches(['"', '\'']);
     let Some(path) = t.strip_prefix("file://") else { return t.into() };
     let bytes = path.as_bytes();
@@ -350,19 +371,21 @@ pub struct Signals {
     pub freed: Sender<()>,
 }
 
-pub fn connect(app: &App, mpv: Handle, dirs: &Dirs, config: &Config, send: &Sender<Command>, signals: Signals, check: Option<Check>) -> Result<StateSender> {
-    let own = config.shortcuts.iter().map(|(k, v)| Ok((k.clone(), v.clone().try_into().with_context(|| format!("shortcut '{k}' in the settings"))?)));
-    let shortcuts = keys::Keys::new(own.collect::<Result<_>>()?);
-    let to_player = send.clone();
-    let weak = app.as_weak();
+pub fn connect(app: &App, mpv: Handle, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Command>, signals: Signals, check: Option<Check>) -> Result<StateSender> {
+    let (to_player, weak, settings) = (send.clone(), app.as_weak(), page.clone());
     app.global::<Keys>().on_pressed(move |text, ctrl, alt, shift| {
         if state().status == Status::Idle && keys::writes(&text, ctrl, alt) {
             weak.upgrade().into_iter().for_each(|app| app.invoke_type(text.clone()));
-            return true;
+            return "done".into();
         }
-        shortcuts.command(&text, ctrl, alt, shift).is_some_and(|c| to_player.send(c).is_ok())
+        match settings.action(&text, ctrl, alt, shift) {
+            Some(keys::Action::Window(what)) => what.into(),
+            // A failed send means the player is ending.
+            Some(keys::Action::Player(c)) => to_player.send(c).map_or("", |()| "done").into(),
+            None => "".into(),
+        }
     });
-    connect_actions(app, dirs, send);
+    connect_actions(app, dirs, page, send);
     SHOWN.with_borrow_mut(|s| s.dirs = Some(dirs.clone()));
     look_up_recent(app);
 

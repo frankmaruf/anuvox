@@ -52,6 +52,17 @@ unsafe fn to_json(n: &sys::mpv_node) -> Value {
 impl MpvInside {
     /// `options` are added after Anuvox's own and so can change them.
     pub fn start(options: &[(&str, &str)]) -> Result<MpvInside> {
+        Ok(Self::start_with(options, &[])?.0)
+    }
+
+    fn option(&self, name: &str, value: &str) -> Result<()> {
+        let (key, text) = (CString::new(name)?, CString::new(value)?);
+        // SAFETY: both strings live until the call returns.
+        check(unsafe { sys::mpv_set_option_string(self.handle, key.as_ptr(), text.as_ptr()) }, name)
+    }
+
+    /// As [`Self::start`], with the user's own options. Says which of those mpv refused.
+    pub fn start_with(options: &[(&str, &str)], own: &[(String, String)]) -> Result<(MpvInside, Vec<String>)> {
         // mpv refuses to start when numbers are written the local way, with a comma.
         // SAFETY: called before mpv or any thread of it exists.
         unsafe { libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr()) };
@@ -62,13 +73,13 @@ impl MpvInside {
         }
         let mpv = MpvInside { handle, before_close: None };
         for (k, v) in OPTIONS.iter().chain(options) {
-            let (key, value) = (CString::new(*k)?, CString::new(*v)?);
-            // SAFETY: both strings live until the call returns.
-            check(unsafe { sys::mpv_set_option_string(mpv.handle, key.as_ptr(), value.as_ptr()) }, k)?;
+            mpv.option(k, v)?;
         }
+        // The user's own come last and may fail: a typing mistake must not cost the player.
+        let refused = own.iter().filter_map(|(k, v)| mpv.option(k, v).err()).map(|e| format!("{e:#}")).collect();
         // SAFETY: a fresh, not yet initialized handle.
         check(unsafe { sys::mpv_initialize(mpv.handle) }, "start")?;
-        Ok(mpv)
+        Ok((mpv, refused))
     }
 
     /// Runs once before mpv ends, however that comes about. Whoever draws mpv's picture must

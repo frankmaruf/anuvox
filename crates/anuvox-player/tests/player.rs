@@ -63,6 +63,7 @@ scenarios! {
     shows_a_new_place_at_once
     play_goes_on_with_the_last_queue
     a_wrong_name_does_not_end_the_film
+    new_settings_reach_the_running_film
 }
 
 struct Place {
@@ -326,7 +327,8 @@ fn obeys_keys_and_reports_mistakes(connect: Connect) {
     let p = Place::new(connect);
     let film = p.film("film.mkv", 30.0, &["eng"]);
     let mut c = p.player();
-    c.bind("x", &C::Skip { by: 12.0, rough: false }).unwrap();
+    c.bind("x", Some(&C::Skip { by: 12.0, rough: false })).unwrap();
+    c.bind("m", None).unwrap();
     open(&mut c, &[&film]);
     c.apply(C::Press { key: "x".into() });
     until(&mut c, 3.0, "the key skipped", |s| s.position > 12.0);
@@ -596,4 +598,33 @@ fn play_goes_on_with_the_last_queue(connect: Connect) {
     c.apply(C::Play);
     assert_eq!(c.state().notice.as_ref().unwrap().1, "nothing was open last time");
     close(c);
+}
+
+fn new_settings_reach_the_running_film(connect: Connect) {
+    let p = Place::new(connect);
+    let films = [p.film("1.mkv", 40.0, &["eng", "jpn"]), p.film("2.mkv", 41.0, &["eng", "jpn"])];
+    let mut c = p.player();
+    let (send, changes) = std::sync::mpsc::channel();
+    c.follow_settings(changes);
+    open(&mut c, &[&films[0], &films[1]]);
+    assert_eq!(c.state().selected(TrackKind::Audio), 1);
+    let mut player = p.config.clone();
+    (player.audio_languages, player.subtitle_size, player.subtitle_box) = (vec!["ja".into()], 1.5, true);
+    let dub = DubConfig { duck_level: 0.3, ..Default::default() };
+    send.send(Settings { player, dub, show_notices: false, silent: true }).unwrap();
+    until(&mut c, 2.0, "bigger subtitles", |s| s.subtitle_size == 1.5 && s.under_dub == 0.3);
+    assert!(c.state().notice.is_none(), "{:?}", c.state().notice);
+    assert_eq!(c.state().selected(TrackKind::Audio), 1, "the running film keeps its track");
+    c.apply(C::Next);
+    until(&mut c, 5.0, "the next film follows", |s| s.title == "2" && s.selected(TrackKind::Audio) == 2);
+}
+
+#[cfg(feature = "libmpv")]
+#[test]
+fn a_wrong_option_of_the_user_does_not_stop_mpv() {
+    use anuvox_player::inside::MpvInside;
+    let own = [("sub-font-size", "50"), ("no-such-thing", "1")].map(|(k, v)| (k.to_string(), v.to_string()));
+    let (mut mpv, refused) = MpvInside::start_with(&[("vo", "null"), ("ao", "null")], &own).unwrap();
+    assert!(refused.len() == 1 && refused[0].contains("no-such-thing"), "{refused:?}");
+    assert_eq!(mpv.get("sub-font-size").unwrap(), 50.0);
 }

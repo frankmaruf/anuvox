@@ -1,9 +1,10 @@
 import { Theme, Icon, Icons, Wave, Label } from "theme.slint";
 import { Player } from "player.slint";
-import { Tap } from "parts.slint";
+import { Tap, Focus } from "parts.slint";
 
 export component Start inherits Rectangle {
     in property <bool> can-drop;
+    callback settings();
     out property <string> typed: address.text;
     public function type(text: string) { address.text += text; address.focus(); address.set-selection-offsets(10000, 10000); }
     // Opens what was copied elsewhere, at once.
@@ -12,10 +13,12 @@ export component Start inherits Rectangle {
         if (address.text != "") { Player.open-item(address.text); address.text = ""; }
     }
     background: #080706;
+    property <bool> sure;
     property <int> columns: clamp(Math.floor((self.width - 144px) / 284px), 1, 6);
     property <length> margin: (self.width - columns * 284px + 32px) / 2;
     property <length> top: max(24px, (self.height - (Player.recent.length > 0 ? 560px : 240px)) / 2);
 
+    Tap { x: parent.width - 64px; y: 24px; icon: Icons.settings; label: "Settings"; tapped => { root.settings(); } }
     Wave { x: (parent.width - self.width) / 2; y: root.top; size: 56px; }
     Label { y: root.top + 80px; width: 100%; height: 40px; text: "What shall we watch?"; font-size: Theme.title; font-weight: 600; horizontal-alignment: center; }
     Rectangle {
@@ -27,7 +30,7 @@ export component Start inherits Rectangle {
             accessible-role: text-input;
             accessible-label: "File or link";
             accepted => { if (self.text != "") { Player.open-item(self.text); self.text = ""; } }
-            key-pressed(e) => { if (e.text == Key.Escape) { self.text = ""; self.clear-focus(); return accept; } return reject; }
+            key-pressed(e) => { if (e.text == Key.Escape) { self.text = ""; Focus.given-back += 1; return accept; } return reject; }
         }
         if address.text == "": Label { x: 28px; width: parent.width - 184px; height: 100%; text: root.can-drop ? "Drop a file here, or paste a link" : "Paste a link or a file name"; color: Theme.text2; font-size: 16px; overflow: elide; }
         Rectangle {
@@ -42,8 +45,13 @@ export component Start inherits Rectangle {
     if Player.recent.length > 0: Label { x: root.margin; y: root.top + 288px; height: 24px; text: "Continue"; font-size: Theme.large; font-weight: 600; }
     if Player.recent.length > 0: Rectangle {
         x: root.width - root.margin - 120px; y: root.top + 288px; width: 120px; height: 24px;
-        Label { width: 100%; height: 100%; text: "Forget all"; font-size: Theme.small; color: forget.has-hover ? Theme.text : Theme.text2; horizontal-alignment: right; }
-        forget := TouchArea { mouse-cursor: pointer; clicked => { Player.forget-history(); } }
+        Label { width: 100%; height: 100%; text: root.sure ? "Really forget all?" : "Forget all"; font-size: Theme.small; color: forget.has-hover ? Theme.text : Theme.text2; horizontal-alignment: right; }
+        forget := TouchArea {
+            mouse-cursor: pointer;
+            // It cannot be undone, so one careless click is not enough.
+            clicked => { if (root.sure) { Player.forget-history(); } root.sure = !root.sure; }
+            changed has-hover => { if (!self.has-hover) { root.sure = false; } }
+        }
     }
     for r[i] in Player.recent: Rectangle {
         visible: i < root.columns;

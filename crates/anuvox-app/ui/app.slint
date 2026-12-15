@@ -1,9 +1,10 @@
 import { Theme, Icon, Icons, Wave, Glass, Label } from "theme.slint";
 import { Player, Choice, Queued, Recent } from "player.slint";
-import { Tap, Hint, Menu, Options, Option, Stepper, Slider, Gap } from "parts.slint";
+import { Tap, Hint, Focus, Menu, Options, Option, Stepper, Slider, Gap } from "parts.slint";
 import { Island } from "island.slint";
 import { Queue } from "queue.slint";
 import { Start } from "start.slint";
+import { Settings, SettingsPage, Setting, Cap } from "settings.slint";
 import "../fonts/Inter-Regular.otf";
 import "../fonts/Inter-Medium.otf";
 import "../fonts/Inter-SemiBold.otf";
@@ -14,7 +15,7 @@ import "../fonts/NotoSansDevanagari-Regular.ttf";
 import "../fonts/NotoSansDevanagari-Medium.ttf";
 import "../fonts/NotoSansDevanagari-SemiBold.ttf";
 
-export { Player, Choice, Queued, Recent, Theme }
+export { Player, Choice, Queued, Recent, Settings, Setting, Cap, Theme }
 
 // The film, drawn by mpv into a texture, and its blurred copy for the glass.
 export global Film {
@@ -23,8 +24,8 @@ export global Film {
 }
 
 export global Keys {
-    // Returns whether the key means something.
-    callback pressed(string, bool, bool, bool) -> bool;
+    // Returns "" for a key that means nothing, "done", or what the window itself has to do.
+    callback pressed(string, bool, bool, bool) -> string;
 }
 
 export component App inherits Window {
@@ -33,11 +34,14 @@ export component App inherits Window {
     // Where the film is drawn, and whether its blurred copy is needed right now.
     out property <length> stage-width: side != "" ? root.width - min(400px, root.width * 0.45) : root.width;
     out property <length> stage-height: root.height;
-    out property <bool> glass: Player.open && (awake || menu != "" || flash.shown || toast.shown || figures);
+    out property <bool> glass: Player.open && !settings && (awake || menu != "" || flash.shown || toast.shown || figures);
     // Open menu: "volume", "sound", "subtitles", "speed", "more". Open panel: "queue".
     in-out property <string> menu;
     in-out property <string> side;
     in-out property <bool> figures;
+    in-out property <bool> settings;
+    // Over the window while files are dragged: "", or what letting go would do.
+    in property <string> dropping;
     out property <string> typed: start.typed;
     property <bool> awake: true;
 
@@ -54,10 +58,26 @@ export component App inherits Window {
     property <bool> watching: Player.open;
     changed watching => { keys.focus(); root.menu = ""; root.wake(); if (!root.watching) { root.side = ""; } }
 
+    property <int> given-back: Focus.given-back;
+    changed given-back => { keys.focus(); }
+
     // A button that vanishes under the pointer cannot take its hint back itself.
     property <int> rows: Player.queue.length;
     changed rows => { Hint.text = ""; }
     changed side => { Hint.text = ""; }
+
+    property <string> does;
+    // The film waits behind the settings, and goes on afterwards if it was running.
+    property <bool> paused-for-settings;
+    public function open-settings() {
+        root.menu = ""; Hint.text = ""; Settings.show(Settings.section); root.settings = true; keys.focus();
+        root.paused-for-settings = Player.playing;
+        if (Player.playing) { Player.act("pause"); }
+    }
+    public function close-settings() {
+        root.settings = false; Settings.waiting = ""; Settings.list = ""; Settings.search = ""; Hint.text = ""; keys.focus(); root.wake();
+        if (root.paused-for-settings) { Player.act("play"); }
+    }
 
     function wake() { root.awake = true; rest.restart(); }
     // Letters pressed while no film is open are the start of a name.
@@ -66,15 +86,26 @@ export component App inherits Window {
 
     keys := FocusScope {
         key-pressed(e) => {
+            if (root.settings) {
+                if (Settings.waiting != "") {
+                    if (e.text == Key.Escape) { Settings.waiting = ""; } else { Settings.take-key(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift); }
+                } else if (e.text == Key.Escape) {
+                    if (Settings.list != "") { Settings.list = ""; } else { root.close-settings(); }
+                } else if (e.modifiers.control && e.text == "f") { page.search(); }
+                // The film rests, and so do its keys.
+                return accept;
+            }
             if (e.text == Key.Escape && (root.menu != "" || root.side != "")) {
                 if (root.menu != "") { root.menu = ""; } else { root.side = ""; }
                 return accept;
             }
             if (e.modifiers.control && e.text == "v") { start.paste(); self.focus(); return accept; }
-            if (e.modifiers.control && e.text == "o") { Player.browse("open"); return accept; }
-            if (Player.open && e.text == "i") { root.figures = !root.figures; return accept; }
-            if (Player.open && e.text == "l" && e.modifiers.control) { root.side = root.side == "queue" ? "" : "queue"; return accept; }
-            Keys.pressed(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift) ? accept : reject
+            root.does = Keys.pressed(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift);
+            if (root.does == "browse") { Player.browse("open"); }
+            if (root.does == "settings") { root.open-settings(); }
+            if (root.does == "facts" && Player.open) { root.figures = !root.figures; }
+            if (root.does == "queue" && Player.open) { root.side = root.side == "queue" ? "" : "queue"; }
+            root.does == "" ? reject : accept
         }
     }
 
@@ -111,15 +142,16 @@ export component App inherits Window {
             visible: self.opacity > 0;
             animate opacity { duration: Theme.quick; easing: ease-out; }
             Glass {
-                x: 24px; y: 24px; width: min(name-label.preferred-width + 48px, root.stage-width - 260px); height: 52px; border-radius: 26px;
+                x: 24px; y: 24px; width: min(name-label.preferred-width + 48px, root.stage-width - 304px); height: 52px; border-radius: 26px;
                 blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
                 name-label := Label { x: 24px; width: parent.width - 48px; height: 100%; text: Player.title; font-weight: 500; overflow: elide; }
             }
             Glass {
-                x: parent.width - self.width - 24px; y: 24px; width: 2 * 44px + 12px; height: 52px; border-radius: 26px;
+                x: parent.width - self.width - 24px; y: 24px; width: 3 * 44px + 12px; height: 52px; border-radius: 26px;
                 blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
                 Tap { x: 8px; y: 6px; icon: Icons.queue; label: "Queue"; on: root.side == "queue"; tapped => { root.side = root.side == "queue" ? "" : "queue"; } }
-                Tap { x: 52px; y: 6px; solid: true; icon: "M4 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0 M10.5 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0 M17 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0"; label: "More"; on: root.menu == "more"; tapped => { more.at-x = root.stage-width - 24px; more.at-y = 84px; root.menu = root.menu == "more" ? "" : "more"; } }
+                Tap { x: 52px; y: 6px; icon: Icons.settings; label: "Settings"; tapped => { root.open-settings(); } }
+                Tap { x: 96px; y: 6px; solid: true; icon: "M4 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0 M10.5 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0 M17 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0"; label: "More"; on: root.menu == "more"; tapped => { more.at-x = root.stage-width - 24px; more.at-y = 84px; root.menu = root.menu == "more" ? "" : "more"; } }
             }
             if Hint.text != "": Glass {
                 x: (parent.width - self.width) / 2; y: island.y - 44px; width: hint-label.preferred-width + 28px; height: 32px; border-radius: 16px;
@@ -238,9 +270,17 @@ export component App inherits Window {
     }
 
     if !Player.open: Rectangle { background: #080706; }
-    start := Start { visible: !Player.open; can-drop: root.can-drop; width: 100%; height: 100%; }
+    start := Start { visible: !Player.open; can-drop: root.can-drop; settings => { root.open-settings(); } width: 100%; height: 100%; }
 
     if Player.open && root.side == "queue": Queue { x: root.stage-width; width: root.width - root.stage-width; height: 100%; close => { root.side = ""; } }
+
+    page := SettingsPage { visible: root.settings; width: 100%; height: 100%; close => { root.close-settings(); } }
+
+    if root.dropping != "": Rectangle {
+        background: rgba(0, 0, 0, 0.55);
+        Rectangle { x: 16px; y: 16px; width: parent.width - 32px; height: parent.height - 32px; border-radius: Theme.radius; border-width: 2px; border-color: Theme.accent; }
+        Label { width: 100%; height: 100%; text: root.dropping; font-size: Theme.title; font-weight: 600; horizontal-alignment: center; }
+    }
 
     // Messages, also on the start screen: a film that cannot be opened ends there.
     toast := Glass {
@@ -252,9 +292,9 @@ export component App inherits Window {
         visible: self.opacity > 0;
         animate opacity { duration: Theme.quick; easing: ease-out; }
         width: min(toast-label.preferred-width + 48px, root.stage-width - 48px, 640px); height: toast-label.preferred-height + 28px; border-radius: min(self.height / 2, 24px);
-        x: (root.stage-width - self.width) / 2; y: 88px;
-        blurred: Player.open ? Film.blurred : @image-url(""); video-width: root.stage-width; video-height: root.stage-height;
-        tint: Player.open ? Theme.glass : Theme.raised;
+        x: (root.stage-width - self.width) / 2; y: root.settings ? root.height - self.height - 28px : 88px;
+        blurred: Player.open && !root.settings ? Film.blurred : @image-url(""); video-width: root.stage-width; video-height: root.stage-height;
+        tint: Player.open && !root.settings ? Theme.glass : Theme.raised;
         toast-label := Label { x: 24px; y: 14px; width: parent.width - 48px; text: Player.notice; wrap: word-wrap; }
     }
 }

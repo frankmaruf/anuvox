@@ -29,6 +29,7 @@ const MAX_FAILURES: usize = 3;
 /// "Previous" returns to the start of the item first when it has run this long.
 const RESTART_AFTER: f64 = 5.0;
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub player: PlayerConfig,
     pub dub: DubConfig,
@@ -46,6 +47,7 @@ pub struct Controller {
     library: Library,
     cache: Cache,
     settings: Settings,
+    new_settings: Option<Receiver<Settings>>,
     probe: OutputProbe,
     queue: Queue,
     state: State,
@@ -110,16 +112,14 @@ impl Controller {
         for p in OBSERVED {
             mpv.observe(p)?;
         }
-        let p = &settings.player;
-        mpv.set("alang", json!(p.audio_languages.join(",")))?;
-        mpv.set("slang", json!(p.subtitle_languages.join(",")))?;
-        mpv.set("hwdec", json!(if p.hardware_decoding { "auto-safe" } else { "no" }))?;
+        tell_mpv(&mut *mpv, &settings.player, None)?;
         let now = Instant::now();
         let mut c = Controller {
             mpv,
             library,
             cache,
             settings,
+            new_settings: None,
             probe,
             queue: Queue::default(),
             state: State::default(),
@@ -140,6 +140,23 @@ impl Controller {
         c.use_levels();
         c.follow_output()?;
         Ok(c)
+    }
+
+    /// Takes changed settings from here while it runs. They are no command on purpose: a remote
+    /// control may play films, but not rewrite the settings.
+    pub fn follow_settings(&mut self, changes: Receiver<Settings>) {
+        self.new_settings = Some(changes);
+    }
+
+    fn use_settings(&mut self, new: Settings) -> Result<()> {
+        let old = std::mem::replace(&mut self.settings, new);
+        tell_mpv(&mut *self.mpv, &self.settings.player, Some(&old.player))?;
+        if old.dub.offset_ms != self.settings.dub.offset_ms && matches!(self.state.sound, Sound::Dub(_)) {
+            self.use_sound(self.state.sound.clone())?; // the clips are laid out anew
+        }
+        self.use_levels();
+        self.changed = true;
+        Ok(())
     }
 
     pub fn state(&self) -> &State {
@@ -181,8 +198,9 @@ impl Controller {
         Ok(true)
     }
 
-    /// Lets a key in mpv's own window send a command.
-    pub fn bind(&mut self, key: &str, command: &Command) -> Result<()> {
+    /// Lets a key in mpv's own window send a command, or nothing at all.
+    pub fn bind(&mut self, key: &str, command: Option<&Command>) -> Result<()> {
+        let Some(command) = command else { return self.mpv.command(&["keybind", key, "ignore"]) };
         let message = serde_json::to_string(&serde_json::to_string(command)?)?;
         self.mpv.command(&["keybind", key, &format!("script-message anuvox {message}")])
     }
@@ -683,6 +701,11 @@ impl Controller {
                 self.notice(format!("{e:#}"));
             }
         }
+        if let Some(new) = self.new_settings.as_ref().and_then(|r| r.try_iter().last())
+            && let Err(e) = self.use_settings(new)
+        {
+            self.notice(format!("{e:#}"));
+        }
         self.follow_dub();
         let speaking = self.voice.as_ref().is_some_and(|v| v.speaking) && self.state.status == Status::Playing;
         if speaking != self.state.speaking {
@@ -896,6 +919,28 @@ impl Controller {
         }
         Ok(())
     }
+}
+
+/// Tells mpv the settings that are its own business: all of them, or those that differ from `old`.
+fn tell_mpv(mpv: &mut dyn Transport, new: &PlayerConfig, old: Option<&PlayerConfig>) -> Result<()> {
+    let values = |p: &PlayerConfig| {
+        [
+            ("alang", json!(p.audio_languages.join(","))),
+            ("slang", json!(p.subtitle_languages.join(","))),
+            ("hwdec", json!(if p.hardware_decoding { "auto-safe" } else { "no" })),
+            ("sub-scale", json!(p.subtitle_size.clamp(0.2, 5.0))),
+            ("sub-pos", json!(p.subtitle_position.clamp(0.0, 150.0))),
+            ("sub-border-style", json!(if p.subtitle_box { "background-box" } else { "outline-and-shadow" })),
+            ("sub-back-color", json!(if p.subtitle_box { "#B0000000" } else { "#00000000" })),
+        ]
+    };
+    let known = old.map(values);
+    for (i, (property, value)) in values(new).into_iter().enumerate() {
+        if known.as_ref().is_none_or(|k| k[i].1 != value) {
+            mpv.set(property, value)?;
+        }
+    }
+    Ok(())
 }
 
 fn precision(rough: bool) -> &'static str {

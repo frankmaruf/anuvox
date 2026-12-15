@@ -112,7 +112,7 @@ fn seed() -> u32 {
     42
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DubConfig {
     /// Fastest a line may be spoken to fit its time.
@@ -125,7 +125,16 @@ pub struct DubConfig {
     pub offset_ms: i32,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wheel {
+    #[default]
+    Volume,
+    Seek,
+    Nothing,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PlayerConfig {
     /// Preferred languages, best first, as codes such as "ja" or "en".
@@ -145,6 +154,17 @@ pub struct PlayerConfig {
     pub dub_language: String,
     /// Folder for screenshots; empty uses the system's pictures folder.
     pub screenshots: PathBuf,
+    /// 1.0 is normal.
+    pub subtitle_size: f64,
+    /// Percent of the height; 100 is the bottom.
+    pub subtitle_position: f64,
+    /// A dark box behind subtitles, for bright films.
+    pub subtitle_box: bool,
+    /// What the mouse wheel does over the film.
+    pub wheel: Wheel,
+    /// Any further mpv options by name, used from the next start.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub mpv: BTreeMap<String, String>,
 }
 
 impl PlayerConfig {
@@ -169,6 +189,11 @@ impl Default for PlayerConfig {
             hardware_decoding: true,
             dub_language: String::new(),
             screenshots: PathBuf::new(),
+            subtitle_size: 1.0,
+            subtitle_position: 100.0,
+            subtitle_box: false,
+            wheel: Wheel::default(),
+            mpv: BTreeMap::new(),
         }
     }
 }
@@ -258,12 +283,33 @@ impl Config {
     }
 
     pub fn save(&self, dirs: &Dirs) -> Result<()> {
-        use std::io::Write;
-        std::fs::create_dir_all(&dirs.config)?;
-        let mut tmp = tempfile::NamedTempFile::new_in(&dirs.config)?;
-        tmp.write_all(toml::to_string_pretty(self)?.as_bytes())?;
-        tmp.persist(Self::path(dirs))?;
-        Ok(())
+        write(dirs, &toml::to_string_pretty(self)?)
+    }
+
+    /// Changes single settings in the file and nothing else in it: comments, order and what
+    /// another program has written meanwhile all stay. `None` returns a setting to its normal
+    /// value. A file that cannot be read, or would not be valid afterwards, is left alone.
+    pub fn change(dirs: &Dirs, changes: &[(&[&str], Option<toml_edit::Value>)]) -> Result<Config> {
+        let path = Self::path(dirs);
+        let old = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => format!("schema = {SCHEMA}\n"),
+            Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
+        };
+        let edit = || -> Result<(String, Config)> {
+            let mut file: toml_edit::DocumentMut = old.parse()?;
+            for (place, value) in changes {
+                set(file.as_table_mut(), place, value.clone())?;
+            }
+            let new = file.to_string();
+            let config = Self::parse(&new)?;
+            Ok((new, config))
+        };
+        let (new, config) = edit().with_context(|| format!("the settings are not changed, {} has a mistake", path.display()))?;
+        if new != old {
+            write(dirs, &new)?;
+        }
+        Ok(config)
     }
 
     /// The profile used for translation, if one is selected.
@@ -275,6 +321,43 @@ impl Config {
         let found = self.claude_profiles.iter().find(|p| p.name == *name);
         found.map(Some).with_context(|| format!("Claude profile '{name}' is selected but not defined"))
     }
+}
+
+fn write(dirs: &Dirs, text: &str) -> Result<()> {
+    use std::io::Write;
+    std::fs::create_dir_all(&dirs.config)?;
+    // Written aside and then swapped, so that a crash never leaves half a file. A link, as
+    // people who keep their settings elsewhere use, stays one.
+    let path = Config::path(dirs);
+    let path = path.canonicalize().unwrap_or(path);
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(&dirs.config))?;
+    tmp.write_all(text.as_bytes())?;
+    tmp.persist(path)?;
+    Ok(())
+}
+
+fn set(table: &mut dyn toml_edit::TableLike, place: &[&str], value: Option<toml_edit::Value>) -> Result<()> {
+    let (first, rest) = place.split_first().context("no setting named")?;
+    if !rest.is_empty() {
+        if table.get(first).is_none() {
+            if value.is_none() {
+                return Ok(());
+            }
+            table.insert(first, toml_edit::table());
+        }
+        let inner = table.get_mut(first).and_then(|i| i.as_table_like_mut()).with_context(|| format!("'{first}' is not a group of settings"))?;
+        return set(inner, rest, value);
+    }
+    match (value, table.get_mut(first).and_then(|i| i.as_value_mut())) {
+        (Some(mut new), Some(old)) => {
+            // The remark behind a value belongs to it.
+            *new.decor_mut() = old.decor().clone();
+            *old = new;
+        }
+        (Some(new), None) => drop(table.insert(first, toml_edit::value(new))),
+        (None, _) => drop(table.remove(first)),
+    }
+    Ok(())
 }
 
 /// A model file: full paths as they are, names relative to the models directory.
@@ -322,6 +405,46 @@ mod tests {
     fn settings_from_m1_still_open() {
         let c = Config::parse(include_str!("../tests/config-m1.toml")).unwrap();
         assert_eq!((c.translation.profile.as_str(), c.voices.len(), c.player.resume), ("work", 3, true));
+    }
+
+    #[test]
+    fn changes_one_setting_and_leaves_the_rest_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |p: &str| dir.path().join(p);
+        let dirs = Dirs { config: at("c"), data: at("d"), cache: at("k") };
+        // Without a file: only what was changed is written.
+        let c = Config::change(&dirs, &[(&["player", "resume"], Some(false.into()))]).unwrap();
+        assert!(!c.player.resume);
+        assert_eq!(std::fs::read_to_string(Config::path(&dirs)).unwrap(), "schema = 1\n\n[player]\nresume = false\n");
+
+        let m1 = include_str!("../tests/config-m1.toml");
+        let text = format!("# my own notes\n{m1}\n[player]\nwheel = \"seek\" # like my old player\n");
+        std::fs::write(Config::path(&dirs), &text).unwrap();
+        let c = Config::change(&dirs, &[(&["player", "wheel"], Some("nothing".into())), (&["shortcuts", "b"], Some("none".into()))]).unwrap();
+        assert_eq!((c.player.wheel, c.translation.profile.as_str(), c.shortcuts.len()), (Wheel::Nothing, "work", 1));
+        let expected = text.replace("\"seek\" #", "\"nothing\" #") + "\n[shortcuts]\nb = \"none\"\n";
+        assert_eq!(std::fs::read_to_string(Config::path(&dirs)).unwrap(), expected);
+        // Back to normal, and for something that was never set nothing happens at all.
+        let c = Config::change(&dirs, &[(&["player", "wheel"], None), (&["nowhere", "x"], None)]).unwrap();
+        assert_eq!(c.player.wheel, Wheel::Volume);
+        assert!(std::fs::read_to_string(Config::path(&dirs)).unwrap().contains("[player]\n\n[shortcuts]"));
+    }
+
+    #[test]
+    fn a_file_with_a_mistake_is_never_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |p: &str| dir.path().join(p);
+        let dirs = Dirs { config: at("c"), data: at("d"), cache: at("k") };
+        std::fs::create_dir_all(&dirs.config).unwrap();
+        for broken in ["[player\nresume = true", "typo = 1\n"] {
+            std::fs::write(Config::path(&dirs), broken).unwrap();
+            let why = Config::change(&dirs, &[(&["player", "resume"], Some(false.into()))]).unwrap_err();
+            assert!(why.to_string().contains("not changed"), "{why}");
+            assert_eq!(std::fs::read_to_string(Config::path(&dirs)).unwrap(), broken);
+        }
+        std::fs::write(Config::path(&dirs), "schema = 1\n").unwrap();
+        assert!(Config::change(&dirs, &[(&["dub", "max_rate"], Some(9.0.into()))]).is_err(), "nor is a wrong value accepted");
+        assert_eq!(std::fs::read_to_string(Config::path(&dirs)).unwrap(), "schema = 1\n");
     }
 
     #[test]

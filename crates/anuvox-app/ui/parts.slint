@@ -1,6 +1,10 @@
 import { Theme, Icon, Icons, Wave, Glass, Label, Round } from "theme.slint";
 import { Player, Choice } from "player.slint";
 
+// A text field that is left counts this up, and the window takes the keys back. Without that
+// nobody would have them, and every shortcut would be dead.
+export global Focus { in-out property <int> given-back; }
+
 // What the button under the pointer does.
 export global Hint { in-out property <string> text; }
 
@@ -36,6 +40,8 @@ export component Slider inherits Rectangle {
     // A mark, as for 100 % on the volume.
     in property <float> mark: -1;
     callback changed-to(float);
+    // Where the knob is, also while it is being moved.
+    out property <float> now: shown * maximum;
     property <float> shown: touch.pressed ? touch.at : clamp(value / maximum, 0, 1);
     height: 24px;
     accessible-role: slider;
@@ -85,6 +91,7 @@ export component Option inherits Rectangle {
     if note != "": Label { x: root.voice || root.icon != "" ? 54px : 18px; y: 28px; width: parent.width - self.x - 40px; height: 18px; text: root.note; font-size: Theme.small; color: Theme.text2; overflow: elide; }
     if on: Icon { x: parent.width - 36px; y: (parent.height - self.height) / 2; size: 20px; d: Icons.check; tint: Theme.accent; }
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.chosen(); } }
+    @children
 }
 
 // A small glass menu. Long lists scroll inside it.

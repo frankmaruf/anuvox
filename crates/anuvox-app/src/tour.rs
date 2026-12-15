@@ -2,7 +2,8 @@
 //! (`--tour FOLDER`). For checking by eye that everything looks right, and by itself that the
 //! buttons do what they say.
 
-use crate::{App, Player};
+use crate::{App, Player, Settings};
+use anuvox_core::config::{Config, Dirs};
 use anuvox_player::control::{Command, State, Status};
 use slint::{
     ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString, Timer, TimerMode,
@@ -39,6 +40,11 @@ fn image_size(file: &str) -> Option<(u32, u32)> {
     Some((number(16)?, number(20)?))
 }
 
+/// The settings file as it is now.
+fn file() -> String {
+    Dirs::system().and_then(|d| Ok(std::fs::read_to_string(Config::path(&d))?)).unwrap_or_default()
+}
+
 pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Command>, state: fn() -> State) {
     let press = |from_middle: f32, y: f32| -> Box<dyn Fn(&App)> {
         Box::new(move |app| {
@@ -58,6 +64,8 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
     let steps: Vec<Step> = vec![
         ("start", 2500, Box::new(|_| ()), Box::new(|app| app.global::<Player>().get_recent().row_count() > 0)),
         ("q-is-a-letter-here", 400, letter("q"), Box::new(|app| app.get_typed() == "q")),
+        ("field-left", 400, special(Key::Escape), Box::new(|app| app.get_typed().is_empty())),
+        ("keys-after-the-field", 400, letter("x"), Box::new(|app| app.get_typed() == "x")),
         ("typed", 1800, Box::new(move |app| {
             click(app, 500.0, 254.0);
             key(app, &SharedString::from(Key::Backspace));
@@ -75,11 +83,11 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         ("speed", 500, press(360.0 - 78.0, 74.0), menu("speed")),
         ("closed-by-click-beside", 400, Box::new(|app| click(app, 100.0, 300.0)), Box::new(move |app| app.get_menu().is_empty() && state().status == Status::Playing)),
         ("louder", 300, special(Key::UpArrow), Box::new(move |_| state().volume == 105.0)),
-        ("more", 500, Box::new(|app| click(app, app.get_stage_width() - 50.0, 50.0)), menu("more")),
+        ("more", 500, Box::new(|app| click(app, app.get_stage_width() - 52.0, 50.0)), menu("more")),
         ("escape", 300, special(Key::Escape), menu("")),
         ("saved", 1500, letter("s"), Box::new(move |_| state().notice.is_some_and(|n| n.1.strip_prefix("Saved ").and_then(image_size) == Some((1280, 720))))),
         ("pasted-nonsense", 700, Box::new(|app| app.global::<Player>().invoke_open_item("some words".into())), Box::new(move |_| state().status == Status::Playing && state().queue.len() == count)),
-        ("queue", 700, Box::new(|app| click(app, app.get_stage_width() - 94.0, 50.0)), Box::new(|app| app.get_side() == "queue" && app.get_stage_width() < 1000.0)),
+        ("queue", 700, Box::new(|app| click(app, app.get_stage_width() - 140.0, 50.0)), Box::new(|app| app.get_side() == "queue" && app.get_stage_width() < 1000.0)),
         ("facts", 700, letter("i"), Box::new(|app| app.get_figures() && app.global::<Player>().get_statistics().contains("720"))),
         // The button vanishes under the pointer, and its hint must go with it.
         ("removed-under-the-pointer", 5000, Box::new(move |app| {
@@ -110,6 +118,39 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             point(app, x, 300.0);
             point(app, x, y);
         }), Box::new(|app| app.get_glass())),
+        // Settings: the film waits, no key reaches it, and changes go into the file and the film.
+        ("settings", 600, Box::new(move |app| { point(app, 640.0, 300.0); click(app, app.get_stage_width() - 96.0, 50.0) }), Box::new(move |app| app.get_settings() && state().status == Status::Paused)),
+        ("settings-rest", 500, Box::new(|app| { key(app, "q"); key(app, " "); key(app, "m") }), Box::new(move |app| app.get_settings() && state().status == Status::Paused && !state().muted)),
+        ("settings-picture", 600, Box::new(|app| { click(app, 84.0, 155.0); click(app, 1153.0, 130.0) }), Box::new(|_| file().contains("hardware_decoding = false"))),
+        ("settings-languages", 600, Box::new(|app| {
+            let s = app.global::<Settings>();
+            s.invoke_show(2);
+            s.invoke_press("audio_languages".into());
+            s.invoke_choose_in_list(3);
+            s.invoke_choose_in_list(0);
+        }), Box::new(|_| file().contains("audio_languages = [\"ja\", \"bn\"]"))),
+        ("settings-subtitles", 500, Box::new(|app| { key(app, &SharedString::from(Key::Escape)); app.global::<Settings>().invoke_show(3) }), Box::new(|app| app.get_settings() && app.global::<Settings>().get_list().is_empty())),
+        ("settings-dubbing", 500, Box::new(|app| { app.global::<Settings>().invoke_show(4); app.global::<Settings>().invoke_pick("dub_language".into(), 0) }), Box::new(|_| file().contains("dub_language = \"bn\""))),
+        ("settings-shortcuts", 600, Box::new(|app| {
+            app.global::<Settings>().invoke_show(5);
+            app.global::<Settings>().set_waiting("key:9".into());
+            key(app, "m");
+        }), Box::new(|app| {
+            let row = app.global::<Settings>().get_rows().row_data(9).unwrap_or_default();
+            row.name == "Next in the queue" && row.keys.iter().any(|k| k.key == "m") && file().contains("[shortcuts]\nm = { do = \"next\" }")
+        })),
+        ("settings-privacy", 500, Box::new(|app| { app.global::<Settings>().invoke_show(6); app.global::<Settings>().invoke_press("forget".into()) }), Box::new(|app| app.global::<Settings>().get_rows().row_data(1).is_some_and(|r| r.text == "Really?"))),
+        ("settings-advanced", 500, Box::new(|app| app.global::<Settings>().invoke_show(7)), Box::new(|app| app.global::<Settings>().get_rows().row_count() == 3)),
+        ("settings-search", 600, Box::new(|app| {
+            click(app, 140.0, 46.0);
+            "wheel".chars().for_each(|c| key(app, &c.to_string()));
+        }), Box::new(|app| app.global::<Settings>().get_rows().iter().map(|r| r.heading.to_string()).collect::<Vec<_>>() == ["Playback"])),
+        ("settings-search-left", 400, special(Key::Escape), Box::new(|app| app.get_settings() && app.global::<Settings>().get_search().is_empty())),
+        ("settings-narrow", 900, Box::new(|app| { app.global::<Settings>().invoke_show(0); app.window().set_size(LogicalSize::new(620.0, 420.0)) }), Box::new(|app| app.get_settings())),
+        ("settings-closed", 1500, Box::new(|app| {
+            app.window().set_size(LogicalSize::new(1280.0, 720.0));
+            key(app, &SharedString::from(Key::Escape));
+        }), Box::new(move |app| !app.get_settings() && state().status == Status::Playing && state().hardware_decoder.is_empty())),
         ("calm", 4500, Box::new(move |app| point(app, 640.0, 300.0)), Box::new(|app| !app.get_glass())),
         ("closed", 1500, Box::new(move |_| drop(send.send(Command::Close))), Box::new(move |_| state().status == Status::Idle)),
     ];

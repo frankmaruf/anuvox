@@ -341,6 +341,28 @@ pub fn default_shortcuts() -> Vec<(String, Command)> {
     keys.into_iter().map(|(k, c)| (k.into(), c)).collect()
 }
 
+/// Reads the `[shortcuts]` of the settings. `None` is a key that does nothing ("none"). Keys
+/// that only the window knows (`{ window = "queue" }`) are left out. A mistake in one of them
+/// does not cost the others.
+pub fn read_shortcuts<'a, T, E>(
+    given: impl IntoIterator<Item = (&'a String, T)>,
+    read: impl Fn(T) -> Result<serde_json::Value, E>,
+) -> (Vec<(String, Option<Command>)>, Vec<String>) {
+    let (mut keys, mut mistakes) = (vec![], vec![]);
+    for (key, value) in given {
+        match read(value).ok() {
+            Some(v) if v == "none" => keys.push((key.clone(), None)),
+            Some(v) if v.get("window").is_some() => {}
+            Some(v) => match serde_json::from_value(v) {
+                Ok(c) => keys.push((key.clone(), Some(c))),
+                Err(e) => mistakes.push(format!("the shortcut '{key}' in the settings means nothing: {e}")),
+            },
+            None => mistakes.push(format!("the shortcut '{key}' in the settings cannot be read")),
+        }
+    }
+    (keys, mistakes)
+}
+
 impl State {
     pub fn selected(&self, kind: TrackKind) -> i64 {
         self.tracks.iter().find(|t| t.kind == kind && t.selected).map_or(0, |t| t.id)
@@ -350,6 +372,15 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn one_wrong_shortcut_does_not_cost_the_others() {
+        let given = [("a", json!({"do": "next"})), ("b", json!("none")), ("c", json!({"do": "fly"})), ("d", json!({"window": "queue"}))].map(|(k, v)| (k.to_string(), v));
+        let (keys, mistakes) = read_shortcuts(given.iter().map(|(k, v)| (k, v)), |v| Ok::<_, ()>(v.clone()));
+        assert_eq!(keys, [("a".to_string(), Some(Command::Next)), ("b".to_string(), None)]);
+        assert!(mistakes.len() == 1 && mistakes[0].contains("'c'"), "{mistakes:?}");
+    }
 
     #[test]
     fn commands_are_readable_json_and_stay_compatible() {

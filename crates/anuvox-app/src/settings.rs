@@ -1,0 +1,319 @@
+//! The settings as the window offers them: plain words for what stands in the settings file,
+//! and what a click changes there. Only settings that do something are listed.
+
+use crate::{
+    keys::{self, Keys},
+    view,
+};
+use anuvox_core::{
+    config::{Config, DubConfig, PlayerConfig, Wheel},
+    lang::TARGETS,
+};
+use std::path::PathBuf;
+use toml_edit::Value;
+
+pub const SECTIONS: [&str; 8] = ["Playback", "Picture", "Sound", "Subtitles", "Dubbing", "Shortcuts", "Privacy", "Advanced"];
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kind {
+    Switch(bool),
+    /// One of several.
+    Pick(Vec<String>, usize),
+    /// The same, drawn large, with a second line each.
+    Cards(Vec<(String, String)>, usize),
+    /// Less, the value, more.
+    Step(String),
+    Level(f32),
+    /// Keys by mpv's name.
+    Keys(Vec<String>),
+    Text(String),
+    /// Languages in order of preference.
+    Languages(Vec<String>),
+    Button(String),
+    /// Nothing to change, only to know.
+    Fact,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Setting {
+    pub id: String,
+    pub section: usize,
+    pub name: String,
+    pub note: String,
+    pub kind: Kind,
+}
+
+/// What the user did with a setting.
+#[derive(Clone, Debug)]
+pub enum Input {
+    On(bool),
+    Pick(usize),
+    /// One step down or up; 0 is back to normal.
+    Step(i32),
+    Level(f32),
+    Text(String),
+    Languages(Vec<String>),
+}
+
+/// A place in the settings file and its new value; `None` removes it, for the normal value.
+pub type Edit = (Vec<String>, Option<Value>);
+
+pub struct About {
+    pub file: PathBuf,
+    pub pictures: PathBuf,
+    pub versions: String,
+}
+
+const WHEEL: [(Wheel, &str, &str); 3] = [(Wheel::Volume, "volume", "Volume"), (Wheel::Seek, "seek", "Jump"), (Wheel::Nothing, "nothing", "Nothing")];
+
+pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
+    let (p, d) = (&c.player, &c.dub);
+    let mut list: Vec<Setting> = Vec::new();
+    let mut section = 0;
+    let mut add = |section: usize, id: &str, name: &str, note: String, kind| list.push(Setting { id: id.into(), section, name: name.into(), note, kind });
+
+    add(section, "resume", "Continue where you stopped", "Films go on at the place you left them".into(), Kind::Switch(p.resume));
+    add(section, "continue_folder", "Go on with the next episode", "When a film ends, the next file of its folder starts by itself".into(), Kind::Switch(p.continue_folder));
+    add(section, "remember_speed", "Every film keeps its own speed", "Otherwise the speed stays as it is when the next film starts".into(), Kind::Switch(p.remember_speed));
+    let wheel = WHEEL.iter().position(|w| w.0 == p.wheel).unwrap_or(0);
+    add(section, "wheel", "Mouse wheel over the film", "Volume, or five seconds back and forward".into(), Kind::Pick(WHEEL.map(|w| w.2.to_string()).into(), wheel));
+
+    section += 1;
+    add(
+        section,
+        "hardware_decoding",
+        "Let the graphics chip decode",
+        "Saves power. Switch it off when a film shows blocks or wrong colours".into(),
+        Kind::Switch(p.hardware_decoding),
+    );
+    add(section, "screenshots", "Folder for saved pictures", about.pictures.display().to_string(), Kind::Button("Change".into()));
+
+    section += 1;
+    add(
+        section,
+        "audio_languages",
+        "Languages you want to hear",
+        "For films with several sound tracks. The first one found is taken".into(),
+        Kind::Languages(p.audio_languages.clone()),
+    );
+
+    section += 1;
+    add(
+        section,
+        "subtitle_languages",
+        "Languages you want to read",
+        "For films with several subtitles. The first one found is taken".into(),
+        Kind::Languages(p.subtitle_languages.clone()),
+    );
+    add(section, "subtitle_size", "Size", "Of subtitles that bring no look of their own".into(), Kind::Step(format!("{:.0} %", p.subtitle_size * 100.0)));
+    let place = if p.subtitle_position >= 100.0 { "At the bottom".into() } else { format!("{:.0} % higher", 100.0 - p.subtitle_position) };
+    add(section, "subtitle_position", "Height", "Higher leaves room for controls, or for a picture that ends early".into(), Kind::Step(place));
+    add(section, "subtitle_box", "Dark box behind the words", "Easier to read over bright films".into(), Kind::Switch(p.subtitle_box));
+
+    section += 1;
+    let voice = |code: &str| c.voices.get(code).map(|v| voice(&v.voice)).unwrap_or_default();
+    let cards = TARGETS.iter().rev().map(|l| (view::own_name(l.code), voice(l.code))).collect();
+    let at = TARGETS.iter().rev().position(|l| l.code == p.dub_language).unwrap_or(usize::MAX);
+    add(section, "dub_language", "Your language", "A film that has a dub in it starts with that one. Click again for: the newest dub".into(), Kind::Cards(cards, at));
+    add(section, "duck_level", "Original under the voice", "How loud the film stays while a dubbed line is spoken".into(), Kind::Level(d.duck_level));
+    add(section, "mixed_level", "Original under the voice, mixed", "The same for \"dub with the original\", where the actors stay audible".into(), Kind::Level(d.mixed_level));
+    add(
+        section,
+        "offset_ms",
+        "Dub later or earlier",
+        "Normally not needed. It moves every dubbed line against the film".into(),
+        Kind::Step(view::delay(f64::from(d.offset_ms) / 1000.0)),
+    );
+
+    section += 1;
+    for (n, line) in keys.lines().into_iter().enumerate() {
+        add(section, &format!("key:{n}"), &line.name, String::new(), Kind::Keys(line.keys));
+    }
+    add(section, "usual_keys", "Back to the usual keys", "Forgets every change made to the keys".into(), Kind::Button("Reset".into()));
+
+    section += 1;
+    add(section, "remember", "Remember what you played", "Places, chosen tracks and the films on the start screen. Kept only on this computer".into(), Kind::Switch(p.remember));
+    add(section, "forget", "Forget everything played", "Places, chosen tracks, the queue and the pictures on the start screen. Dubs stay".into(), Kind::Button("Forget".into()));
+    let cloud = "Films, sound and pictures never do. Only when you prepare a dub, the spoken words go to Claude as text, to be translated";
+    add(section, "leaves", "What leaves this computer", cloud.into(), Kind::Fact);
+
+    section += 1;
+    let options = p.mpv.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ");
+    add(section, "mpv", "Options for mpv", "Anything mpv can do, as name=value with ; between. Used from the next start".into(), Kind::Text(options));
+    add(section, "file", "Settings file", about.file.display().to_string(), Kind::Button("Open".into()));
+    add(section, "about", "Anuvox", about.versions.clone(), Kind::Fact);
+    list
+}
+
+/// "female, young adult, moderate pitch" in the words of the window.
+fn voice(description: &str) -> String {
+    let has = |w: &str| description.split(", ").any(|p| p == w);
+    let who = match (has("female"), has("male")) {
+        (true, _) => "woman",
+        (_, true) => "man",
+        _ => return description.into(),
+    };
+    let age = if has("young adult") {
+        "Young "
+    } else if has("elderly") {
+        "Old "
+    } else {
+        ""
+    };
+    let mut text = format!("{age}{who}");
+    text[..1].make_ascii_uppercase();
+    text
+}
+
+/// The settings that fit all words of a search.
+pub fn find(all: Vec<Setting>, words: &str) -> Vec<Setting> {
+    let words = words.to_lowercase();
+    let fits = |s: &Setting| {
+        let keys = if let Kind::Keys(k) = &s.kind { k.iter().map(|k| keys::shown(k)).collect::<Vec<_>>().join(" ") } else { String::new() };
+        let text = format!("{} {} {} {keys}", SECTIONS[s.section], s.name, s.note).to_lowercase();
+        words.split_whitespace().all(|w| text.contains(w))
+    };
+    all.into_iter().filter(fits).collect()
+}
+
+/// What an input changes in the settings file.
+pub fn edit(c: &Config, id: &str, input: Input) -> Vec<Edit> {
+    let (p, d, usual) = (&c.player, &c.dub, (PlayerConfig::default(), DubConfig::default()));
+    let put = |group: &str, value: Value, normal: bool| vec![(vec![group.to_string(), id.to_string()], (!normal).then_some(value))];
+    let switch = |on: bool, normal: bool| put("player", on.into(), on == normal);
+    // Rounded, or 0.15 is written as 0.15000000596046448.
+    let level = |x: f32, normal: f32| {
+        let x = (f64::from(x.clamp(0.0, 1.0)) * 100.0).round() / 100.0;
+        put("dub", x.into(), (x - f64::from(normal)).abs() < 1e-3)
+    };
+    let step = |now: f64, n: i32, by: f64, range: (f64, f64), normal: f64| {
+        let x = if n == 0 { normal } else { (now / by + f64::from(n)).round() * by };
+        (x.clamp(range.0, range.1) * 1000.0).round() / 1000.0
+    };
+    match (id, input) {
+        ("resume", Input::On(on)) => switch(on, usual.0.resume),
+        ("remember", Input::On(on)) => switch(on, usual.0.remember),
+        ("remember_speed", Input::On(on)) => switch(on, usual.0.remember_speed),
+        ("continue_folder", Input::On(on)) => switch(on, usual.0.continue_folder),
+        ("hardware_decoding", Input::On(on)) => switch(on, usual.0.hardware_decoding),
+        ("subtitle_box", Input::On(on)) => switch(on, usual.0.subtitle_box),
+        ("wheel", Input::Pick(n)) => WHEEL.get(n).map(|w| put("player", w.1.into(), w.0 == usual.0.wheel)).unwrap_or_default(),
+        ("dub_language", Input::Pick(n)) => {
+            let code = TARGETS.iter().rev().nth(n).map(|l| l.code).filter(|l| *l != p.dub_language);
+            put("player", code.unwrap_or_default().into(), code.is_none())
+        }
+        ("audio_languages" | "subtitle_languages", Input::Languages(codes)) => put("player", codes.iter().collect::<toml_edit::Array>().into(), codes.is_empty()),
+        ("subtitle_size", Input::Step(n)) => {
+            let x = step(p.subtitle_size, n, 0.1, (0.3, 3.0), 1.0);
+            put("player", x.into(), x == 1.0)
+        }
+        ("subtitle_position", Input::Step(n)) => {
+            // "Higher" is a smaller number for mpv, and more for the user.
+            let x = step(p.subtitle_position, -n, 5.0, (0.0, 100.0), 100.0);
+            put("player", x.into(), x == 100.0)
+        }
+        ("offset_ms", Input::Step(n)) => {
+            let x = step(f64::from(d.offset_ms), n, 10.0, (-2000.0, 2000.0), 0.0) as i64;
+            put("dub", x.into(), x == 0)
+        }
+        ("duck_level", Input::Level(x)) => level(x, usual.1.duck_level),
+        ("mixed_level", Input::Level(x)) => level(x, usual.1.mixed_level),
+        ("screenshots", Input::Text(folder)) => put("player", folder.as_str().into(), folder.is_empty()),
+        ("mpv", Input::Text(text)) => {
+            let new: Vec<(&str, &str)> =
+                text.split(';').filter_map(|o| o.trim().trim_start_matches('-').split_once('=')).map(|(k, v)| (k.trim(), v.trim())).filter(|(k, _)| !k.is_empty()).collect();
+            let at = |k: &str| vec!["player".to_string(), "mpv".to_string(), k.to_string()];
+            let gone = p.mpv.keys().filter(|k| !new.iter().any(|(n, _)| n == k)).map(|k| (at(k), None));
+            gone.chain(new.iter().map(|(k, v)| (at(k), Some((*v).into())))).collect()
+        }
+        _ => vec![],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anuvox_core::config::Dirs;
+
+    struct Place {
+        _dir: tempfile::TempDir,
+        dirs: Dirs,
+        config: Config,
+    }
+
+    impl Place {
+        fn new() -> Place {
+            let dir = tempfile::tempdir().unwrap();
+            let dirs = Dirs { config: dir.path().join("c"), data: dir.path().join("d"), cache: dir.path().join("k") };
+            Place { _dir: dir, dirs, config: Config::default() }
+        }
+        /// Does what the window does: changes the file and goes on with what it says.
+        fn change(&mut self, id: &str, input: Input) -> String {
+            for (place, value) in edit(&self.config, id, input) {
+                let place: Vec<&str> = place.iter().map(String::as_str).collect();
+                self.config = Config::change(&self.dirs, &[(&place, value)]).unwrap();
+            }
+            std::fs::read_to_string(Config::path(&self.dirs)).unwrap_or_default()
+        }
+        fn kind(&self, id: &str) -> Kind {
+            let about = About { file: "/f".into(), pictures: "/p".into(), versions: "1".into() };
+            all(&self.config, &Keys::new(&self.config.shortcuts).0, &about).into_iter().find(|s| s.id == id).unwrap().kind
+        }
+    }
+
+    #[test]
+    fn every_setting_can_be_changed_and_brought_back() {
+        let mut p = Place::new();
+        let about = About { file: "/f".into(), pictures: "/p".into(), versions: "1".into() };
+        let list = all(&p.config, &Keys::new(&p.config.shortcuts).0, &about);
+        let mut tried = 0;
+        for s in list {
+            let inputs = match &s.kind {
+                Kind::Switch(on) => [Input::On(!on), Input::On(*on)],
+                Kind::Pick(_, at) => [Input::Pick(at + 1), Input::Pick(*at)],
+                Kind::Cards(..) => [Input::Pick(0), Input::Pick(0)],
+                Kind::Step(_) => [Input::Step(1), Input::Step(0)],
+                Kind::Level(x) => [Input::Level(x + 0.2), Input::Level(*x)],
+                Kind::Languages(_) => [Input::Languages(vec!["ja".into(), "en".into()]), Input::Languages(vec![])],
+                Kind::Text(_) => [Input::Text("sub-font=Noto Sans; --deband=yes".into()), Input::Text(String::new())],
+                Kind::Button(_) | Kind::Fact | Kind::Keys(_) => continue,
+            };
+            let [there, back] = inputs;
+            p.change(&s.id, there);
+            assert_ne!(p.kind(&s.id), s.kind, "{} does nothing", s.id);
+            p.change(&s.id, back);
+            assert_eq!(p.kind(&s.id), s.kind, "{} does not come back", s.id);
+            tried += 1;
+        }
+        assert!(tried >= 16, "only {tried} settings tried");
+        assert_eq!(p.config.player, PlayerConfig::default());
+    }
+
+    #[test]
+    fn writes_plain_values() {
+        let mut p = Place::new();
+        assert!(p.change("duck_level", Input::Level(0.234)).contains("duck_level = 0.23\n"));
+        assert!(p.change("subtitle_position", Input::Step(1)).contains("subtitle_position = 95.0\n"));
+        assert!(p.change("audio_languages", Input::Languages(vec!["ja".into(), "en".into()])).contains("audio_languages = [\"ja\", \"en\"]\n"));
+        let text = p.change("mpv", Input::Text("sub-font=Noto Sans; nonsense; --deband=yes".into()));
+        assert!(text.contains("[player.mpv]\nsub-font = \"Noto Sans\"\ndeband = \"yes\"\n"), "{text}");
+        assert!(!p.change("mpv", Input::Text("deband=no".into())).contains("sub-font"));
+    }
+
+    #[test]
+    fn finds_by_words_in_any_order_and_by_key() {
+        let p = Place::new();
+        let about = About { file: "/f".into(), pictures: "/p".into(), versions: "1".into() };
+        let found = |w: &str| find(all(&p.config, &Keys::new(&p.config.shortcuts).0, &about), w).into_iter().map(|s| s.name).collect::<Vec<_>>();
+        assert_eq!(found("chip graphics"), ["Let the graphics chip decode"]);
+        assert_eq!(found("page up"), ["Next chapter"]);
+        assert!(found("subtitles size").contains(&"Size".to_string()));
+        assert!(found("zebra").is_empty());
+    }
+
+    #[test]
+    fn describes_voices_in_plain_words() {
+        assert_eq!(voice("female, young adult, moderate pitch"), "Young woman");
+        assert_eq!((voice("male, low pitch"), voice("ria")), ("Man".into(), "ria".into()));
+    }
+}

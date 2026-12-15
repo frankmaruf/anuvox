@@ -1,6 +1,7 @@
 //! What the window shows, worked out from the player's state. Plain data and plain words, and
 //! nothing of Slint, so that all of it can be tested.
 
+use anuvox_core::lang::name as language;
 use anuvox_player::control::{Mode, Repeat, Sound, State, Status, Track, TrackKind};
 
 /// A row of a menu.
@@ -47,65 +48,6 @@ pub fn speed(x: f64) -> String {
 pub fn delay(seconds: f64) -> String {
     let ms = (seconds * 1000.0).round();
     if ms == 0.0 { "0 ms".into() } else { format!("{ms:+} ms") }
-}
-
-/// A language by its code of two or three letters, as files name them.
-pub fn language(code: &str) -> Option<&'static str> {
-    let code = code.split(['-', '_']).next().unwrap_or_default().to_ascii_lowercase();
-    // Only languages films really come in; the rest is shown by its code.
-    const KNOWN: &[(&str, &str)] = &[
-        ("bn ben", "Bengali"),
-        ("hi hin", "Hindi"),
-        ("en eng", "English"),
-        ("ja jpn", "Japanese"),
-        ("ko kor", "Korean"),
-        ("zh zho chi cmn yue", "Chinese"),
-        ("ta tam", "Tamil"),
-        ("te tel", "Telugu"),
-        ("ml mal", "Malayalam"),
-        ("kn kan", "Kannada"),
-        ("mr mar", "Marathi"),
-        ("pa pan", "Punjabi"),
-        ("gu guj", "Gujarati"),
-        ("ur urd", "Urdu"),
-        ("ne nep", "Nepali"),
-        ("si sin", "Sinhala"),
-        ("es spa", "Spanish"),
-        ("fr fra fre", "French"),
-        ("de deu ger", "German"),
-        ("it ita", "Italian"),
-        ("pt por", "Portuguese"),
-        ("ru rus", "Russian"),
-        ("uk ukr", "Ukrainian"),
-        ("pl pol", "Polish"),
-        ("nl nld dut", "Dutch"),
-        ("sv swe", "Swedish"),
-        ("no nor nob nno", "Norwegian"),
-        ("da dan", "Danish"),
-        ("fi fin", "Finnish"),
-        ("is isl ice", "Icelandic"),
-        ("cs ces cze", "Czech"),
-        ("sk slk slo", "Slovak"),
-        ("hu hun", "Hungarian"),
-        ("ro ron rum", "Romanian"),
-        ("bg bul", "Bulgarian"),
-        ("sr srp", "Serbian"),
-        ("hr hrv", "Croatian"),
-        ("sl slv", "Slovenian"),
-        ("el ell gre", "Greek"),
-        ("tr tur", "Turkish"),
-        ("ar ara", "Arabic"),
-        ("fa fas per", "Persian"),
-        ("he heb", "Hebrew"),
-        ("th tha", "Thai"),
-        ("vi vie", "Vietnamese"),
-        ("id ind", "Indonesian"),
-        ("ms msa may", "Malay"),
-        ("tl tgl fil", "Filipino"),
-        ("la lat", "Latin"),
-        ("ca cat", "Catalan"),
-    ];
-    KNOWN.iter().find(|(codes, _)| codes.split(' ').any(|c| c == code)).map(|(_, name)| *name)
 }
 
 /// How a dub's language is written by those who speak it.

@@ -7,8 +7,10 @@
 mod awake;
 mod check;
 mod keys;
+mod page;
 mod picture;
 mod recent;
+mod settings;
 mod tour;
 mod view;
 mod window;
@@ -18,11 +20,7 @@ use anuvox_core::{
     config::{Config, Dirs},
     library::Library,
 };
-use anuvox_player::{
-    control::Command,
-    controller::{Controller, Settings},
-    inside::MpvInside,
-};
+use anuvox_player::{control::Command, controller::Controller, inside::MpvInside, transport::Transport};
 use anyhow::{Context, Result};
 use clap::Parser;
 use picture::Handle;
@@ -62,7 +60,11 @@ fn main() -> Result<()> {
     tracing_subscriber::fmt().with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn,pulseaudio=off".into())).with_writer(std::io::stderr).init();
     let args = Args::parse();
     let dirs = Dirs::system()?;
-    let config = Config::load(&dirs)?;
+    // A mistake in the settings must not keep anyone from watching a film.
+    let (config, mut mistakes) = match Config::load(&dirs) {
+        Ok(c) => (c, vec![]),
+        Err(e) => (Config::default(), vec![format!("the settings are not used: {e:#}")]),
+    };
 
     let mut options = vec![("vo", "libmpv"), ("osd-bar", "no")];
     if let Some(d) = &args.audio_device {
@@ -71,7 +73,10 @@ fn main() -> Result<()> {
     for o in &args.mpv {
         options.push(o.split_once('=').with_context(|| format!("'{o}' is not name=value"))?);
     }
-    let mut mpv = MpvInside::start(&options)?;
+    let own: Vec<_> = config.player.mpv.clone().into_iter().collect();
+    let (mut mpv, refused) = MpvInside::start_with(&options, &own)?;
+    mistakes.extend(refused.into_iter().map(|r| format!("an option for mpv in the settings is wrong. {r}")));
+    let versions = format!("Version {}, with {}", env!("CARGO_PKG_VERSION"), mpv.get("mpv-version")?.as_str().unwrap_or("mpv"));
     let handle = Handle(mpv.handle());
 
     slint::BackendSelector::new().backend_name("winit".into()).renderer_name("femtovg".into()).require_opengl().select().context("no window with OpenGL is possible here")?;
@@ -79,8 +84,15 @@ fn main() -> Result<()> {
     let (send, commands) = channel();
     let (can_draw, drawing) = channel();
     let (freed, gone) = channel();
+    let (new_settings, changes) = channel();
+    let settings = page::for_player(&config);
+    let (page, wrong_keys) = page::Page::new(&app, &dirs, config, new_settings, versions);
+    mistakes.extend(wrong_keys);
+    if !mistakes.is_empty() {
+        window::tell(&app, &mistakes.join("\n"));
+    }
     let check = args.check.map(|file| check::Check::start(file, send.clone()));
-    let state = window::connect(&app, handle, &dirs, &config, &send, window::Signals { can_draw, freed }, check)?;
+    let state = window::connect(&app, handle, &dirs, &page, &send, window::Signals { can_draw, freed }, check)?;
 
     let weak = app.as_weak();
     mpv.before_close(move || {
@@ -94,8 +106,8 @@ fn main() -> Result<()> {
         }
         let database = dirs.data.join("anuvox.db");
         let cache = Cache::open(&database, &dirs.data.join("clips"))?;
-        let settings = Settings { player: config.player, dub: config.dub, show_notices: false, silent: false };
         let mut player = Controller::new(Box::new(mpv), Library::open(&database)?, cache, settings, Box::new(anuvox_player::system_output))?;
+        player.follow_settings(changes);
         player.run(&commands, false, |s| state.show(s))
     })?;
     if args.check_menu {
@@ -113,6 +125,7 @@ fn main() -> Result<()> {
         send.send(Command::Open { items: args.items, add: false })?;
     }
     let shown = app.run().context("the window failed");
+    page.write_waiting(); // a slider moved just before the end
     send.send(Command::Quit).ok(); // fails when the player has already ended
     drop((app, send));
     let played = player.join().map_err(|_| anyhow::anyhow!("the player crashed"))?;
