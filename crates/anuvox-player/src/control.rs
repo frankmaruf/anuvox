@@ -18,6 +18,7 @@ pub enum Command {
         #[serde(default)]
         add: bool,
     },
+    /// With nothing open, goes on with the queue of the last time.
     Play,
     Pause,
     TogglePause,
@@ -93,6 +94,11 @@ pub enum Command {
         to: Mode,
     },
     NextMode,
+    /// How much of the original stays audible while a dubbed line speaks, 0.0 to 1.0, in the
+    /// present mode.
+    UnderDub {
+        to: f32,
+    },
     Chapter {
         to: usize,
     },
@@ -221,6 +227,19 @@ pub struct Output {
     pub description: String,
 }
 
+/// The picture as it is decoded and shown.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Picture {
+    /// Pixels; zero when there is no picture, as for music.
+    pub width: i64,
+    pub height: i64,
+    pub codec: String,
+    pub fps: f64,
+    /// Pictures lost since the last seek: not shown in time, and not decoded in time.
+    pub lost: i64,
+    pub lost_by_decoder: i64,
+}
+
 /// A snapshot of the player.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct State {
@@ -251,6 +270,13 @@ pub struct State {
     pub dubs: Vec<String>,
     pub sound: Sound,
     pub mode: Mode,
+    /// Loudness of the original while a dubbed line speaks, in the present mode.
+    pub under_dub: f32,
+    /// A dubbed line is being spoken right now.
+    pub speaking: bool,
+    pub subtitle_size: f64,
+    pub subtitle_position: f64,
+    pub picture: Picture,
     pub queue: Vec<Entry>,
     pub current: Option<u64>,
     pub shuffle: bool,
@@ -285,6 +311,11 @@ impl Default for State {
             dubs: vec![],
             sound: Sound::Original,
             mode: Mode::Dub,
+            under_dub: 0.0,
+            speaking: false,
+            subtitle_size: 1.0,
+            subtitle_position: 100.0,
+            picture: Picture::default(),
             queue: vec![],
             current: None,
             shuffle: false,

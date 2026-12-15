@@ -8,6 +8,7 @@ use std::ffi::{CStr, CString, c_void};
 
 pub struct MpvInside {
     handle: *mut sys::mpv_handle,
+    before_close: Option<Box<dyn FnOnce() + Send>>,
 }
 
 // SAFETY: libmpv's client functions may be called from any thread.
@@ -59,7 +60,7 @@ impl MpvInside {
         if handle.is_null() {
             bail!("mpv could not be created");
         }
-        let mpv = MpvInside { handle };
+        let mpv = MpvInside { handle, before_close: None };
         for (k, v) in OPTIONS.iter().chain(options) {
             let (key, value) = (CString::new(*k)?, CString::new(*v)?);
             // SAFETY: both strings live until the call returns.
@@ -68,6 +69,12 @@ impl MpvInside {
         // SAFETY: a fresh, not yet initialized handle.
         check(unsafe { sys::mpv_initialize(mpv.handle) }, "start")?;
         Ok(mpv)
+    }
+
+    /// Runs once before mpv ends, however that comes about. Whoever draws mpv's picture must
+    /// free the render context here: mpv must not end before it.
+    pub fn before_close(&mut self, f: impl FnOnce() + Send + 'static) {
+        self.before_close = Some(Box::new(f));
     }
 
     /// For creating the render context. Valid as long as `self`.
@@ -137,6 +144,9 @@ impl Transport for MpvInside {
 
     fn close(&mut self) {
         if !self.handle.is_null() {
+            if let Some(f) = self.before_close.take() {
+                f();
+            }
             // SAFETY: called once; the handle is not used afterwards.
             unsafe { sys::mpv_terminate_destroy(self.handle) };
             self.handle = std::ptr::null_mut();

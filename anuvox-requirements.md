@@ -340,6 +340,7 @@ The asynchronous runtime is Tokio. HTTP uses `reqwest` with streaming.
 - Slint renders with its femtovg OpenGL renderer. mpv draws each frame into an OpenGL texture through libmpv's render API (`libmpv2-sys`, with `MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME = 0` and the Wayland display passed for zero-copy VA-API), and Slint shows it with `BorrowedOpenGLTextureBuilder`. Proven in the spike: correct Bengali and Devanagari shaping, 4K HEVC with hardware decoding, 60 Hz interface, zero dropped frames in steady playback, ASR on the same GPU without effect on playback.
 - The glass surfaces sample a blurred copy of the video texture, which Anuvox owns, so a proper blur shader is written in the GL step (the spike used a simple downscale blur).
 - **Gate before M2 interface work** (follow-up spike): remove the one-off drop of 4 to 8 frames at file start, check that seeks do not cause the same, and run the embedded player on the owner's Windows machine (libmpv needs OpenGL or Direct3D 11 there).
+- **Decided 2026-12-15:** the window is started on Linux before the Windows result is in. Everything that touches Slint stays in one crate, `anuvox-app`. A bad Windows result then costs the drawing code (ANGLE or Direct3D), or at worst that one crate, and nothing of the player, the dubs or the stored data.
 - **Fallback:** Qt Quick (it started without drops and has built-in blur effects), at the cost of QML views and a small C++ mpv item, which would break constraint 12.1.
 - Eliminated in S-1: iced (no OpenGL path for mpv), Tauri (a webview cannot host the video surface on Wayland), egui (weak for a designed, animated interface).
 
@@ -483,7 +484,7 @@ Requirements that follow from this:
 | FR-UI-001 | The GUI toolkit must render **Bengali and Devanagari text correctly** (complex script shaping, conjuncts, vowel signs), with font fallback. Several Rust GUI toolkits are weak here, so this is a pass or fail criterion in spike S-1, tested with real Bengali and Hindi transcript lines. | M |
 | FR-UI-002 | The toolkit must support translucent blurred surfaces over live video and 60 fps animation without making playback stutter. Also tested in S-1. | M |
 | FR-UI-003 | Interface language: English first. All interface text lives in translation files so Bengali and Hindi interfaces can be added. | S |
-| FR-UI-004 | Before M2 coding starts, the concept above is delivered as visual mockups (player, menus, panels, settings, start screen) for the owner's approval. The owner may reject or redirect it. | M |
+| FR-UI-004 | Before M2 coding starts, the concept above is delivered as visual mockups (player, menus, panels, settings, start screen) for the owner's approval. The owner may reject or redirect it. **Approved by the owner on 2026-12-15.** | M |
 
 ### 10.3 Lessons from the players the owner uses today
 

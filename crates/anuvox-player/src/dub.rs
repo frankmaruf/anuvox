@@ -39,7 +39,10 @@ pub struct Voice {
     device: Option<String>,
     failed: Arc<AtomicBool>,
     retry: Instant,
-    levels: (f32, f32),
+    /// Level of the original under a line, in the modes `Dub` and `Mixed`.
+    pub levels: (f32, f32),
+    /// A line is being spoken at this moment.
+    pub speaking: bool,
     /// Without a real output, as in tests.
     silent: bool,
 }
@@ -63,6 +66,7 @@ impl Voice {
             failed: Arc::default(),
             retry: Instant::now(),
             levels: (config.duck_level, config.mixed_level),
+            speaking: false,
             silent,
         }
     }
@@ -105,6 +109,7 @@ impl Voice {
         let level = if mode == Mode::Mixed { self.levels.1 } else { self.levels.0 };
         // Also while paused, so that the original is already low when playback goes on.
         let at = if heard { self.clock().dub_position(Instant::now()) } else { None };
+        self.speaking = at.is_some_and(|t| self.spans.iter().any(|(a, b)| (*a..*b).contains(&t)));
         Ok(at.map_or(1.0, |t| mix::duck_gain(&self.spans, t + LEAD, level)))
     }
 

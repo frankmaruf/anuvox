@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc::{Receiver, TryRecvError},
+    sync::mpsc::{Receiver, RecvTimeoutError},
     time::{Duration, Instant},
 };
 
@@ -62,6 +62,8 @@ pub struct Controller {
     failures: usize,
     saved: Instant,
     looked: Instant,
+    /// Until the picture is at the new place, positions mpv reports are old ones.
+    seeking: Option<Instant>,
     changed: bool,
     /// Set when the last item has ended by itself.
     finished: bool,
@@ -93,6 +95,14 @@ const OBSERVED: &[&str] = &[
     "audio-device-list",
     "hwdec-current",
     "paused-for-cache",
+    "sub-scale",
+    "sub-pos",
+    "video-params/w",
+    "video-params/h",
+    "video-codec",
+    "container-fps",
+    "frame-drop-count",
+    "decoder-frame-drop-count",
 ];
 
 impl Controller {
@@ -123,9 +133,11 @@ impl Controller {
             failures: 0,
             saved: now,
             looked: now,
+            seeking: None,
             changed: true,
             finished: false,
         };
+        c.use_levels();
         c.follow_output()?;
         Ok(c)
     }
@@ -161,6 +173,7 @@ impl Controller {
             return Ok(false);
         }
         (self.queue, self.state.mode) = (s.queue, s.mode);
+        self.use_levels();
         if s.output != "auto" {
             self.mpv.set("audio-device", json!(s.output)).ok(); // it may be unplugged
         }
@@ -177,14 +190,6 @@ impl Controller {
     /// Runs until the player is closed, or nothing is left to play if `until_end`.
     pub fn run(&mut self, commands: &Receiver<Command>, until_end: bool, mut changed: impl FnMut(&State)) -> Result<()> {
         loop {
-            let began = Instant::now();
-            loop {
-                match commands.try_recv() {
-                    Ok(Command::Quit) | Err(TryRecvError::Disconnected) => return self.quit(),
-                    Ok(c) => self.apply(c),
-                    Err(TryRecvError::Empty) => break,
-                }
-            }
             let alive = self.tick();
             // Also before ending, so that the reason for ending is seen.
             if std::mem::take(&mut self.changed) {
@@ -195,7 +200,20 @@ impl Controller {
             }
             // The dub needs a close look at the clock; everything else does not.
             let pause = if self.voice.is_some() && self.state.status == Status::Playing { 10 } else { 30 };
-            std::thread::sleep(Duration::from_millis(pause).saturating_sub(began.elapsed()));
+            let mut next = match commands.recv_timeout(Duration::from_millis(pause)) {
+                Ok(c) => Some(c),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => return self.quit(),
+            };
+            while let Some(c) = next {
+                next = commands.try_recv().ok();
+                let overtaken = matches!((&c, &next), (Command::Seek { rough: true, .. }, Some(Command::Seek { .. })));
+                match c {
+                    Command::Quit => return self.quit(),
+                    _ if overtaken => {} // while dragging, only the newest place counts
+                    c => self.apply(c),
+                }
+            }
         }
     }
 
@@ -243,14 +261,25 @@ impl Controller {
                     self.load()?;
                 }
             }
+            C::Play | C::TogglePause if !open && self.queue.current().is_none() => {
+                if !self.restore()? {
+                    bail!("nothing was open last time");
+                }
+            }
             C::Play if !open => self.load()?,
             C::Play => self.mpv.set("pause", json!(false))?,
             C::Pause => self.mpv.set("pause", json!(true))?,
             C::TogglePause if !open => self.load()?,
             C::TogglePause => self.toggle("pause")?,
             C::Quit => self.mpv.command(&["quit"])?,
-            C::Seek { to, rough } => self.mpv.command(&["seek", &to.max(0.0).to_string(), "absolute", precision(rough)])?,
-            C::Skip { by, rough } => self.mpv.command(&["seek", &by.to_string(), "relative", precision(rough)])?,
+            C::Seek { to, rough } => {
+                self.mpv.command(&["seek", &to.max(0.0).to_string(), "absolute", precision(rough)])?;
+                self.show_position(to);
+            }
+            C::Skip { by, rough } => {
+                self.mpv.command(&["seek", &by.to_string(), "relative", precision(rough)])?;
+                self.show_position(self.state.position + by);
+            }
             C::Frame { back } => self.mpv.command(&[if back { "frame-back-step" } else { "frame-step" }])?,
             C::Speed { to } => self.set_speed(to)?,
             C::SpeedBy { by } => {
@@ -286,6 +315,14 @@ impl Controller {
                 Mode::Mixed => Mode::Original,
                 Mode::Original => Mode::Dub,
             }),
+            C::UnderDub { to } => {
+                let level = match self.state.mode {
+                    Mode::Mixed => &mut self.settings.dub.mixed_level,
+                    _ => &mut self.settings.dub.duck_level,
+                };
+                *level = to.clamp(0.0, 1.0);
+                self.use_levels();
+            }
             C::Chapter { to } => self.mpv.set("chapter", json!(to))?,
             C::ChapterBy { by } => self.mpv.command(&["add", "chapter", &by.to_string()])?,
             C::Next => {
@@ -351,8 +388,24 @@ impl Controller {
         self.mpv.set("volume", json!(to.clamp(0.0, 200.0).round()))
     }
 
+    /// The new place is shown at once, before mpv is there.
+    fn show_position(&mut self, to: f64) {
+        let end = if self.state.duration > 0.0 { self.state.duration } else { f64::MAX };
+        self.state.position = to.clamp(0.0, end);
+        self.seeking = Some(Instant::now());
+    }
+
+    fn use_levels(&mut self) {
+        let levels = (self.settings.dub.duck_level, self.settings.dub.mixed_level);
+        if let Some(v) = &mut self.voice {
+            v.levels = levels;
+        }
+        self.state.under_dub = if self.state.mode == Mode::Mixed { levels.1 } else { levels.0 };
+    }
+
     fn set_mode(&mut self, mode: Mode) {
         self.state.mode = mode;
+        self.use_levels();
         if self.voice.is_some() {
             self.notice(match mode {
                 Mode::Dub => "Dub",
@@ -440,6 +493,7 @@ impl Controller {
             new = Some(voice);
             if self.state.mode == Mode::Original {
                 self.state.mode = Mode::Dub;
+                self.use_levels();
             }
         }
         self.voice = new;
@@ -503,6 +557,8 @@ impl Controller {
         self.set_original(1.0);
         let s = &mut self.state;
         (s.tracks, s.chapters, s.chapter, s.dubs, s.sound) = (vec![], vec![], None, vec![], Sound::Original);
+        (s.speaking, s.picture) = (false, Default::default());
+        self.seeking = None;
     }
 
     fn stop(&mut self) -> Result<()> {
@@ -613,6 +669,10 @@ impl Controller {
             }
         }
         self.follow_dub();
+        let speaking = self.voice.as_ref().is_some_and(|v| v.speaking) && self.state.status == Status::Playing;
+        if speaking != self.state.speaking {
+            (self.state.speaking, self.changed) = (speaking, true);
+        }
         let due = if self.looked.elapsed() >= LOOK_AT_OUTPUT_EVERY { self.follow_output() } else { Ok(()) };
         let saved = if self.saved.elapsed() >= SAVE_EVERY { self.save() } else { Ok(()) };
         for e in [due, saved].into_iter().filter_map(Result::err) {
@@ -665,6 +725,7 @@ impl Controller {
                 self.use_sound(sound)?;
             }
             Event::Running => {
+                self.seeking = None;
                 self.failures = 0;
                 if !self.settled {
                     self.settled = true;
@@ -713,6 +774,8 @@ impl Controller {
         // Values that arrive while nothing is open describe nothing.
         let open = self.item.is_some();
         match (name, number) {
+            // A seek that never arrives, as in some streams, must not freeze the display.
+            ("time-pos", Some(_)) if self.seeking.is_some_and(|since| since.elapsed() < Duration::from_secs(3)) => {}
             ("time-pos", Some(t)) if open => {
                 s.position = t;
                 if let Some(voice) = self.voice.as_ref().filter(|_| s.status == Status::Paused) {
@@ -748,6 +811,14 @@ impl Controller {
                     i.subtitle_delay = x;
                 }
             }
+            ("sub-scale", Some(x)) => s.subtitle_size = x,
+            ("sub-pos", Some(x)) => s.subtitle_position = x,
+            ("video-params/w", n) => s.picture.width = n.unwrap_or(0.0) as i64,
+            ("video-params/h", n) => s.picture.height = n.unwrap_or(0.0) as i64,
+            ("container-fps", n) => s.picture.fps = n.unwrap_or(0.0),
+            ("video-codec", _) => s.picture.codec = v.as_str().unwrap_or_default().into(),
+            ("frame-drop-count", Some(n)) => s.picture.lost = n as i64,
+            ("decoder-frame-drop-count", Some(n)) => s.picture.lost_by_decoder = n as i64,
             ("chapter", n) => s.chapter = n.filter(|n| *n >= 0.0).map(|n| n as usize),
             ("pause", _) => {
                 let paused = v.as_bool().unwrap_or(false);

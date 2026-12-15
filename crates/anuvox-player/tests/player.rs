@@ -59,6 +59,9 @@ scenarios! {
     brings_added_files_back
     plays_an_address
     a_dub_replaces_reading
+    usual_keys_work
+    shows_a_new_place_at_once
+    play_goes_on_with_the_last_queue
 }
 
 struct Place {
@@ -525,4 +528,51 @@ fn a_dub_replaces_reading(connect: Connect) {
     open(&mut c, &[&film]);
     run(&mut c, 0.2);
     assert_eq!(shown(&c), 1, "and then remembered");
+}
+
+fn usual_keys_work(connect: Connect) {
+    let p = Place::new(connect);
+    let film = p.film("film.mkv", 40.0, &["eng"]);
+    let mut c = p.player();
+    open(&mut c, &[&film]);
+    let mut press = |key: &str, what: &str, done: fn(&State) -> bool| {
+        c.apply(C::Press { key: key.into() });
+        until(&mut c, 2.0, what, done);
+    };
+    press("SPACE", "paused", |s| s.status == Status::Paused);
+    press("SPACE", "playing", |s| s.status == Status::Playing);
+    press("m", "muted", |s| s.muted);
+    press("f", "full screen", |s| s.fullscreen);
+    press("ESC", "window again", |s| !s.fullscreen);
+    press("]", "faster", |s| s.speed > 1.0);
+}
+
+fn shows_a_new_place_at_once(connect: Connect) {
+    let p = Place::new(connect);
+    let film = p.film("film.mkv", 40.0, &["eng"]);
+    let mut c = p.player();
+    open(&mut c, &[&film]);
+    c.apply(C::Seek { to: 30.0, rough: false });
+    let end = Instant::now() + Duration::from_millis(600);
+    while Instant::now() < end {
+        assert!((30.0..32.0).contains(&c.state().position), "the position jumps back to {}", c.state().position);
+        assert!(c.tick());
+    }
+    c.apply(C::Skip { by: -100.0, rough: false });
+    assert_eq!(c.state().position, 0.0);
+    assert_eq!((c.state().picture.width, c.state().picture.height), (64, 64));
+}
+
+fn play_goes_on_with_the_last_queue(connect: Connect) {
+    let p = Place::new(connect);
+    let films = [p.film("1.mkv", 30.0, &["eng"]), p.film("2.mkv", 31.0, &["eng"])];
+    let mut c = p.player();
+    open(&mut c, &[&films[0], &films[1]]);
+    c.apply(C::Next);
+    until(&mut c, 5.0, "second", |s| s.title == "2" && s.status == Status::Playing);
+    close(c);
+    let mut c = p.player();
+    c.apply(C::Play);
+    until(&mut c, 5.0, "second again", |s| s.title == "2" && s.status == Status::Playing && s.queue.len() == 2);
+    close(c);
 }

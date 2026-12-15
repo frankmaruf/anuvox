@@ -55,6 +55,8 @@ pub(crate) const OPTIONS: &[(&str, &str)] = &[
     ("audio-file-auto", "no"),
     ("audio-pitch-correction", "yes"),
     ("volume-gain", "0"),
+    // Off by default when mpv runs as a library.
+    ("input-default-bindings", "yes"),
 ];
 
 /// Reads an mpv event in its JSON form.
