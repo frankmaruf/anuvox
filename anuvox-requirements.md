@@ -5,7 +5,7 @@
 **Platform:** Linux first (developed on Kali, KDE Plasma, Wayland), then Windows and macOS from the same code
 **Language:** Rust
 **Document date:** 2026-12-14
-**Status:** Draft v1.3.1 (v1.3 plus the owner's M0 decisions on toolkit and name, 2026-12-14), written to be built step by step with Claude Code. Measurements behind these decisions: `M0-results.md`
+**Status:** Draft v1.4 (v1.3 plus the owner's decisions on toolkit and name, and the M0 measurements, 2026-12-15; changes listed in section 17), written to be built step by step with Claude Code. Measurements behind these decisions: `M0-results.md`
 
 Labels used in this document:
 
@@ -655,3 +655,24 @@ Live streams through delayed playback, speaker-aware voices, background-preservi
 | G-13 Future-proof | Section 5.0, FR-PLAY-030, NFR-LONG-001, mpv as the core |
 | G-14 Windows and macOS | Section 8.5, NFR-COMPAT-002, M7 |
 | G-15 Claude profiles in settings | FR-CC-004, FR-CC-009, FR-CC-010 |
+
+## 17. Changes in v1.4 (from M0)
+
+Everything here is an **Analyst Recommendation** based on measurements in `M0-results.md`, unless marked otherwise. Where it differs from earlier sections, this section wins.
+
+| Section | Change |
+| --- | --- |
+| 3.1 | Rust 1.100.1, libmpv 2.6.0. `whisper.cpp` with Vulkan works on the 780M from Debian packages |
+| 5.1 FR-SRC-004 | Also detect a JavaScript runtime for yt-dlp (deno or node) |
+| 5.2 FR-ASR-003, FR-ASR-004 | **Anuvox owns the clock.** Voice activity detection runs on the full audio and gives the line start times. Speech is cut into windows of up to 25 s with inner silence kept, and Whisper transcribes the windows. Whisper's own `--vad` timestamps are not used: they were up to 3 s off |
+| 5.4 FR-DUB-003 | Where the voice engine can generate to a given length, **cap** a line at its slot when it is too long. Never stretch a line to fill its slot |
+| 8.2 | The dub plays through Anuvox's own output stream, scheduled on mpv's clock. Mixing inside mpv is used only for export. libmpv renders through OpenGL on Linux, with `BLOCK_FOR_TARGET_TIME = 0` and the Wayland display passed in |
+| 8.5 Audio | Use the audio library's native PipeWire or PulseAudio backend, and rebuild the stream on error |
+| 9.3 | Translation calls use `--safe-mode`, `--tools ""`, an own system prompt and a JSON schema, and always pass `--permission-mode`. `--bare` is never used (no subscription login). The translation process restarts every 10 to 15 minutes of media and carries a glossary over. The permission relay uses `--permission-prompts host --permission-prompt-tool stdio` |
+| 9.4 | Allow-rules are always scoped to a path. Shell commands run only inside the Claude Code sandbox, set up as a read allowlist with `allowUnsandboxedCommands: false`. Re-test per operating system in M5 |
+| 11 NFR-SYNC-001 | The 300 ms is split: under 20 ms for the playback scheduler, the rest for line start detection |
+
+**Proposed, waiting for the owner:**
+
+- FR-ASR-005 (use the media's own subtitles as source text) from S to **M**.
+- FR-PIPE-005 (Whisper translating directly to English) set aside: English uses the two-step path like the other languages.
