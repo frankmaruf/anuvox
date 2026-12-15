@@ -89,7 +89,8 @@ enum ProfileCmd {
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
-    let filter = tracing_subscriber::EnvFilter::try_from_env("ANUVOX_LOG").unwrap_or_else(|_| "warn".into());
+    // The sound library reports its own normal shutdown as an error.
+    let filter = tracing_subscriber::EnvFilter::try_from_env("ANUVOX_LOG").unwrap_or_else(|_| "warn,pulseaudio=off".into());
     tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).without_time().with_target(false).init();
     match run(Cli::parse().command).await {
         Ok(()) => std::process::ExitCode::SUCCESS,
