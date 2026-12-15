@@ -35,3 +35,4 @@ __pycache__/
 
 # Local build location (machine specific)
 /.cargo/config.toml
+/design/.cargo/

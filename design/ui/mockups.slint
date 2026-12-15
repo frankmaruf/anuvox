@@ -1,0 +1,225 @@
+import { Theme, Icon, Icons, Wave, Glass, Label, Round } from "theme.slint";
+
+export struct Spoken { time: string, who: string, original: string, dub: string, now: bool }
+struct Choice { name: string, note: string, on: bool, dub: bool }
+struct Recent { title: string, left: string, done: float, dub: string, picture: image }
+
+// Transport, floating near the bottom edge.
+component Island inherits Glass {
+    in property <bool> narrow: false;
+    in property <string> open: "";
+    width: 720px; height: 112px;
+    // Seek line: played, then "dub ready" as a faint wave, then the rest.
+    seek := Rectangle {
+        x: 84px; y: 14px; width: parent.width - 168px; height: 24px;
+        Rectangle { y: 10.5px; height: 3px; width: 100%; border-radius: 1.5px; background: Theme.faint; }
+        for h[i] in [5, 9, 13, 8, 4, 11, 15, 9, 6, 12, 7, 3, 8, 14, 10, 5, 9, 12, 6, 10, 15, 8, 4, 9, 13, 7, 11, 5, 8, 12, 14, 6, 9, 4, 10]: Rectangle {
+            x: seek.width * 0.46 + i * 5.4px; y: (seek.height - self.height) / 2; width: 2px; height: h * 1px; border-radius: 1px; background: rgba(255, 255, 255, 0.34);
+        }
+        Rectangle { x: 0; y: 10px; height: 4px; width: parent.width * 0.46; border-radius: 2px; background: Theme.accent; }
+        Rectangle { x: parent.width * 0.46 - 7px; y: 5px; width: 14px; height: 14px; border-radius: 7px; background: white; }
+    }
+    Label { x: 24px; y: 14px; height: 24px; text: "4:37"; font-size: Theme.small; }
+    Label { x: parent.width - 72px; y: 14px; width: 48px; height: 24px; text: "5:23"; font-size: Theme.small; color: Theme.text2; horizontal-alignment: right; }
+
+    // Left: the voice. The only coloured control.
+    Rectangle {
+        x: 20px; y: 54px; width: 112px; height: 40px; border-radius: 20px; background: rgba(44, 31, 8, 0.92);
+        Wave { x: 16px; y: 11px; size: 18px; }
+        Label { x: 50px; width: parent.width - 60px; height: 100%; text: "বাংলা"; font-family: Theme.bengali; color: Theme.accent; font-weight: 500; }
+    }
+    // Centre: transport
+    Round { x: parent.width / 2 - 88px; y: 52px; size: 44px; icon: Icons.back; Label { width: 100%; height: 100%; text: "10"; font-size: 9px; font-weight: 600; horizontal-alignment: center; } }
+    Rectangle {
+        x: parent.width / 2 - 26px; y: 48px; width: 52px; height: 52px; border-radius: 26px; background: white;
+        Icon { x: 14px; y: 14px; size: 24px; d: Icons.pause; solid: true; tint: #0c0b0a; }
+    }
+    Round { x: parent.width / 2 + 44px; y: 52px; size: 44px; icon: Icons.forward; Label { width: 100%; height: 100%; text: "10"; font-size: 9px; font-weight: 600; horizontal-alignment: center; } }
+    // Right: sound, subtitles, speed, fullscreen
+    Round { x: parent.width - 222px; y: 54px; icon: Icons.sound; }
+    Round { x: parent.width - 180px; y: 54px; icon: Icons.tracks; hovered: root.open == "audio"; on: root.open == "audio"; }
+    Round { x: parent.width - 138px; y: 54px; icon: Icons.subtitles; }
+    Rectangle { x: parent.width - 100px; y: 54px; width: 44px; height: 40px; Label { width: 100%; height: 100%; text: "1.0x"; horizontal-alignment: center; font-weight: 500; font-size: Theme.small; } }
+    Round { x: parent.width - 56px; y: 54px; icon: Icons.fullscreen; }
+}
+
+component Corner inherits Glass {
+    in property <int> open: -1;
+    width: 5 * 44px + 12px; height: 52px; border-radius: 26px;
+    for i[n] in [Icons.tv, Icons.queue, Icons.transcript, Icons.assistant, Icons.settings]: Round { x: 8px + n * 44px; y: 6px; icon: i; on: root.open == n; hovered: root.open == n; }
+}
+
+component Film inherits Rectangle {
+    in property <image> picture;
+    background: Theme.canvas; clip: true;
+    Image { width: 100%; height: 100%; source: root.picture; image-fit: contain; }
+}
+
+component AudioMenu inherits Glass {
+    width: 332px; height: 348px; border-radius: 22px; tint: rgba(16, 15, 14, 0.84);
+    Label { x: 24px; y: 18px; height: 22px; text: "Sound"; font-size: Theme.small; color: Theme.text2; font-weight: 500; }
+    for c[i] in [
+        { name: "Bengali dub", note: "2 voices, prepared", on: true, dub: true },
+        { name: "Hindi dub", note: "Prepared", on: false, dub: true },
+        { name: "Japanese", note: "Original, stereo", on: false, dub: false },
+    ] : Rectangle {
+        property <Choice> c2: c;
+        x: 10px; y: 46px + i * 58px; width: parent.width - 20px; height: 54px; border-radius: 14px; background: c.on ? Theme.hover : transparent;
+        if c.dub: Wave { x: 16px; y: 18px; size: 18px; tint: c.on ? Theme.accent : Theme.text2; }
+        if !c.dub: Icon { x: 16px; y: 17px; size: 20px; d: Icons.tracks; tint: Theme.text2; }
+        Label { x: 54px; y: 8px; height: 20px; text: c.name; font-weight: c.on ? 600 : 400; }
+        Label { x: 54px; y: 28px; height: 18px; text: c.note; font-size: Theme.small; color: Theme.text2; }
+        if c.on: Icon { x: parent.width - 36px; y: 17px; size: 20px; d: Icons.check; tint: Theme.accent; }
+    }
+    Rectangle { x: 24px; y: 230px; width: parent.width - 48px; height: 1px; background: Theme.edge; }
+    Label { x: 24px; y: 244px; height: 20px; text: "Original under the voice"; font-size: Theme.small; color: Theme.text2; }
+    Label { x: parent.width - 84px; y: 244px; width: 60px; height: 20px; text: "15 %"; font-size: Theme.small; horizontal-alignment: right; }
+    Rectangle { x: 24px; y: 276px; width: parent.width - 48px; height: 4px; border-radius: 2px; background: Theme.faint;
+        Rectangle { x: 0; width: 15%; height: 100%; border-radius: 2px; background: Theme.text; }
+        Rectangle { x: parent.width * 0.15 - 8px; y: -6px; width: 16px; height: 16px; border-radius: 8px; background: white; } }
+    Label { x: 24px; y: 304px; height: 22px; text: "Dub into another language"; font-size: Theme.body; }
+    Icon { x: parent.width - 44px; y: 306px; size: 18px; d: "M9 5 L16 12 L9 19"; tint: Theme.text2; }
+}
+
+component Panel inherits Rectangle {
+    in property <string> title;
+    background: Theme.panel;
+    Rectangle { width: 1px; height: 100%; x: 0; background: Theme.edge; }
+    Label { x: 28px; y: 24px; height: 28px; text: root.title; font-size: Theme.large; font-weight: 600; }
+    Round { x: parent.width - 60px; y: 18px; icon: Icons.close; }
+    @children
+}
+
+component Transcript inherits Panel {
+    in property <[Spoken]> lines;
+    title: "Transcript";
+    Rectangle { x: 24px; y: 72px; width: parent.width - 48px; height: 40px; border-radius: 20px; background: Theme.raised;
+        Icon { x: 14px; y: 11px; size: 18px; d: Icons.search; tint: Theme.text2; }
+        Label { x: 42px; height: 100%; text: "Search what was said"; color: Theme.text2; } }
+    VerticalLayout {
+        x: 12px; y: 124px; width: parent.width - 24px; spacing: 2px; alignment: start;
+        for l in root.lines: Rectangle {
+            border-radius: 16px; background: l.now ? Theme.raised : transparent;
+            if l.now: Rectangle { x: 0; y: 16px; width: 3px; height: parent.height - 32px; border-radius: 1.5px; background: Theme.accent; }
+            VerticalLayout {
+                padding: 12px; padding-left: 16px; padding-right: 16px; spacing: 4px;
+                HorizontalLayout { spacing: 14px; alignment: start;
+                    Label { text: l.time; font-size: Theme.small; color: Theme.text2; }
+                    Label { text: l.who; font-size: Theme.small; color: Theme.text2; font-weight: 500; } }
+                Text { text: l.dub; color: Theme.text; font-family: Theme.bengali; font-size: 16px; font-weight: l.now ? 600 : 400; wrap: word-wrap; }
+                Text { text: l.original; color: Theme.text2; font-family: "Noto Sans CJK JP"; font-size: Theme.small; wrap: word-wrap; }
+            }
+        }
+    }
+}
+
+component Assistant inherits Panel {
+    title: "Assistant";
+    Rectangle { x: 24px; y: 68px; width: parent.width - 48px; height: 36px;
+        Rectangle { x: 0; width: 150px; height: 100%; border-radius: 18px; background: Theme.raised; Label { x: 16px; height: 100%; text: "Claude Code"; font-size: Theme.small; font-weight: 500; } Icon { x: 118px; y: 10px; size: 16px; d: "M5 9 L12 16 L19 9"; tint: Theme.text2; } }
+        Rectangle { x: 158px; width: 132px; height: 100%; border-radius: 18px; background: Theme.raised; Icon { x: 14px; y: 9px; size: 17px; d: Icons.lock; tint: Theme.text2; } Label { x: 38px; height: 100%; text: "Asks first"; font-size: Theme.small; font-weight: 500; } } }
+    Rectangle { x: 92px; y: 132px; width: parent.width - 116px; height: 62px; border-radius: 20px; background: Theme.raised;
+        Label { x: 18px; y: 0; width: parent.width - 36px; height: 100%; text: "Why did she go quiet when the cake came?"; wrap: word-wrap; } }
+    Text { x: 24px; y: 218px; width: parent.width - 48px; wrap: word-wrap; color: Theme.text; font-family: Theme.font; font-size: Theme.body;
+        text: "She turned twenty today, and it is her first birthday since her mother died. At 0:59 she says that this year no letter came. The candles are the moment she had been dreading."; }
+    Rectangle { x: 24px; y: 312px; width: 128px; height: 36px; border-radius: 18px; border-width: 1px; border-color: Theme.edge; Icon { x: 14px; y: 9px; size: 17px; d: Icons.play; solid: true; tint: Theme.accent; } Label { x: 40px; height: 100%; text: "Go to 0:59"; font-size: Theme.small; font-weight: 500; } }
+    Rectangle { x: 24px; y: parent.height - 84px; width: parent.width - 48px; height: 56px; border-radius: 28px; background: Theme.raised;
+        Label { x: 22px; height: 100%; text: "Ask about this film"; color: Theme.text2; }
+        Rectangle { x: parent.width - 48px; y: 8px; width: 40px; height: 40px; border-radius: 20px; background: Theme.accent; Icon { x: 10px; y: 10px; size: 20px; d: Icons.send; tint: Theme.on-accent; } } }
+}
+
+component Start inherits Rectangle {
+    in property <[image]> stills;
+    background: #080706;
+    Round { x: parent.width - 64px; y: 24px; icon: Icons.settings; }
+    Wave { x: (parent.width - self.width) / 2; y: 104px; size: 56px; }
+    Label { y: 184px; width: 100%; height: 40px; text: "What shall we watch?"; font-size: Theme.title; font-weight: 600; horizontal-alignment: center; }
+    Rectangle { x: (parent.width - 600px) / 2; y: 248px; width: 600px; height: 60px; border-radius: 30px; background: Theme.raised; border-width: 1px; border-color: Theme.edge;
+        Label { x: 28px; height: 100%; text: "Drop a file here, or paste a link"; color: Theme.text2; font-size: 16px; }
+        Rectangle { x: parent.width - 140px; y: 8px; width: 132px; height: 44px; border-radius: 22px; background: Theme.hover; Icon { x: 18px; y: 12px; size: 20px; d: Icons.folder; } Label { x: 48px; height: 100%; text: "Browse"; font-weight: 500; } } }
+    Label { x: 88px; y: 392px; height: 24px; text: "Continue"; font-size: Theme.large; font-weight: 600; }
+    for r[i] in [
+        { title: "Evening Letters", left: "5 min left", done: 0.46, dub: "বাংলা", picture: root.stills[0] },
+        { title: "Evening Letters, part 2", left: "Not started", done: 0.0, dub: "বাংলা", picture: root.stills[1] },
+        { title: "The Shoes at the Door", left: "48 min left", done: 0.31, dub: "", picture: root.stills[2] },
+        { title: "Supper for Three", left: "1 h 12 min left", done: 0.12, dub: "हिन्दी", picture: root.stills[3] },
+    ] : Rectangle {
+        property <Recent> r2: r;
+        x: 88px + i * 284px; y: 432px; width: 252px; height: 212px;
+        Rectangle { x: 0; y: 0; width: 100%; height: 142px; border-radius: 16px; clip: true;
+            Image { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; width: parent.width * 1.36; height: parent.height * 1.36; source: r.picture; image-fit: cover; }
+            Rectangle { x: 14px; y: parent.height - 16px; width: parent.width - 28px; height: r.done > 0 ? 4px : 0px; border-radius: 2px; background: rgba(0, 0, 0, 0.55); Rectangle { x: 0; width: parent.width * r.done; height: 100%; border-radius: 2px; background: Theme.accent; } } }
+        Label { x: 0; y: 154px; width: 100%; height: 22px; text: r.title; font-weight: 500; overflow: elide; }
+        Label { x: 0; y: 178px; height: 20px; text: r.left; font-size: Theme.small; color: Theme.text2; }
+        if r.dub != "": HorizontalLayout { x: parent.width - 82px; y: 178px; width: 82px; height: 20px; alignment: end; spacing: 6px; Wave { size: 14px; y: 3px; tint: Theme.text2; } Label { text: r.dub; font-family: r.dub == "বাংলা" ? Theme.bengali : "Noto Sans Devanagari"; font-size: Theme.small; color: Theme.text2; } }
+    }
+}
+
+component Row inherits Rectangle {
+    in property <string> name; in property <string> note;
+    height: 76px;
+    Label { x: 24px; y: 16px; height: 22px; text: root.name; font-weight: 500; }
+    Label { x: 24px; y: 40px; height: 20px; text: root.note; font-size: Theme.small; color: Theme.text2; }
+    @children
+}
+
+component Switch inherits Rectangle {
+    in property <bool> on;
+    width: 46px; height: 28px; border-radius: 14px; background: on ? Theme.accent : Theme.faint;
+    Rectangle { x: root.on ? 21px : 3px; y: 3px; width: 22px; height: 22px; border-radius: 11px; background: root.on ? Theme.on-accent : white; }
+}
+
+component Settings inherits Rectangle {
+    background: #080706;
+    Rectangle { x: 24px; y: 24px; width: 232px; height: 44px; border-radius: 22px; background: Theme.raised; Icon { x: 16px; y: 13px; size: 18px; d: Icons.search; tint: Theme.text2; } Label { x: 44px; height: 100%; text: "Search settings"; color: Theme.text2; } }
+    for n[i] in ["Playback", "Picture", "Sound", "Subtitles", "Dubbing and voices", "Assistant", "Shortcuts", "Appearance", "Library and backup", "Privacy", "Advanced"]: Rectangle {
+        x: 24px; y: 88px + i * 46px; width: 232px; height: 42px; border-radius: 14px; background: i == 4 ? Theme.raised : transparent;
+        if i == 4: Rectangle { x: 0; y: 12px; width: 3px; height: 18px; border-radius: 1.5px; background: Theme.accent; }
+        Label { x: 18px; height: 100%; text: n; color: i == 4 ? Theme.text : Theme.text2; font-weight: i == 4 ? 600 : 400; }
+    }
+    Round { x: parent.width - 64px; y: 24px; icon: Icons.close; }
+    Label { x: 304px; y: 28px; height: 40px; text: "Dubbing and voices"; font-size: Theme.title; font-weight: 600; }
+
+    for v[i] in [{ name: "বাংলা", note: "Young woman", on: true, dub: true }, { name: "हिन्दी", note: "Young woman, warm", on: false, dub: true }, { name: "English", note: "Young woman, clear", on: false, dub: true }] : Rectangle {
+        property <Choice> v2: v;
+        x: 304px + i * 304px; y: 92px; width: 288px; height: 112px; border-radius: 20px; background: Theme.panel; border-width: v.on ? 2px : 1px; border-color: v.on ? Theme.accent : Theme.edge;
+        Label { x: 24px; y: 20px; height: 34px; text: v.name; font-family: i == 0 ? Theme.bengali : (i == 1 ? "Noto Sans Devanagari" : Theme.font); font-size: 22px; font-weight: 600; }
+        Label { x: 24px; y: 66px; height: 22px; text: v.on ? v.note + ", your language" : v.note; color: Theme.text2; font-size: Theme.small; }
+        Rectangle { x: parent.width - 68px; y: 34px; width: 44px; height: 44px; border-radius: 22px; background: Theme.raised; Icon { x: 13px; y: 12px; size: 20px; d: Icons.play; solid: true; } }
+    }
+    Rectangle {
+        x: 304px; y: 228px; width: 896px; height: 4 * 76px; border-radius: 20px; background: Theme.panel; border-width: 1px; border-color: Theme.edge;
+        for y in [76px, 152px, 228px]: Rectangle { x: 24px; y: y; width: parent.width - 48px; height: 1px; background: Theme.edge; }
+        Row { y: 0; width: 100%; name: "A voice for every speaker"; note: "Men, women and children sound different, and keep their voice for the whole film"; Switch { x: parent.width - 70px; y: 24px; on: true; } }
+        Row { y: 76px; width: 100%; name: "Use the film's own subtitles"; note: "When they exist: more accurate names, and faster"; Switch { x: parent.width - 70px; y: 24px; on: true; } }
+        Row { y: 152px; width: 100%; name: "When the dub is not ready yet"; note: "While watching without preparing first";
+            Rectangle { x: parent.width - 272px; y: 18px; width: 248px; height: 40px; border-radius: 20px; background: Theme.raised; Rectangle { x: 3px; y: 3px; width: 118px; height: 34px; border-radius: 17px; background: rgba(255, 255, 255, 0.16); } Label { x: 0; width: 124px; height: 100%; text: "Wait"; horizontal-alignment: center; font-size: Theme.small; font-weight: 600; } Label { x: 124px; width: 124px; height: 100%; text: "Keep playing"; horizontal-alignment: center; font-size: Theme.small; color: Theme.text2; } } }
+        Row { y: 228px; width: 100%; name: "Translation"; note: "Claude Code, profile \"work\". Only text leaves this computer, never sound"; Label { x: parent.width - 124px; y: 0; width: 76px; height: 100%; text: "Change"; font-weight: 500; horizontal-alignment: right; } Icon { x: parent.width - 42px; y: 29px; size: 18px; d: "M9 5 L16 12 L9 19"; tint: Theme.text2; } }
+    }
+    Rectangle { x: 304px; y: 556px; width: 896px; height: 76px; border-radius: 20px; background: Theme.panel; border-width: 1px; border-color: Theme.edge;
+        Row { width: 100%; name: "Works without internet"; note: "Speech and voices run on this computer. Add a translation model to go fully offline"; Rectangle { x: parent.width - 188px; y: 18px; width: 164px; height: 40px; border-radius: 20px; background: Theme.raised; Label { width: 100%; height: 100%; text: "Add a model"; horizontal-alignment: center; font-size: Theme.small; font-weight: 500; } } } }
+}
+
+export component Mockup inherits Window {
+    in property <string> screen: "player";
+    in property <image> film;
+    in property <image> blurred;
+    in property <[image]> stills;
+    in property <[Spoken]> lines;
+    title: "Anuvox"; width: 1280px; height: 720px; background: Theme.canvas;
+    property <bool> side: screen == "transcript" || screen == "assistant";
+    property <length> stage: side ? root.width - 400px : root.width;
+
+    if screen == "start": Start { width: 100%; height: 100%; stills: root.stills; }
+    if screen == "settings": Settings { width: 100%; height: 100%; }
+    if screen != "start" && screen != "settings": Rectangle {
+        width: 100%; height: 100%;
+        Film { x: 0; width: root.stage; height: 100%; picture: root.film; }
+        if screen != "calm": Corner { x: root.stage - self.width - 24px; y: 24px; blurred: root.blurred; video-width: root.stage; video-height: root.height; open: root.screen == "transcript" ? 2 : (root.screen == "assistant" ? 3 : -1); }
+        if screen != "calm": Glass { x: 24px; y: 24px; width: 188px; height: 52px; border-radius: 26px; blurred: root.blurred; video-width: root.stage; video-height: root.height; Label { x: 24px; height: 100%; text: "Evening Letters"; font-weight: 500; } }
+        if screen != "calm": Island { x: (root.stage - self.width) / 2; y: root.height - self.height - 28px; blurred: root.blurred; video-width: root.stage; video-height: root.height; open: root.screen == "audio" ? "audio" : ""; }
+        if screen == "audio": AudioMenu { x: root.stage / 2 + 720px / 2 - 180px - 146px; y: root.height - 112px - 28px - self.height - 12px; blurred: root.blurred; video-width: root.stage; video-height: root.height; }
+        if screen == "transcript": Transcript { x: root.stage; width: 400px; height: 100%; lines: root.lines; }
+        if screen == "assistant": Assistant { x: root.stage; width: 400px; height: 100%; }
+    }
+}

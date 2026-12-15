@@ -1,0 +1,15 @@
+[package]
+name = "anuvox-design"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Mockups of the Anuvox interface, drawn with the real toolkit (requirements FR-UI-004)"
+
+[workspace]
+
+[dependencies]
+slint = "1.19"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[build-dependencies]
+slint-build = "1.19"

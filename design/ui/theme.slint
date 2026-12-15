@@ -1,0 +1,111 @@
+// Design tokens of "Quiet Cinema". Every colour, size and duration in the interface comes from here.
+export global Theme {
+    // One accent, used only for: progress, the active state, the voice wave.
+    out property <color> accent: #ffb224;
+    out property <color> on-accent: #1a1205;
+    out property <color> canvas: #000000;
+    out property <color> panel: #0f0e0d;
+    out property <color> raised: #1b1a18;
+    out property <color> glass: rgba(16, 15, 14, 0.76);   // dark enough for text over a white scene
+    out property <color> edge: rgba(255, 255, 255, 0.11);
+    out property <color> hover: rgba(255, 255, 255, 0.09);
+    out property <color> text: rgba(255, 255, 255, 0.94);
+    out property <color> text2: rgba(255, 255, 255, 0.66);   // at least 4.5:1 on panel and glass
+    out property <color> faint: rgba(255, 255, 255, 0.26);   // lines and decoration, never text
+    // 8 px grid
+    out property <length> s1: 4px;
+    out property <length> s2: 8px;
+    out property <length> s3: 16px;
+    out property <length> s4: 24px;
+    out property <length> s5: 40px;
+    out property <length> radius: 28px;
+    out property <length> radius-small: 12px;
+    // Type scale 1.25
+    out property <string> font: "Inter";
+    out property <string> bengali: "Noto Sans Bengali";
+    out property <length> small: 13px;
+    out property <length> body: 15px;
+    out property <length> large: 19px;
+    out property <length> title: 30px;
+    out property <duration> quick: 160ms;
+}
+
+// The icon set: one 24 px grid, one stroke, round ends.
+export component Icon inherits Rectangle {
+    in property <string> d;
+    in property <color> tint: Theme.text;
+    in property <bool> solid: false;
+    in property <length> size: 22px;
+    width: size; height: size;
+    Path {
+        width: 100%; height: 100%;
+        viewbox-width: 24; viewbox-height: 24;
+        commands: root.d;
+        stroke: root.tint; stroke-width: root.solid ? 1px : 1.6px; stroke-line-cap: round; stroke-line-join: round;
+        fill: root.solid ? root.tint : transparent;
+    }
+}
+
+export global Icons {
+    out property <string> play: "M8 5.5 L18.5 12 L8 18.5 Z";
+    out property <string> pause: "M7.5 5 h2.6 v14 h-2.6 Z M13.9 5 h2.6 v14 h-2.6 Z";
+    out property <string> back: "M4 12 a8 8 0 1 0 2.6 -5.9 M4.2 3.6 v4 h4";
+    out property <string> forward: "M20 12 a8 8 0 1 1 -2.6 -5.9 M19.8 3.6 v4 h-4";
+    out property <string> sound: "M4 9.5 v5 h3.5 l4.5 4 v-13 l-4.5 4 Z M15.5 9 a4.2 4.2 0 0 1 0 6 M18 6.5 a8 8 0 0 1 0 11";
+    out property <string> subtitles: "M5 5.5 h14 a2 2 0 0 1 2 2 v9 a2 2 0 0 1 -2 2 h-14 a2 2 0 0 1 -2 -2 v-9 a2 2 0 0 1 2 -2 Z M6.5 14.8 h5 M14 14.8 h3.5 M6.5 11.4 h2.5 M11.5 11.4 h6";
+    out property <string> tracks: "M9 18 V6.2 L19 4 V16 M9 18 a2.6 2.2 0 1 1 -5.2 0 a2.6 2.2 0 1 1 5.2 0 M19 16 a2.6 2.2 0 1 1 -5.2 0 a2.6 2.2 0 1 1 5.2 0";
+    out property <string> fullscreen: "M4 9 V4 h5 M15 4 h5 v5 M20 15 v5 h-5 M9 20 H4 v-5";
+    out property <string> transcript: "M4 6 h16 M4 11 h10 M4 16 h16 M4 21 h7";
+    out property <string> assistant: "M12 3 C12.6 8.4 15.6 11.4 21 12 C15.6 12.6 12.6 15.6 12 21 C11.4 15.6 8.4 12.6 3 12 C8.4 11.4 11.4 8.4 12 3 Z";
+    out property <string> queue: "M4 6 h16 M4 11 h16 M4 16 h8 M16 14.5 v6 l5 -3 Z";
+    out property <string> settings: "M4 7 h9 M17 7 h3 M4 17 h3 M11 17 h9 M15 4.8 a2.2 2.2 0 1 1 0 4.4 a2.2 2.2 0 1 1 0 -4.4 M9 14.8 a2.2 2.2 0 1 1 0 4.4 a2.2 2.2 0 1 1 0 -4.4";
+    out property <string> tv: "M4 5 h16 v11 h-16 Z M9 20 h6 M12 16 v4";
+    out property <string> search: "M10.5 4 a6.5 6.5 0 1 0 0 13 a6.5 6.5 0 1 0 0 -13 M15.3 15.3 L20.5 20.5";
+    out property <string> close: "M6 6 L18 18 M18 6 L6 18";
+    out property <string> check: "M5 12.5 L10 17.5 L19.5 7";
+    out property <string> send: "M12 19 V5.5 M6 11.2 L12 5.2 L18 11.2";
+    out property <string> folder: "M3.5 6.5 h6 l2 2.4 h9 v10 h-17 Z";
+    out property <string> people: "M9 11.2 a3.4 3.4 0 1 0 0 -6.8 a3.4 3.4 0 1 0 0 6.8 M2.8 19.6 c0.5 -3.6 2.8 -5.4 6.2 -5.4 s5.7 1.8 6.2 5.4 M16 4.8 a3.4 3.4 0 0 1 0 6.2 M17.8 14.6 c2 0.6 3.2 2.3 3.5 5";
+    out property <string> lock: "M6 10.5 h12 v9.5 h-12 Z M8.5 10.5 V8 a3.5 3.5 0 0 1 7 0 v2.5";
+}
+
+// The signature: a voice wave. It moves only while a dubbed voice speaks.
+export component Wave inherits Rectangle {
+    in property <color> tint: Theme.accent;
+    in property <length> size: 22px;
+    in property <[float]> bars: [0.34, 0.72, 1.0, 0.56, 0.82, 0.3];
+    width: size * 1.25; height: size;
+    for b[i] in bars: Rectangle {
+        width: root.width / 11; height: root.height * b;
+        x: i * root.width / 5 * 0.91; y: (parent.height - self.height) / 2;
+        border-radius: self.width / 2; background: root.tint;
+    }
+}
+
+// Glass: the film behind it, blurred, under a dark tint and a thin light edge.
+export component Glass inherits Rectangle {
+    in property <image> blurred;
+    in property <length> video-width;
+    in property <length> video-height;
+    in property <brush> tint: Theme.glass;
+    border-radius: Theme.radius; clip: true;
+    Image { x: -root.absolute-position.x; y: -root.absolute-position.y; width: root.video-width; height: root.video-height; source: root.blurred; image-fit: fill; }
+    Rectangle { background: root.tint; border-radius: root.border-radius; border-width: 1px; border-color: Theme.edge; }
+    @children
+}
+
+export component Label inherits Text {
+    color: Theme.text; font-family: Theme.font; font-size: Theme.body; vertical-alignment: center;
+}
+
+export component Round inherits Rectangle {
+    in property <string> icon;
+    in property <bool> on: false;
+    in property <bool> solid: false;
+    in property <bool> hovered: false;
+    in property <length> size: 40px;
+    width: size; height: size; border-radius: size / 2;
+    background: hovered ? Theme.hover : transparent;
+    Icon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; d: root.icon; solid: root.solid; tint: root.on ? Theme.accent : Theme.text; size: root.size * 0.55; }
+    @children
+}
