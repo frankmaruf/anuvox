@@ -18,7 +18,7 @@ use std::{
 };
 
 /// Raised when line building changes, so that old transcripts are made again.
-const TIMING_VERSION: &str = "timing-1";
+const TIMING_VERSION: &str = "timing-2";
 const LINES_PER_BATCH: usize = 40;
 const WINDOWS_PER_RUN: usize = 48;
 

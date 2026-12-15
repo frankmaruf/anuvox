@@ -31,7 +31,7 @@ pub struct Options {
 /// How often mpv is asked for its position and the ducking is updated.
 const TICK: Duration = Duration::from_millis(10);
 /// mpv applies a gain change to audio it has not yet written out, so it is asked for early.
-const DUCK_LEAD: f64 = 0.08;
+const DUCK_LEAD: f64 = 0.12;
 
 /// Plays until mpv is closed.
 pub fn play(media: &Path, dub: &Dub, opts: &Options) -> Result<()> {

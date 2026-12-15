@@ -14,6 +14,8 @@ const PAD_BEFORE: f64 = 0.2;
 const PAD_AFTER: f64 = 0.3;
 /// How far a recognized start may be from a speech onset and still belong to it.
 const SNAP: f64 = 0.7;
+/// Lines starting closer together than this are one utterance; alone, neither could be spoken.
+const MERGE: f64 = 0.35;
 
 /// Groups speech regions into windows for the recognizer, keeping the silence inside them
 /// so that times in a window are real times plus its start.
@@ -92,6 +94,16 @@ pub fn lines(windows: &[Region], segments: &[Vec<Segment>], regions: &[Region]) 
         }
     }
     raw.sort_by(|a, b| a.0.total_cmp(&b.0));
+    raw.dedup_by(|b, a| {
+        let close = b.0 - a.0 < MERGE;
+        if close {
+            a.1 = a.1.max(b.1);
+            if a.2 != b.2 {
+                a.2 = format!("{} {}", a.2, b.2);
+            }
+        }
+        close
+    });
 
     let mut out: Vec<Line> = Vec::new();
     for i in 0..raw.len() {
@@ -103,7 +115,7 @@ pub fn lines(windows: &[Region], segments: &[Vec<Segment>], regions: &[Region]) 
         let next = raw.get(i + 1).map_or(f64::INFINITY, |n| n.0);
         // The line ends with the last speech that starts inside it.
         let spoken = regions.iter().filter(|r| r.start < end.min(next) && r.end > *start).map(|r| r.end).fold(f64::NAN, f64::max);
-        let end = if spoken.is_nan() { *end } else { spoken }.min(next).max(start + 0.2);
+        let end = if spoken.is_nan() { *end } else { spoken }.max(start + MERGE).min(next);
         out.push(Line { id: out.len() as u32 + 1, start: *start, end, text: text.clone() });
     }
     out
@@ -152,6 +164,15 @@ mod tests {
         let l = lines(&[r(0.0, 5.0)], &[vec![seg(1.0, 2.0, &[(1.0, 2.0, "a")]), seg(1.5, 3.0, &[(1.5, 3.0, "b")])]], &[r(1.0, 3.0)]);
         assert_eq!(l.len(), 2);
         assert!(l[0].start < l[1].start && l[0].end <= l[1].start);
+    }
+
+    #[test]
+    fn lines_too_close_to_speak_are_merged_and_nothing_overlaps() {
+        let w = [r(0.0, 5.0)];
+        let s = vec![seg(1.0, 1.2, &[(1.0, 1.2, "Hm?")]), seg(1.1, 1.3, &[(1.1, 1.3, "Ayako!")]), seg(2.0, 3.0, &[(2.0, 3.0, "Hello")])];
+        let l = lines(&w, &[s], &[r(1.0, 1.05), r(1.1, 1.3), r(2.0, 3.0)]);
+        assert_eq!(l.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["Hm? Ayako!", "Hello"]);
+        assert!(l.windows(2).all(|p| p[0].end <= p[1].start));
     }
 
     #[test]

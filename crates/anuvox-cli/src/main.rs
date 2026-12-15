@@ -249,15 +249,8 @@ fn summary(media: &Media, dub: &Dub, took: f64) {
     let spoken = dub.lines.iter().filter(|l| l.clip.is_some()).count();
     let faster = dub.lines.iter().filter(|l| l.rate > 1.001).count();
     let late: Vec<f64> = dub.lateness().filter(|l| *l > 0.3).collect();
-    println!(
-        "{}: {} of {} lines dubbed ({} -> {}) in {took:.0} s, {:.1}x real time",
-        media.path.display(),
-        spoken,
-        dub.lines.len(),
-        dub.source,
-        dub.target,
-        media.seconds / took.max(0.1)
-    );
+    let speed = if took < 2.0 { "already prepared".into() } else { format!("{took:.0} s, {:.1}x real time", media.seconds / took) };
+    println!("{}: {spoken} of {} lines dubbed ({} -> {}), {speed}", media.path.display(), dub.lines.len(), dub.source, dub.target);
     println!("  {faster} lines spoken faster to fit, {} start more than 0.3 s late (latest {:.1} s)", late.len(), late.iter().copied().fold(0.0, f64::max));
 }
 

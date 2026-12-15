@@ -12,6 +12,9 @@ use std::{
     time::Instant,
 };
 
+/// Short enough that a seek sounds immediate, long enough to survive a busy machine.
+const BUFFERS_PER_SECOND: u32 = 25;
+
 struct Clip {
     start: f64,
     rate: f64,
@@ -90,7 +93,9 @@ pub fn open(track: &Arc<Track>, clock: &Arc<Mutex<Clock>>, device: Option<&str>,
         }
     };
     let supported = device.default_output_config()?;
-    let config = cpal::StreamConfig { channels: supported.channels(), sample_rate: supported.sample_rate(), buffer_size: cpal::BufferSize::Default };
+    // The default can be two seconds, all of which would still be heard after a seek or pause.
+    let buffer_size = cpal::BufferSize::Fixed(supported.sample_rate() / BUFFERS_PER_SECOND);
+    let config = cpal::StreamConfig { channels: supported.channels(), sample_rate: supported.sample_rate(), buffer_size };
     let (channels, rate) = (usize::from(config.channels), f64::from(config.sample_rate));
     let (track, clock, failed) = (track.clone(), clock.clone(), failed.clone());
     let mut follower = Follower::default();
