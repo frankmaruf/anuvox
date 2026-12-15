@@ -1,0 +1,151 @@
+//! The dub's own audio stream.
+
+use crate::clock::Clock;
+use anuvox_core::engine::Audio;
+use anyhow::{Context, Result};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
+
+struct Clip {
+    start: f64,
+    rate: f64,
+    samples: Vec<i16>,
+}
+
+impl Clip {
+    fn end(&self) -> f64 {
+        self.start + self.samples.len() as f64 / self.rate
+    }
+}
+
+/// All clips of a dub, readable at any position. Clips never overlap.
+pub struct Track {
+    clips: Vec<Clip>,
+}
+
+impl Track {
+    pub fn new(clips: Vec<(f64, Audio)>) -> Self {
+        let mut clips: Vec<Clip> = clips
+            .into_iter()
+            .map(|(start, a)| Clip { start, rate: f64::from(a.rate.max(1)), samples: a.samples.iter().map(|s| (s.clamp(-1.0, 1.0) * 32767.0) as i16).collect() })
+            .collect();
+        clips.sort_by(|a, b| a.start.total_cmp(&b.start));
+        Track { clips }
+    }
+
+    pub fn spans(&self) -> impl Iterator<Item = (f64, f64)> {
+        self.clips.iter().map(|c| (c.start, c.end()))
+    }
+
+    fn clip_at(&self, t: f64) -> Option<&Clip> {
+        let i = self.clips.partition_point(|c| c.start <= t);
+        self.clips[..i].last().filter(|c| t < c.end())
+    }
+
+    pub fn sample(&self, t: f64) -> f32 {
+        let Some(c) = self.clip_at(t) else { return 0.0 };
+        let x = (t - c.start) * c.rate;
+        let at = |i: usize| f32::from(c.samples.get(i).copied().unwrap_or(0)) / 32768.0;
+        let k = x as usize;
+        at(k) + (at(k + 1) - at(k)) * x.fract() as f32
+    }
+}
+
+/// Follows the clock without audible jumps: small corrections wait for a pause in speech.
+#[derive(Default)]
+pub struct Follower {
+    pos: Option<f64>,
+}
+
+impl Follower {
+    const MAX_DRIFT: f64 = 0.06;
+
+    /// The media position for the next buffer, given the clock's opinion.
+    pub fn start(&mut self, clock: Option<f64>, track: &Track) -> Option<f64> {
+        self.pos = match (self.pos, clock) {
+            (Some(pos), Some(c)) if (pos - c).abs() < Self::MAX_DRIFT && track.clip_at(pos).is_some() => Some(pos),
+            (_, c) => c,
+        };
+        self.pos
+    }
+
+    pub fn advance(&mut self, seconds: f64) {
+        self.pos = self.pos.map(|p| p + seconds);
+    }
+}
+
+pub fn open(track: &Arc<Track>, clock: &Arc<Mutex<Clock>>, device: Option<&str>, failed: &Arc<AtomicBool>) -> Result<cpal::Stream> {
+    let host = cpal::default_host();
+    let device = match device {
+        None => host.default_output_device().context("no audio output found")?,
+        Some(name) => {
+            let matches = |d: &cpal::Device| d.id().is_ok_and(|i| i.to_string().contains(name)) || d.description().is_ok_and(|i| i.name().contains(name));
+            host.output_devices()?.find(matches).with_context(|| format!("audio output '{name}' not found"))?
+        }
+    };
+    let supported = device.default_output_config()?;
+    let config = cpal::StreamConfig { channels: supported.channels(), sample_rate: supported.sample_rate(), buffer_size: cpal::BufferSize::Default };
+    let (channels, rate) = (usize::from(config.channels), f64::from(config.sample_rate));
+    let (track, clock, failed) = (track.clone(), clock.clone(), failed.clone());
+    let mut follower = Follower::default();
+    let stream = device.build_output_stream(
+        config,
+        move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
+            let ts = info.timestamp();
+            let heard = Instant::now() + ts.playback.duration_since(ts.callback);
+            let at = clock.lock().unwrap_or_else(|e| e.into_inner()).dub_time(heard);
+            let start = follower.start(at, &track);
+            for (i, frame) in data.chunks_mut(channels).enumerate() {
+                frame.fill(start.map_or(0.0, |s| track.sample(s + i as f64 / rate)));
+            }
+            follower.advance((data.len() / channels) as f64 / rate);
+        },
+        move |e| {
+            tracing::warn!("audio output: {e}");
+            failed.store(true, Ordering::SeqCst);
+        },
+        None,
+    )?;
+    stream.play()?;
+    Ok(stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track() -> Track {
+        let clip = |v: f32| Audio { rate: 1000, samples: vec![v; 1000] };
+        Track::new(vec![(5.0, clip(-0.5)), (2.0, clip(0.5))])
+    }
+
+    #[test]
+    fn reads_any_position() {
+        let t = track();
+        assert_eq!(t.spans().collect::<Vec<_>>(), [(2.0, 3.0), (5.0, 6.0)]);
+        assert_eq!(t.sample(1.999), 0.0);
+        assert!((t.sample(2.5) - 0.5).abs() < 1e-3);
+        assert_eq!(t.sample(4.0), 0.0);
+        assert!((t.sample(5.0) + 0.5).abs() < 1e-3);
+        assert_eq!(t.sample(99.0), 0.0);
+    }
+
+    #[test]
+    fn small_drift_waits_for_silence_and_seeks_are_followed() {
+        let (t, mut f) = (track(), Follower::default());
+        assert_eq!(f.start(None, &t), None);
+        assert_eq!(f.start(Some(2.1), &t), Some(2.1));
+        f.advance(0.1);
+        assert_eq!(f.start(Some(2.23), &t), Some(2.2), "no jump inside a word");
+        f.advance(0.9);
+        assert_eq!(f.start(Some(3.15), &t), Some(3.15), "corrected in silence");
+        assert_eq!(f.start(Some(5.5), &t), Some(5.5), "a seek is followed at once");
+        assert_eq!(f.start(None, &t), None, "silent while paused");
+    }
+}

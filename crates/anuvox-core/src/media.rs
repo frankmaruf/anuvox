@@ -1,0 +1,196 @@
+//! Reading and writing media through ffmpeg.
+
+use crate::{
+    lang::Lang,
+    mix::{Mixer, RATE},
+};
+use anyhow::{Context, Result, bail};
+use std::{
+    ffi::OsString,
+    fs::File,
+    io::{Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+/// Makes every stream start at the media's time zero, also when a stream starts late.
+const FROM_ZERO: &str = "aresample=async=1:first_pts=0";
+
+#[derive(Clone, Debug)]
+pub struct Media {
+    pub path: PathBuf,
+    /// Identity of the content, so that renaming or moving a file keeps its cache.
+    pub id: String,
+    pub seconds: f64,
+    pub audio_tracks: usize,
+    subtitle_codecs: Vec<String>,
+}
+
+/// An ffmpeg input argument that cannot be mistaken for an option or a protocol.
+fn input(path: &Path) -> OsString {
+    let mut s = OsString::from("file:");
+    s.push(path);
+    s
+}
+
+/// Runs a command and turns a failure into its own error text.
+pub fn run(cmd: &mut Command) -> Result<Vec<u8>> {
+    let name = cmd.get_program().to_string_lossy().into_owned();
+    let out = cmd.stdin(Stdio::null()).output().with_context(|| format!("cannot start {name}. Is it installed?"))?;
+    if !out.status.success() {
+        bail!("{name} failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(out.stdout)
+}
+
+fn identity(path: &Path) -> Result<String> {
+    const PART: u64 = 1 << 20;
+    let mut f = File::open(path)?;
+    let len = f.metadata()?.len();
+    let mut h = blake3::Hasher::new();
+    h.update(&len.to_le_bytes());
+    for at in [0, (len / 2).saturating_sub(PART / 2), len.saturating_sub(PART)] {
+        f.seek(SeekFrom::Start(at))?;
+        let mut buf = Vec::new();
+        (&mut f).take(PART).read_to_end(&mut buf)?;
+        h.update(&buf);
+    }
+    Ok(h.finalize().to_hex()[..32].to_string())
+}
+
+impl Media {
+    pub fn open(path: &Path) -> Result<Media> {
+        let path = path.canonicalize().with_context(|| format!("cannot open {}", path.display()))?;
+        let out = run(Command::new("ffprobe").args(["-v", "error", "-of", "json", "-show_entries", "format=duration:stream=codec_type,codec_name"]).arg(input(&path)))?;
+        let j: serde_json::Value = serde_json::from_slice(&out)?;
+        let streams = j["streams"].as_array().cloned().unwrap_or_default();
+        let of = |kind: &str| streams.iter().filter(|s| s["codec_type"] == kind).map(|s| s["codec_name"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>();
+        let seconds = j["format"]["duration"].as_str().and_then(|d| d.parse().ok()).with_context(|| format!("{} has no known duration", path.display()))?;
+        let audio_tracks = of("audio").len();
+        if audio_tracks == 0 {
+            bail!("{} has no audio track, so there is nothing to dub", path.display());
+        }
+        Ok(Media { id: identity(&path)?, seconds, audio_tracks, subtitle_codecs: of("subtitle"), path })
+    }
+
+    /// The first audio track as 16 kHz mono, aligned to the media's time zero.
+    pub fn extract_speech(&self, out: &Path) -> Result<()> {
+        run(Command::new("ffmpeg")
+            .args(["-nostdin", "-v", "error", "-y", "-i"])
+            .arg(input(&self.path))
+            .args(["-map", "0:a:0", "-af", FROM_ZERO, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"])
+            .arg(out))?;
+        Ok(())
+    }
+
+    /// Where the copy with the dub track goes by default: next to the original.
+    pub fn dubbed_path(&self) -> PathBuf {
+        self.path.with_extension("anuvox.mkv")
+    }
+
+    /// Writes a copy with the mixed dub as an additional audio track. Every existing track
+    /// is copied without re-encoding, and the original file is only ever read.
+    pub fn write_dubbed(&self, out: &Path, lang: Lang, mut mixer: Mixer) -> Result<()> {
+        if out.exists() && out.canonicalize()? == self.path {
+            bail!("refusing to overwrite the original file");
+        }
+        let dir = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let tmp = tempfile::Builder::new().prefix(".anuvox-").suffix(".mkv").tempfile_in(dir).with_context(|| format!("cannot write to {}", dir.display()))?;
+        let errors = tempfile::tempfile()?;
+
+        let mut decoder = Command::new("ffmpeg")
+            .args(["-nostdin", "-v", "error", "-i"])
+            .arg(input(&self.path))
+            .args(["-map", "0:a:0", "-af", FROM_ZERO, "-ac", "2", "-ar", &RATE.to_string(), "-f", "f32le", "pipe:1"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(errors.try_clone()?)
+            .spawn()
+            .context("cannot start ffmpeg. Is it installed?")?;
+        let n = self.audio_tracks;
+        let mut enc = Command::new("ffmpeg");
+        enc.args(["-v", "error", "-y", "-i"]).arg(input(&self.path));
+        enc.args(["-f", "f32le", "-ar", &RATE.to_string(), "-ac", "2", "-i", "pipe:0"]);
+        enc.args(["-map", "0:v?", "-map", "0:a", "-map", "0:s?", "-map", "0:t?", "-map", "1:a", "-c", "copy"]);
+        for (i, _) in self.subtitle_codecs.iter().enumerate().filter(|(_, c)| *c == "mov_text") {
+            enc.args([format!("-c:s:{i}"), "srt".into()]); // Matroska has no mov_text
+        }
+        enc.args([format!("-c:a:{n}"), "libopus".into(), format!("-b:a:{n}"), "160k".into()]);
+        enc.args([format!("-metadata:s:a:{n}"), format!("language={}", lang.iso3)]);
+        enc.args([format!("-metadata:s:a:{n}"), format!("title={} (Anuvox dub)", lang.name)]);
+        enc.args([format!("-disposition:a:{n}"), "0".into()]);
+        let mut encoder = enc.args(["-f", "matroska"]).arg(tmp.path()).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(errors.try_clone()?).spawn()?;
+
+        let piped = pump(decoder.stdout.take().context("no decoder output")?, encoder.stdin.take().context("no encoder input")?, &mut mixer);
+        let (d, e) = (decoder.wait()?, encoder.wait()?);
+        if piped.is_err() || !d.success() || !e.success() {
+            let (mut f, mut text) = (errors, String::new());
+            f.seek(SeekFrom::Start(0))?;
+            f.read_to_string(&mut text).ok();
+            bail!("writing the dubbed copy failed: {}", if text.trim().is_empty() { format!("{piped:?}") } else { text.trim().to_string() });
+        }
+        tmp.persist(out)?;
+        Ok(())
+    }
+}
+
+/// Streams the original through the mixer, then pads with silence until the last clip ends.
+fn pump(mut from: impl Read, mut to: impl Write, mixer: &mut Mixer) -> std::io::Result<()> {
+    const FRAMES: usize = 4096;
+    let mut bytes = vec![0u8; FRAMES * 8];
+    let mut block = vec![0f32; FRAMES * 2];
+    loop {
+        let mut got = 0;
+        while got < bytes.len() {
+            match from.read(&mut bytes[got..])? {
+                0 => break,
+                k => got += k,
+            }
+        }
+        if got < bytes.len() {
+            if got == 0 && mixer.pos() >= mixer.end() {
+                return to.flush();
+            }
+            bytes[got..].fill(0);
+            let tail = (mixer.end().saturating_sub(mixer.pos()) as usize).min(FRAMES);
+            got = got.max(tail * 8);
+        }
+        let frames = got / 8;
+        for (s, b) in block.iter_mut().zip(bytes.as_chunks::<4>().0) {
+            *s = f32::from_le_bytes(*b);
+        }
+        mixer.process(&mut block[..frames * 2]);
+        for (s, b) in block[..frames * 2].iter().zip(bytes.as_chunks_mut::<4>().0) {
+            *b = s.to_le_bytes();
+        }
+        to.write_all(&bytes[..frames * 8])?;
+    }
+}
+
+/// Plays a clip `rate` times faster without changing its pitch.
+pub fn faster(from: &Path, to: &Path, rate: f64) -> Result<()> {
+    let dir = to.parent().context("clip path has no directory")?;
+    let tmp = tempfile::Builder::new().suffix(".wav").tempfile_in(dir)?;
+    run(Command::new("ffmpeg").args(["-nostdin", "-v", "error", "-y", "-i"]).arg(input(from)).args(["-af", &format!("atempo={rate:.4}"), "-c:a", "pcm_s16le"]).arg(tmp.path()))?;
+    tmp.persist(to)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{engine::Audio, mix::Clip};
+
+    #[test]
+    fn pump_keeps_the_original_length_and_extends_for_a_late_clip() {
+        let original = vec![0u8; 10_000 * 8];
+        let run = |clip_at: f64| {
+            let mut m = Mixer::new(vec![Clip::new(clip_at, &Audio { rate: RATE, samples: vec![0.5; 480] })], 0.2);
+            let mut out = Vec::new();
+            pump(&original[..], &mut out, &mut m).unwrap();
+            out.len() / 8
+        };
+        assert_eq!(run(0.1), 10_000);
+        assert_eq!(run(0.5), 24_480, "the last line is never cut off");
+    }
+}

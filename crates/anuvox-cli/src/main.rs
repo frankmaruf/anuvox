@@ -1,0 +1,303 @@
+//! The command line: prepare a dub, play it, export it.
+
+use anuvox_core::{
+    cache::Cache,
+    config::{self, ClaudeProfile, Config, Dirs, Voice},
+    engine::Tts,
+    lang::{self, Lang},
+    media::Media,
+    mix::{Clip, Mixer},
+    prepare::{Dub, Engines, Options, prepare},
+    srt, wav,
+};
+use anuvox_engines::{espeak::Espeak, omnivoice::OmniVoice, whisper::Whisper};
+use anuvox_llm::claude_code::{ClaudeCode, ClaudeTranslator};
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
+use std::{
+    io::{IsTerminal, Write},
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+/// Listen to a video in your own language.
+#[derive(Parser)]
+#[command(version)]
+struct Cli {
+    #[command(subcommand)]
+    command: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Make a dub of a local file, to watch later without waiting
+    Prepare {
+        file: PathBuf,
+        /// Language to dub into: en, hi or bn
+        #[arg(long)]
+        to: String,
+        /// Spoken language of the file (detected when not given)
+        #[arg(long)]
+        from: Option<String>,
+        /// Also write a copy of the file with the dub as a second audio track
+        #[arg(long)]
+        mux: bool,
+        /// Where to write that copy (default: next to the original, as .anuvox.mkv)
+        #[arg(long, requires = "mux")]
+        output: Option<PathBuf>,
+    },
+    /// Play a file in mpv with its prepared dub
+    Play {
+        file: PathBuf,
+        /// Which dub, when there are several (default: the newest)
+        #[arg(long)]
+        to: Option<String>,
+        /// Audio output (PulseAudio or PipeWire sink name)
+        #[arg(long)]
+        audio_device: Option<String>,
+        /// Extra option for mpv, for example --mpv=--fullscreen
+        #[arg(long = "mpv", allow_hyphen_values = true)]
+        mpv: Vec<String>,
+    },
+    /// Write the transcript and its translation as SRT files
+    Export {
+        file: PathBuf,
+        #[arg(long)]
+        to: Option<String>,
+        /// Folder for the files (default: next to the original)
+        #[arg(long)]
+        folder: Option<PathBuf>,
+    },
+    /// Manage Claude Code profiles
+    Profile {
+        #[command(subcommand)]
+        command: ProfileCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProfileCmd {
+    /// Show all profiles and the account each one uses
+    List,
+    /// Add a profile by the location of its config folder
+    Add { name: String, config_dir: PathBuf },
+    /// Remove a profile from Anuvox (its folder is not touched)
+    Remove { name: String },
+    /// Choose the profile for translation; "default" uses Claude Code's own location
+    Use { name: String },
+}
+
+#[tokio::main]
+async fn main() -> std::process::ExitCode {
+    let filter = tracing_subscriber::EnvFilter::try_from_env("ANUVOX_LOG").unwrap_or_else(|_| "warn".into());
+    tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).without_time().with_target(false).init();
+    match run(Cli::parse().command).await {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("anuvox: {e:#}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(command: Cmd) -> Result<()> {
+    let dirs = Dirs::system()?;
+    let config = Config::load(&dirs)?;
+    match command {
+        Cmd::Prepare { file, to, from, mux, output } => prepare_file(&dirs, &config, &file, lang::target(&to)?, from, mux, output).await,
+        Cmd::Play { file, to, audio_device, mpv } => {
+            let (media, dub) = find_dub(&dirs, &file, to.as_deref())?;
+            let opts = anuvox_player::Options { duck_level: config.dub.duck_level, offset: f64::from(config.dub.offset_ms) / 1000.0, device: audio_device, mpv_args: mpv };
+            anuvox_player::play(&media.path, &dub, &opts)
+        }
+        Cmd::Export { file, to, folder } => {
+            let (media, dub) = find_dub(&dirs, &file, to.as_deref())?;
+            let stem = media.path.file_stem().context("file has no name")?.to_string_lossy().into_owned();
+            let folder = folder.unwrap_or_else(|| media.path.parent().unwrap_or(Path::new(".")).into());
+            for (code, lines) in [(&dub.source, dub.original()), (&dub.target, dub.translated())] {
+                let path = folder.join(format!("{stem}.{code}.srt"));
+                let mut f = std::fs::File::create_new(&path).with_context(|| format!("cannot create {} (existing files are not overwritten)", path.display()))?;
+                f.write_all(srt::write(&lines).as_bytes())?;
+                println!("{}", path.display());
+            }
+            Ok(())
+        }
+        Cmd::Profile { command } => profiles(&dirs, config, command).await,
+    }
+}
+
+fn open_cache(dirs: &Dirs) -> Result<Cache> {
+    Cache::open(&dirs.data.join("anuvox.db"), &dirs.cache.join("clips"))
+}
+
+fn find_dub(dirs: &Dirs, file: &Path, to: Option<&str>) -> Result<(Media, Dub)> {
+    let media = Media::open(file)?;
+    let dub = open_cache(dirs)?.dub(&media.id, to)?;
+    let dub = dub.with_context(|| format!("no dub has been made for this file yet. Run: anuvox prepare '{}' --to {}", file.display(), to.unwrap_or("bn")))?;
+    Ok((media, dub))
+}
+
+fn claude(config: &Config, profile: Option<&ClaudeProfile>) -> Result<ClaudeCode> {
+    let binary = profile.and_then(|p| p.binary.clone()).unwrap_or_else(|| "claude".into());
+    Ok(ClaudeCode {
+        binary: config::program(&binary).context("translation needs Claude Code")?,
+        config_dir: profile.map(|p| p.config_dir.clone()),
+        model: config.translation.model.clone(),
+        effort: config.translation.effort.clone(),
+    })
+}
+
+fn voice(dirs: &Dirs, config: &Config, target: Lang) -> Result<Box<dyn Tts>> {
+    let Voice { engine, voice, seed } = config.voices.get(target.code).with_context(|| format!("no voice is set for {}", target.name))?.clone();
+    let o = &config.omnivoice;
+    Ok(match engine.as_str() {
+        "omnivoice" => Box::new(OmniVoice {
+            program: config::program(&o.program).context("the OmniVoice engine is not set up (omnivoice.program in the settings)")?,
+            model: config::model(dirs, &o.model)?,
+            codec: config::model(dirs, &o.codec)?,
+            device: o.device.clone(),
+            steps: o.steps,
+            voice,
+            seed,
+        }),
+        "espeak" => Box::new(Espeak { program: config::program(Path::new("espeak-ng"))? }),
+        other => bail!("unknown voice engine '{other}'. Available: omnivoice, espeak"),
+    })
+}
+
+/// One line that updates in place on a terminal, one line per stage elsewhere.
+struct Progress {
+    live: bool,
+    stage: String,
+    began: Instant,
+}
+
+impl Progress {
+    fn show(&mut self, stage: &str, done: usize, total: usize) {
+        let fresh = stage != self.stage;
+        if fresh {
+            self.close();
+            self.stage = stage.into();
+            self.began = Instant::now();
+        }
+        if self.live {
+            eprint!("\r\x1b[K{stage}: {done}/{total}");
+        } else if fresh {
+            eprintln!("{stage} ({total})");
+        }
+    }
+    fn close(&mut self) {
+        if !self.stage.is_empty() {
+            let time = self.began.elapsed().as_secs_f64();
+            eprintln!("{}{}: done in {time:.1} s", if self.live { "\r\x1b[K" } else { "" }, self.stage);
+        }
+    }
+}
+
+async fn prepare_file(dirs: &Dirs, config: &Config, file: &Path, target: Lang, source: Option<String>, mux: bool, output: Option<PathBuf>) -> Result<()> {
+    let media = Media::open(file)?;
+    let copy = output.unwrap_or_else(|| media.dubbed_path());
+    if mux && copy.exists() {
+        bail!("{} already exists. Choose another name with --output", copy.display());
+    }
+    let mut cache = open_cache(dirs)?;
+    let a = &config.asr;
+    let asr = Whisper {
+        cli: config::program(&a.whisper_cli).context("speech recognition needs whisper.cpp")?,
+        vad_tool: config::program(&a.vad_tool).context("speech recognition needs whisper.cpp")?,
+        model: config::model(dirs, &a.model)?,
+        vad_model: config::model(dirs, &a.vad_model)?,
+        gpu: a.gpu,
+    };
+    let tts = voice(dirs, config, target)?;
+    let profile = config.translation_profile()?;
+    let claude = claude(config, profile)?;
+    let account = claude.account().await?;
+    let name = profile.map_or("Claude Code default", |p| &p.name);
+    if !account.logged_in {
+        bail!("the Claude profile '{name}' is not logged in");
+    }
+    let plan = account.subscription_type.map(|p| format!(", {p} plan")).unwrap_or_default();
+    eprintln!("Translation: {} through profile '{name}' ({}{plan})", claude.model, account.email.as_deref().unwrap_or("unknown account"));
+
+    let mut translator = ClaudeTranslator::new(claude, target);
+    let mut progress = Progress { live: std::io::stderr().is_terminal(), stage: String::new(), began: Instant::now() };
+    let began = Instant::now();
+    let opts = Options { target, source, max_rate: config.dub.max_rate };
+    let engines = Engines { asr: &asr, translator: &mut translator, tts: tts.as_ref() };
+    let result = prepare(&media, &mut cache, engines, &opts, &mut |s, d, t| progress.show(s, d, t)).await;
+    progress.close();
+    let dub = result?;
+    summary(&media, &dub, began.elapsed().as_secs_f64());
+    if translator.usage >= 0.8 {
+        eprintln!("Note: this Claude profile has used {:.0}% of a usage window.", translator.usage * 100.0);
+    }
+    if mux {
+        let mixer = mixer(&dub, config)?;
+        media.write_dubbed(&copy, target, mixer)?;
+        println!("{}", copy.display());
+    }
+    Ok(())
+}
+
+fn mixer(dub: &Dub, config: &Config) -> Result<Mixer> {
+    let clips = dub.lines.iter().filter_map(|l| Some((l.start, l.clip.as_ref()?)));
+    Ok(Mixer::new(clips.map(|(at, path)| Ok(Clip::new(at, &wav::read(path)?))).collect::<Result<_>>()?, config.dub.duck_level))
+}
+
+fn summary(media: &Media, dub: &Dub, took: f64) {
+    let spoken = dub.lines.iter().filter(|l| l.clip.is_some()).count();
+    let faster = dub.lines.iter().filter(|l| l.rate > 1.001).count();
+    let late: Vec<f64> = dub.lateness().filter(|l| *l > 0.3).collect();
+    println!(
+        "{}: {} of {} lines dubbed ({} -> {}) in {took:.0} s, {:.1}x real time",
+        media.path.display(),
+        spoken,
+        dub.lines.len(),
+        dub.source,
+        dub.target,
+        media.seconds / took.max(0.1)
+    );
+    println!("  {faster} lines spoken faster to fit, {} start more than 0.3 s late (latest {:.1} s)", late.len(), late.iter().copied().fold(0.0, f64::max));
+}
+
+async fn profiles(dirs: &Dirs, mut config: Config, command: ProfileCmd) -> Result<()> {
+    match command {
+        ProfileCmd::List => {
+            let default = std::iter::once(None).chain(config.claude_profiles.iter().map(Some));
+            for p in default {
+                let name = p.map_or("default", |p| &p.name);
+                let used = if config.translation.profile == p.map_or("", |p| &p.name) { "*" } else { " " };
+                let account = match claude(&config, p)?.account().await {
+                    Ok(a) if a.logged_in => a.email.unwrap_or_else(|| "logged in".into()),
+                    Ok(_) => "not logged in".into(),
+                    Err(e) => format!("{e:#}"),
+                };
+                println!("{used} {name}: {account}");
+            }
+            return Ok(());
+        }
+        ProfileCmd::Add { name, config_dir } => {
+            if name == "default" || config.claude_profiles.iter().any(|p| p.name == name) {
+                bail!("a profile named '{name}' already exists");
+            }
+            let config_dir = config_dir.canonicalize().with_context(|| format!("no folder at {}", config_dir.display()))?;
+            config.claude_profiles.push(ClaudeProfile { name, config_dir, binary: None });
+        }
+        ProfileCmd::Remove { name } => {
+            let before = config.claude_profiles.len();
+            config.claude_profiles.retain(|p| p.name != name);
+            if config.claude_profiles.len() == before {
+                bail!("no profile named '{name}'");
+            }
+            if config.translation.profile == name {
+                config.translation.profile.clear();
+            }
+        }
+        ProfileCmd::Use { name } => {
+            config.translation.profile = if name == "default" { String::new() } else { name };
+            config.translation_profile()?;
+        }
+    }
+    config.save(dirs)
+}

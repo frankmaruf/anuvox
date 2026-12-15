@@ -1,0 +1,24 @@
+[package]
+name = "anuvox-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anuvox-core.workspace = true
+anuvox-engines.workspace = true
+anuvox-llm.workspace = true
+anuvox-player.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[[bin]]
+name = "anuvox"
+path = "src/main.rs"

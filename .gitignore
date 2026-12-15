@@ -32,3 +32,6 @@ __pycache__/
 
 # Qt generated
 *.moc
+
+# Local build location (machine specific)
+/.cargo/config.toml

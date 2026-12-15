@@ -1,0 +1,17 @@
+[package]
+name = "anuvox-player"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anuvox-core.workspace = true
+anyhow.workspace = true
+cpal.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tracing.workspace = true
