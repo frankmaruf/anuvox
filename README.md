@@ -79,6 +79,7 @@ cargo test --workspace && cargo clippy --workspace --all-targets
 cargo test --workspace --features anuvox-player/libmpv   # also mpv as a library, as the window will use it
 tools/sync-check.sh                      # measures dub timing, ducking and volume on a silent virtual output
 tools/play-through.sh film.mkv bn          # plays a whole film silently and finds every dubbed line in the sound
+tools/windows-test.sh film.mkv 4k.mkv out   # packs the picture test for a Windows computer
 tools/check-dub.py film.anuvox.mkv latest   # finds every line in a finished dub track
 ```
 

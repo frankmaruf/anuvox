@@ -46,6 +46,10 @@ mpv is reached in two ways behind one interface: as a separate program with its 
 - `tools/sync-check.sh`: dub +7 to +9 ms from the film, also after seek and pause.
 - `tools/play-through.sh`: the whole 10 minute film through `anuvox play`: 129 of 130 dubbed lines found in the recording, +7 to +11 ms from the film, no drift. The same as M1 measured with the code this replaced.
 
+## Windows check
+
+The test program is ready for the owner's Windows computer and passed dry runs on Linux and under Wine. Only the run on the real computer decides the gate. Details: [M0-results.md](M0-results.md), "Slint gate spike, item 3".
+
 ## Open in M2
 
 Window, settings page, online quality choice (FR-PLAY-024), keeping the screen awake inside Anuvox's own window (mpv's window does it already), automated builds for Linux, Windows and macOS.

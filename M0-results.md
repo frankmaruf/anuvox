@@ -186,7 +186,23 @@ Two details found while building:
 - **The startup drops were warm-up**: Slint's first frames with the glass overlay are slow (shader and atlas creation). Letting the interface render about one second before playback starts cuts them from 6 to 1. In the real app the interface is already running when a file is opened, and playback can start after a few warm frames.
 - **Seeks cost 0 to 1 frame** (about 40 ms at 24 fps) against 0 for plain mpv. The remaining single-frame gap at start and on some seeks is most likely because mpv is rendered on Slint's UI thread, up to one display frame late (Qt renders mpv on a separate thread). **M2 work item:** render mpv on its own thread with a shared OpenGL context and hand the finished texture to Slint.
 - **Spike bug found and fixed:** mpv's "new frame" callback only set a flag and never asked Slint to redraw; the continuously animated island hid this. Without the island, every frame was dropped (24 per second). The app must call `request_redraw()` (through `slint::invoke_from_event_loop`) from mpv's update callback.
-- Gate item 1: **passed with a known one-frame gap** to plain mpv. Item 2 (a proper blur shader) is M2 design work. Item 3 (run on the owner's Windows machine) is still open.
+- Gate item 1: **passed with a known one-frame gap** to plain mpv. Item 2 (a proper blur shader) is M2 design work. Item 3 (run on the owner's Windows machine) is prepared, see below.
+
+### Slint gate spike, item 3: Windows (prepared 2026-12-15, waiting for the owner's computer)
+
+`spikes/s4-windows` plays a 720p film and the 4K HEVC clip for 30 s each, with a seek, first with mpv alone and then inside a Slint window with glass, Bengali and Hindi. It writes its own verdict. `tools/windows-test.sh` cross-builds it with mingw-w64 and packs it with mpv's Windows library (shinchiro build of 2026-12-10, checksum pinned).
+
+**Rule, fixed before the run:** both clips show a picture in the Slint window, and lose no more pictures in steady playback than mpv alone does on the same computer. Which hardware decoder is used is a finding, not a condition: with plain OpenGL on Windows, mpv may have to copy decoded pictures through memory, which would be a reason to look at ANGLE or Direct3D.
+
+| Run | Film | 4K | Resize, full screen, paused resize |
+| --- | --- | --- | --- |
+| Linux, real GPU | 0 lost in steady playback, mpv alone 0 | 0, mpv alone 0 | Picture stays |
+| Wine on the same computer | 0, mpv alone 0 | 0, mpv alone 0 | Picture stays |
+| **Owner's Windows computer** | **open** | **open** | **open** |
+
+Wine only shows that the program starts, finds mpv's library and draws. It had no hardware decoding and uses Linux's graphics driver, so it says **nothing** about speed on Windows.
+
+The rest of the program (command line, player core with mpv as a library) compiles and links for Windows. It has not been run there.
 
 ### Glass over live video (FR-UI-002)
 
