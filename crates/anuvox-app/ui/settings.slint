@@ -32,6 +32,8 @@ export global Settings {
     callback step(string, int);
     callback level(string, float);
     callback write(string, string);
+    // While it is being typed, so that leaving the field by any way loses nothing.
+    callback typing(string, string);
     callback press(string);
     callback choose-in-list(int);
     callback remove-key(string);
@@ -69,6 +71,7 @@ component Field inherits Rectangle {
     in property <string> value;
     in property <string> label;
     callback written(string);
+    callback typed(string);
     height: 40px; border-radius: 20px; background: Theme.raised; border-width: 1px; border-color: input.has-focus ? Theme.accent : transparent; clip: true;
     input := TextInput {
         x: 18px; width: parent.width - 36px; height: 100%; vertical-alignment: center; single-line: true;
@@ -76,8 +79,8 @@ component Field inherits Rectangle {
         selection-background-color: Theme.accent; selection-foreground-color: Theme.on-accent;
         accessible-role: text-input; accessible-label: root.label;
         accepted => { root.written(self.text); Focus.given-back += 1; }
-        changed has-focus => { if (!self.has-focus && self.text != root.value) { root.written(self.text); } }
-        key-pressed(e) => { if (e.text == Key.Escape) { self.text = root.value; Focus.given-back += 1; return accept; } return reject; }
+        edited => { root.typed(self.text); }
+        key-pressed(e) => { if (e.text == Key.Escape) { Focus.given-back += 1; return accept; } return reject; }
     }
 }
 
@@ -138,7 +141,7 @@ component Row inherits Rectangle {
                     Tap { size: 36px; icon: "M6 12 h12 M12 6 v12"; label: "More"; tapped => { Settings.step(s.id, 1); } } }
             }
         }
-        if root.wide && s.kind == "text": Field { value: s.text; label: s.name; written(t) => { Settings.write(s.id, t); } }
+        if root.wide && s.kind == "text": Field { value: s.text; label: s.name; written(t) => { Settings.write(s.id, t); } typed(t) => { Settings.typing(s.id, t); } }
         if root.wide && s.kind == "pick": HorizontalLayout { alignment: start; Segments { s: root.s; } }
         if root.wide && s.kind == "keys": HorizontalLayout { alignment: start; Caps { s: root.s; } }
     }
@@ -165,7 +168,10 @@ export component SettingsPage inherits Rectangle {
     property <bool> small: self.width < 900px;
     property <length> side: small ? 168px : 232px;
     background: #080706;
-    TouchArea { }
+    // A click beside a text field leaves it, as everywhere else.
+    TouchArea { clicked => { Focus.given-back += 1; } }
+    property <string> waiting: Settings.waiting;
+    changed waiting => { if (self.waiting != "") { Focus.given-back += 1; } }
 
     Rectangle {
         x: 24px; y: 24px; width: root.side; height: 44px; border-radius: 22px; background: Theme.raised; border-width: 1px; border-color: search.has-focus ? Theme.accent : transparent;
@@ -188,7 +194,7 @@ export component SettingsPage inherits Rectangle {
         accessible-role: button; accessible-label: n;
         if now: Rectangle { x: 0; y: 12px; width: 3px; height: 18px; border-radius: 1.5px; background: Theme.accent; }
         Label { x: 18px; height: 100%; text: n; color: parent.now ? Theme.text : Theme.text2; font-weight: parent.now ? 600 : 400; }
-        item := TouchArea { mouse-cursor: pointer; clicked => { Settings.show(i); page.content-y = 0; } }
+        item := TouchArea { mouse-cursor: pointer; clicked => { Focus.given-back += 1; Settings.show(i); page.content-y = 0; } }
       }
     }
     Tap { x: parent.width - 64px; y: 24px; icon: Icons.close; label: "Close the settings"; tapped => { root.close(); } }

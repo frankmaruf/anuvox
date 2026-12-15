@@ -16,7 +16,7 @@ Three threads: the window draws, the player does everything else, mpv runs by it
 | Processor while paused | 1.2 % | 1.5 % | near zero |
 | Processor on the start screen | under 1 % | | near zero |
 
-A tour clicks through 47 steps (buttons, seek bar, all menus, queue, typing and pasting a name, saving a picture, full screen, small window, all settings) and checks each. Checked besides: hard kill, ending by signal and by command, the request to keep the screen on is made and withdrawn. Found and fixed on the way: controls vanished under a resting pointer so that the next click paused the film, `q` on the start screen closed the program instead of being typed, pasted nonsense ended the running film, all keys were dead after leaving a text field, and two parts of the program creating the database at the first start got in each other's way.
+A tour clicks through 53 steps (buttons, seek bar, all menus, queue, typing and pasting a name, saving a picture, full screen, small window, all settings) and checks each. Checked besides: hard kill, ending by signal and by command, the request to keep the screen on is made and withdrawn. Found and fixed on the way: controls vanished under a resting pointer so that the next click paused the film, `q` on the start screen closed the program instead of being typed, pasted nonsense ended the running film, keys were dead or went to the wrong place after leaving a text field, "forget everything" remembered the open film again, and two parts of the program creating the database at the first start got in each other's way.
 
 **All of this used made-up clicks and keys on an invisible screen.** Not tried yet: a real keyboard and mouse, the file dialog, and whether the owner's desktop really keeps the screen on. The window builds for Windows but has not run there.
 
@@ -28,7 +28,7 @@ A tour clicks through 47 steps (buttons, seek bar, all menus, queue, typing and 
 
 It differs from mockup 7: only settings that do something are there. Voice for every speaker, the film's own subtitles, waiting for the dub, the choice of the Claude profile and voice samples come with M3; assistant, appearance and backup with M5 and M6.
 
-**Dropping files** works on Wayland with code of our own, because neither Slint nor winit reports it there. KDE tells only the first listener of a program, and that was Slint's clipboard, so a small change in a copy of that library lets ours register first (`vendor/README.md`). Tested with real drags by a simulated mouse on the invisible screen: a film, subtitles onto a running film, two films, a name as text, and something unusable. Windows and X11 use winit's own reports, **not tried yet**.
+**Dropping files** works on Wayland with code of our own, because neither Slint nor winit reports it there. KDE tells only the first listener of a program, and that was Slint's clipboard, so a small change in a copy of that library lets ours register first (`vendor/README.md`). Tested with real drags by a simulated mouse on the invisible screen: a film, subtitles onto a running film, a film together with its subtitles, two films, a name as text, and something unusable. Only KDE was tried. Windows and X11 use winit's own reports, **not tried yet**.
 
 **Missing in the window:** choice of chapters from a list; copying a picture to the clipboard; looking at a film by touch.
 
@@ -71,7 +71,7 @@ mpv is reached in two ways behind one interface: as a separate program with its 
 
 ## Tests
 
-132 automated tests, 42 of them whole-player scenarios against real mpv; repeated runs of about a thousand scenarios had no failure. Two tools measure the real sound:
+137 automated tests, 45 of them whole-player scenarios against real mpv; repeated runs of about a thousand scenarios had no failure. Two tools measure the real sound:
 
 - `tools/sync-check.sh`: dub +7 to +9 ms from the film, also after seek and pause.
 - `tools/play-through.sh`: the whole 10 minute film through `anuvox play`: 129 of 130 dubbed lines found in the recording, +7 to +11 ms from the film, no drift. The same as M1 measured with the code this replaced.

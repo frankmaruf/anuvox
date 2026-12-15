@@ -129,25 +129,48 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         ("settings", 600, Box::new(move |app| { point(app, 640.0, 300.0); click(app, app.get_stage_width() - 96.0, 50.0) }), Box::new(move |app| app.get_settings() && state().status == Status::Paused)),
         ("settings-rest", 500, Box::new(|app| { key(app, "q"); key(app, " "); key(app, "m") }), Box::new(move |app| app.get_settings() && state().status == Status::Paused && !state().muted)),
         ("settings-picture", 600, Box::new(|app| { click(app, 84.0, 155.0); click(app, 1153.0, 130.0) }), Box::new(|_| file().contains("hardware_decoding = false"))),
-        ("settings-languages", 600, Box::new(|app| {
-            let s = app.global::<Settings>();
-            s.invoke_show(2);
-            s.invoke_press("audio_languages".into());
-            s.invoke_choose_in_list(3);
-            s.invoke_choose_in_list(0);
+        // From here with real clicks at the places a person would click.
+        ("settings-playback", 700, Box::new(|app| { click(app, 100.0, 109.0); click(app, 1022.0, 333.0) }), Box::new(|_| file().contains("wheel = \"seek\""))),
+        ("settings-languages", 900, Box::new(|app| {
+            click(app, 100.0, 201.0);
+            click(app, 1128.0, 126.0);
+            click(app, 600.0, 280.0);
+            click(app, 600.0, 148.0);
         }), Box::new(|_| file().contains("audio_languages = [\"ja\", \"bn\"]"))),
-        ("settings-subtitles", 500, Box::new(|app| { key(app, &SharedString::from(Key::Escape)); app.global::<Settings>().invoke_show(3) }), Box::new(|app| app.get_settings() && app.global::<Settings>().get_list().is_empty())),
-        ("settings-dubbing", 500, Box::new(|app| { app.global::<Settings>().invoke_show(4); app.global::<Settings>().invoke_pick("dub_language".into(), 0) }), Box::new(|_| file().contains("dub_language = \"bn\""))),
+        ("settings-subtitles", 700, Box::new(|app| {
+            key(app, &SharedString::from(Key::Escape));
+            click(app, 100.0, 247.0);
+            click(app, 1157.0, 196.0);
+        }), Box::new(|app| app.get_settings() && app.global::<Settings>().get_list().is_empty() && file().contains("subtitle_size = 1.1"))),
+        ("settings-dubbing", 900, Box::new(|app| {
+            click(app, 100.0, 293.0);
+            click(app, 752.0, 146.0);
+            click(app, 1030.0, 250.0);
+        }), Box::new(|_| file().contains("dub_language = \"hi\"") && file().contains("duck_level = 0.5"))),
+        ("settings-key-removed", 600, Box::new(|app| { click(app, 100.0, 339.0); click(app, 1119.0, 118.0) }), Box::new(|_| file().contains("p = \"none\""))),
         ("settings-shortcuts", 600, Box::new(|app| {
-            app.global::<Settings>().invoke_show(5);
             app.global::<Settings>().set_waiting("key:9".into());
             key(app, "m");
         }), Box::new(|app| {
             let row = app.global::<Settings>().get_rows().row_data(9).unwrap_or_default();
-            row.name == "Next in the queue" && row.keys.iter().any(|k| k.key == "m") && file().contains("[shortcuts]\nm = { do = \"next\" }")
+            row.name == "Next in the queue" && row.keys.iter().any(|k| k.key == "m") && file().contains("m = { do = \"next\" }")
         })),
-        ("settings-privacy", 500, Box::new(|app| { app.global::<Settings>().invoke_show(6); app.global::<Settings>().invoke_press("forget".into()) }), Box::new(|app| app.global::<Settings>().get_rows().row_data(1).is_some_and(|r| r.text == "Really?"))),
-        ("settings-advanced", 500, Box::new(|app| app.global::<Settings>().invoke_show(7)), Box::new(|app| app.global::<Settings>().get_rows().row_count() == 3)),
+        ("settings-key-after-search", 700, Box::new(|app| {
+            click(app, 140.0, 46.0);
+            "pause".chars().for_each(|c| key(app, &c.to_string()));
+            click(app, 1160.0, 152.0);
+            key(app, "x");
+        }), Box::new(|app| app.global::<Settings>().get_search() == "pause" && file().contains("x = { do = \"toggle_pause\" }"))),
+        ("settings-privacy", 600, Box::new(|app| { click(app, 100.0, 385.0); app.global::<Settings>().invoke_press("forget".into()) }), Box::new(|app| app.global::<Settings>().get_rows().row_data(1).is_some_and(|r| r.text == "Really?"))),
+        ("settings-typed-and-left", 900, Box::new(|app| {
+            click(app, 100.0, 431.0);
+            click(app, 700.0, 175.0);
+            "deband=yes".chars().for_each(|c| key(app, &c.to_string()));
+            click(app, 100.0, 109.0);
+        }), Box::new(|app| app.global::<Settings>().get_section() == 0 && file().contains("deband = \"yes\""))),
+        ("settings-escape-after-typing", 700, special(Key::Escape), Box::new(|app| !app.get_settings())),
+        ("settings-again", 700, Box::new(move |app| { point(app, 640.0, 300.0); click(app, app.get_stage_width() - 96.0, 50.0) }), Box::new(|app| app.get_settings())),
+        ("settings-advanced", 500, Box::new(|app| click(app, 100.0, 431.0)), Box::new(|app| app.global::<Settings>().get_rows().row_count() == 3)),
         ("settings-search", 600, Box::new(|app| {
             click(app, 140.0, 46.0);
             "wheel".chars().for_each(|c| key(app, &c.to_string()));

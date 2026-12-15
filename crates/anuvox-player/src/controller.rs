@@ -61,6 +61,10 @@ pub struct Controller {
     wanted_dub: Option<i64>,
     original_level: f32,
     output: library::Output,
+    /// The history was cleared while this item was open: nothing is noted until the next one.
+    forgotten: bool,
+    /// Files added before the item was open. They are chosen as soon as it is.
+    early: Vec<Added>,
     failures: usize,
     saved: Instant,
     looked: Instant,
@@ -130,6 +134,8 @@ impl Controller {
             wanted_dub: None,
             original_level: 1.0,
             output: library::Output::default(),
+            forgotten: false,
+            early: vec![],
             failures: 0,
             saved: now,
             looked: now,
@@ -391,8 +397,9 @@ impl Controller {
             C::HardwareDecoding { on } => self.mpv.set("hwdec", json!(if on { "auto-safe" } else { "no" }))?,
             C::ClearHistory => {
                 if !open {
-                    self.queue = Queue::default(); // or it would be written down again
+                    self.queue = Queue::default();
                 }
+                self.forgotten = true; // or the open film would be written down again at once
                 self.library.clear_history()?;
             }
             C::Press { key } => self.mpv.command(&["keypress", &key])?,
@@ -483,6 +490,10 @@ impl Controller {
         if !queue::is_address(&added.file) {
             added.file = std::path::absolute(&added.file)?.to_string_lossy().into_owned();
         }
+        if self.state.status == Status::Loading && flag == "select" {
+            self.early.push(added);
+            return Ok(());
+        }
         self.mpv.command(&[if added.subtitle { "sub-add" } else { "audio-add" }, &added.file, flag]).with_context(|| format!("cannot add {}", added.file))?;
         if !item.added.contains(&added) {
             item.added.push(added);
@@ -547,7 +558,7 @@ impl Controller {
     /// Opens the current queue entry, where it was left.
     fn load(&mut self) -> Result<()> {
         self.leave();
-        self.finished = false;
+        (self.finished, self.forgotten) = (false, false);
         let Some(entry) = self.queue.current().cloned() else { return self.stop() };
         let known = if queue::is_address(&entry.source) { Ok(format!("url:{}", entry.source)) } else { media::identity(Path::new(&entry.source)) };
         let key = match known {
@@ -586,6 +597,7 @@ impl Controller {
             tracing::warn!("could not save: {e:#}");
         }
         self.item = None;
+        self.early.clear();
         self.voice = None;
         self.set_original(1.0);
         let s = &mut self.state;
@@ -654,7 +666,7 @@ impl Controller {
     /// Writes down where everything is.
     fn save(&mut self) -> Result<()> {
         self.saved = Instant::now();
-        if !self.settings.player.remember {
+        if !self.settings.player.remember || self.forgotten {
             return Ok(());
         }
         if let Some(i) = self.item.as_mut().filter(|_| self.settled) {
@@ -761,6 +773,16 @@ impl Controller {
                     self.mpv.set("sid", json!("no"))?;
                 }
                 self.use_sound(sound)?;
+                for f in std::mem::take(&mut self.early) {
+                    let sound = !f.subtitle;
+                    self.state.status = Status::Paused; // open now, so this time it is really added
+                    let added = self.add_file(f, "select");
+                    self.state.status = Status::Loading;
+                    added?;
+                    if sound {
+                        self.choose_sound(Sound::Original)?;
+                    }
+                }
             }
             Event::Running => {
                 self.seeking = None;

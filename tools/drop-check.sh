@@ -26,5 +26,8 @@ expect "  the first one plays" "$(basename "${B%.*}")" "$(ask "$last")"
 expect "  both are in the queue" "এক film" "$(ask "select data from player_session")"
 expect "a name as plain text" "dropped and finished" "$(drag "text/plain;charset=utf-8" "$W/এক film.mkv")"; sleep 7
 expect "  it plays" "এক film" "$(ask "$last")"
+printf '1\n00:00:01,000 --> 00:00:30,000\nhello\n' > "$W/together.srt"
+expect "a film with its subtitles" "dropped and finished" "$(drag text/uri-list "$(address "$W/together.srt")" "$(address "$B")")"; sleep 7
+expect "  one film, no subtitle in the queue" "('$(basename "${B%.*}")', 1)" "$(ask "select i.title, i.added like '%together.srt%' from item i order by seen desc limit 1")"
 kill -0 $APP 2>/dev/null || { echo "FAILED the window is gone"; BAD=1; }
 exit $BAD

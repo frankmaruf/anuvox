@@ -77,6 +77,7 @@ impl Page {
         on!(on_step, |me, id, n| me.input(&id, Input::Step(n)));
         on!(on_level, |me, id, x| me.later(&id, Input::Level(x)));
         on!(on_write, |me, id, text| me.input(&id, Input::Text(text.into())));
+        on!(on_typing, |me, id, text| me.later(&id, Input::Text(text.into())));
         on!(on_press, |me, id| me.press(&id));
         on!(on_choose_in_list, |me, n| me.choose_language(n as usize));
         on!(on_remove_key, |me, key| me.set_key(&key, None));

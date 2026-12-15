@@ -346,10 +346,17 @@ fn dropped(app: &App, files: Vec<String>, over_queue: bool, send: &Sender<Comman
     if app.get_settings() {
         app.invoke_close_settings();
     }
-    if open && files.iter().all(subtitles) {
-        files.into_iter().for_each(|file| drop(send.send(Command::AddSubtitle { file })));
-    } else {
-        send.send(Command::Open { items: files, add: over_queue }).ok();
+    let (words, films): (Vec<_>, Vec<_>) = files.into_iter().partition(subtitles);
+    if films.is_empty() && !open {
+        return tell(app, "Subtitles need a film. Open that first, then drop them on it");
+    }
+    let alone = films.len() <= 1 && !over_queue;
+    if !films.is_empty() {
+        send.send(Command::Open { items: films, add: over_queue }).ok();
+    }
+    // With several films nobody knows whose they are, except mpv by the names.
+    if alone {
+        words.into_iter().for_each(|file| drop(send.send(Command::AddSubtitle { file })));
     }
 }
 

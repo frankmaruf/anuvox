@@ -279,6 +279,20 @@ mod tests {
     }
 
     #[test]
+    fn odd_keys_survive_the_settings_file() {
+        use anuvox_core::config::{Config, Dirs};
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = Dirs { config: dir.path().into(), data: dir.path().into(), cache: dir.path().into() };
+        let action = Action::Player(Command::Close);
+        for key in ["Ctrl+RIGHT", ".", "#", "\"", "\\", "'", "=", "[", "ক", "Ctrl+PLUS"] {
+            let c = Config::change(&dirs, &[(&["shortcuts", key], entry(key, Some(&action)))]).unwrap();
+            let (keys, mistakes) = Keys::new(&c.shortcuts);
+            assert_eq!((keys.keys[key].as_ref(), mistakes.len()), (Some(&action), 0), "{key}");
+        }
+        assert_eq!(Config::load(&dirs).unwrap().shortcuts.len(), 10);
+    }
+
+    #[test]
     fn shows_keys_as_they_are_printed() {
         assert_eq!(["Ctrl+LEFT", "Ctrl+PLUS", "q"].map(shown), ["Ctrl \u{2190}", "Ctrl +", "q"]);
     }

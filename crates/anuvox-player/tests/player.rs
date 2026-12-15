@@ -64,6 +64,8 @@ scenarios! {
     play_goes_on_with_the_last_queue
     a_wrong_name_does_not_end_the_film
     new_settings_reach_the_running_film
+    forgets_also_the_open_film
+    takes_subtitles_that_come_with_their_film
 }
 
 struct Place {
@@ -627,4 +629,34 @@ fn a_wrong_option_of_the_user_does_not_stop_mpv() {
     let (mut mpv, refused) = MpvInside::start_with(&[("vo", "null"), ("ao", "null")], &own).unwrap();
     assert!(refused.len() == 1 && refused[0].contains("no-such-thing"), "{refused:?}");
     assert_eq!(mpv.get("sub-font-size").unwrap(), 50.0);
+}
+
+fn forgets_also_the_open_film(connect: Connect) {
+    let p = Place::new(connect);
+    let (film, next) = (p.film("film.mkv", 40.0, &["eng"]), p.film("other/next.mkv", 41.0, &["eng"]));
+    let mut c = p.player();
+    open(&mut c, &[&film]);
+    c.apply(C::Pause);
+    c.apply(C::ClearHistory);
+    run(&mut c, 5.5); // longer than it takes to note the place again
+    close(c);
+    let library = Library::open(&p.database()).unwrap();
+    assert!(library.recent(9).unwrap().is_empty(), "the open film is back in the history");
+    let mut c = p.player();
+    c.apply(C::Play);
+    assert_eq!(c.state().notice.as_ref().unwrap().1, "nothing was open last time");
+    open(&mut c, &[&next]);
+    close(c);
+    assert_eq!(library.recent(9).unwrap().len(), 1, "the next film is noted as usual");
+}
+
+fn takes_subtitles_that_come_with_their_film(connect: Connect) {
+    let p = Place::new(connect);
+    let (film, srt) = (p.film("film.mkv", 40.0, &["eng"]), p.path("words.srt"));
+    std::fs::write(&srt, "1\n00:00:01,000 --> 00:00:30,000\nhello\n").unwrap();
+    let mut c = p.player();
+    c.apply(C::Open { items: vec![film], add: false });
+    c.apply(C::AddSubtitle { file: srt.to_str().unwrap().into() });
+    until(&mut c, 5.0, "film with subtitles", |s| s.status == Status::Playing && s.tracks.iter().any(|t| t.kind == TrackKind::Subtitle && t.external && t.selected));
+    assert!(c.state().notice.is_none(), "{:?}", c.state().notice);
 }

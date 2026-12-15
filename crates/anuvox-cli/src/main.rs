@@ -21,6 +21,7 @@ use anuvox_player::{
     control::{Command, Sound, Status, default_shortcuts, read_shortcuts},
     controller::{Controller, Settings},
     ipc::MpvProcess,
+    transport::Transport,
 };
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
@@ -214,10 +215,15 @@ fn play(dirs: &Dirs, config: &Config, items: Vec<String>, to: Option<String>, du
     mpv.push("--force-window=yes".into());
     let (shortcuts, mistakes) = read_shortcuts(&config.shortcuts, serde_json::to_value);
     mistakes.iter().for_each(|m| eprintln!("{m}"));
-    mpv.extend(config.player.mpv.iter().map(|(k, v)| format!("--{k}={v}")));
     let settings = Settings { player: config.player.clone(), dub: config.dub.clone(), show_notices: true, silent: false };
     let library = Library::open(&dirs.data.join("anuvox.db"))?;
-    let mut player = Controller::new(Box::new(MpvProcess::start(&mpv)?), library, open_cache(dirs)?, settings, Box::new(anuvox_player::system_output))?;
+    let mut mpv = MpvProcess::start(&mpv)?;
+    for (option, value) in &config.player.mpv {
+        if let Err(e) = mpv.set(option, value.as_str().into()) {
+            eprintln!("the option '{option}' for mpv in the settings is wrong: {e:#}");
+        }
+    }
+    let mut player = Controller::new(Box::new(mpv), library, open_cache(dirs)?, settings, Box::new(anuvox_player::system_output))?;
     for (key, command) in default_shortcuts() {
         player.bind(&key, Some(&command))?;
     }
