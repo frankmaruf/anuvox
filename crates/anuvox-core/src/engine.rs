@@ -69,12 +69,25 @@ impl Audio {
     }
 }
 
+/// The engine returned a different number of clips than lines, so no clip of this call can be
+/// trusted to speak its own line. The caller throws them away.
+#[derive(Debug)]
+pub struct Misaligned(pub String);
+
+impl std::fmt::Display for Misaligned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Misaligned {}
+
 #[async_trait]
 pub trait Tts: Send + Sync {
     /// Engine, voice and every setting that changes the sound; part of the cache key.
     fn id(&self) -> String;
     /// Speaks each text and hands over every clip as soon as it is ready, so that
-    /// finished clips survive a crash.
+    /// finished clips survive a crash. Fails with [`Misaligned`] when clips and lines do not match up.
     async fn speak(&self, items: &[(u32, String)], lang: Lang, on_clip: &mut (dyn FnMut(u32, Audio) -> Result<()> + Send)) -> Result<()>;
 }
 

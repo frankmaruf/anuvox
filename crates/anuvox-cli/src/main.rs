@@ -7,7 +7,7 @@ use anuvox_core::{
     lang::{self, Lang},
     media::Media,
     mix::{Clip, Mixer},
-    prepare::{Dub, Engines, Options, prepare},
+    prepare::{Dub, Engines, Options, prepare, transcript},
     srt,
 };
 use anuvox_engines::{espeak::Espeak, omnivoice::OmniVoice, whisper::Whisper};
@@ -45,6 +45,13 @@ enum Cmd {
         /// Where to write that copy (default: next to the original, as .anuvox.mkv)
         #[arg(long, requires = "mux")]
         output: Option<PathBuf>,
+    },
+    /// Only recognize the speech, and print it as SRT
+    Transcribe {
+        file: PathBuf,
+        /// Spoken language of the file (detected when not given)
+        #[arg(long)]
+        from: Option<String>,
     },
     /// Play a file in mpv with its prepared dub
     Play {
@@ -106,6 +113,14 @@ async fn run(command: Cmd) -> Result<()> {
     let config = Config::load(&dirs)?;
     match command {
         Cmd::Prepare { file, to, from, mux, output } => prepare_file(&dirs, &config, &file, lang::target(&to)?, from, mux, output).await,
+        Cmd::Transcribe { file, from } => {
+            let mut progress = Progress::new();
+            let (lang, lines) = transcript(&Media::open(&file)?, &open_cache(&dirs)?, &recognizer(&dirs, &config)?, from.as_deref(), &mut |s, d, t| progress.show(s, d, t)).await?;
+            progress.close();
+            eprintln!("Language: {lang}");
+            print!("{}", srt::write(&lines));
+            Ok(())
+        }
         Cmd::Play { file, to, audio_device, mpv } => {
             let (media, dub) = find_dub(&dirs, &file, to.as_deref())?;
             let opts = anuvox_player::Options { duck_level: config.dub.duck_level, offset: f64::from(config.dub.offset_ms) / 1000.0, device: audio_device, mpv_args: mpv };
@@ -117,8 +132,13 @@ async fn run(command: Cmd) -> Result<()> {
             let folder = folder.unwrap_or_else(|| media.path.parent().unwrap_or(Path::new(".")).into());
             for (code, lines) in [(&dub.source, dub.original()), (&dub.target, dub.translated())] {
                 let path = folder.join(format!("{stem}.{code}.srt"));
+                let text = srt::write(&lines);
+                // The transcript is the same for every target language, so it may be there already.
+                if std::fs::read_to_string(&path).is_ok_and(|old| old == text) {
+                    continue;
+                }
                 let mut f = std::fs::File::create_new(&path).with_context(|| format!("cannot create {} (existing files are not overwritten)", path.display()))?;
-                f.write_all(srt::write(&lines).as_bytes())?;
+                f.write_all(text.as_bytes())?;
                 println!("{}", path.display());
             }
             Ok(())
@@ -148,6 +168,17 @@ fn claude(config: &Config, profile: Option<&ClaudeProfile>) -> Result<ClaudeCode
     })
 }
 
+fn recognizer(dirs: &Dirs, config: &Config) -> Result<Whisper> {
+    let a = &config.asr;
+    Ok(Whisper {
+        cli: config::program(&a.whisper_cli).context("speech recognition needs whisper.cpp")?,
+        vad_tool: config::program(&a.vad_tool).context("speech recognition needs whisper.cpp")?,
+        model: config::model(dirs, &a.model)?,
+        vad_model: config::model(dirs, &a.vad_model)?,
+        gpu: a.gpu,
+    })
+}
+
 fn voice(dirs: &Dirs, config: &Config, target: Lang) -> Result<Box<dyn Tts>> {
     let Voice { engine, voice, seed } = config.voices.get(target.code).with_context(|| format!("no voice is set for {}", target.name))?.clone();
     let o = &config.omnivoice;
@@ -174,6 +205,10 @@ struct Progress {
 }
 
 impl Progress {
+    fn new() -> Self {
+        Progress { live: std::io::stderr().is_terminal(), stage: String::new(), began: Instant::now() }
+    }
+
     fn show(&mut self, stage: &str, done: usize, total: usize) {
         let fresh = stage != self.stage;
         if fresh {
@@ -202,14 +237,7 @@ async fn prepare_file(dirs: &Dirs, config: &Config, file: &Path, target: Lang, s
         bail!("{} already exists. Choose another name with --output", copy.display());
     }
     let mut cache = open_cache(dirs)?;
-    let a = &config.asr;
-    let asr = Whisper {
-        cli: config::program(&a.whisper_cli).context("speech recognition needs whisper.cpp")?,
-        vad_tool: config::program(&a.vad_tool).context("speech recognition needs whisper.cpp")?,
-        model: config::model(dirs, &a.model)?,
-        vad_model: config::model(dirs, &a.vad_model)?,
-        gpu: a.gpu,
-    };
+    let asr = recognizer(dirs, config)?;
     let tts = voice(dirs, config, target)?;
     let profile = config.translation_profile()?;
     let claude = claude(config, profile)?;
@@ -222,7 +250,7 @@ async fn prepare_file(dirs: &Dirs, config: &Config, file: &Path, target: Lang, s
     eprintln!("Translation: {} through profile '{name}' ({}{plan})", claude.model, account.email.as_deref().unwrap_or("unknown account"));
 
     let mut translator = ClaudeTranslator::new(claude, target);
-    let mut progress = Progress { live: std::io::stderr().is_terminal(), stage: String::new(), began: Instant::now() };
+    let mut progress = Progress::new();
     let began = Instant::now();
     let opts = Options { target, source, max_rate: config.dub.max_rate };
     let engines = Engines { asr: &asr, translator: &mut translator, tts: tts.as_ref() };
@@ -247,7 +275,12 @@ fn summary(media: &Media, dub: &Dub, took: f64) {
     let late: Vec<f64> = dub.lateness().filter(|l| *l > 0.3).collect();
     let speed = if took < 2.0 { "already prepared".into() } else { format!("{took:.0} s, {:.1}x real time", media.seconds / took) };
     println!("{}: {spoken} of {} lines dubbed ({} -> {}), {speed}", media.path.display(), dub.lines.len(), dub.source, dub.target);
-    println!("  {faster} lines spoken faster to fit, {} start more than 0.3 s late (latest {:.1} s)", late.len(), late.iter().copied().fold(0.0, f64::max));
+    println!(
+        "  {faster} lines spoken faster to fit, {} start more than 0.3 s late (latest {:.1} s); voice level {:+.1} dB",
+        late.len(),
+        late.iter().copied().fold(0.0, f64::max),
+        20.0 * dub.gain.log10()
+    );
 }
 
 async fn profiles(dirs: &Dirs, mut config: Config, command: ProfileCmd) -> Result<()> {

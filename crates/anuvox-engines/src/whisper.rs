@@ -99,18 +99,18 @@ impl Asr for Whisper {
     async fn transcribe(&self, windows: &[&Path], lang: &str) -> Result<Vec<Vec<Segment>>> {
         let mut c = self.command();
         c.args(["-l", lang, "-ojf", "-np"]);
+        let result = |w: &Path| {
+            let mut json = w.as_os_str().to_owned();
+            json.push(".json");
+            PathBuf::from(json)
+        };
         for w in windows {
+            // A result left by an earlier run must never be taken for this one's.
+            std::fs::remove_file(result(w)).ok();
             c.arg("-f").arg(w);
         }
         output(&mut c, "speech recognition").await?;
-        windows
-            .iter()
-            .map(|w| {
-                let mut json = w.as_os_str().to_owned();
-                json.push(".json");
-                parse_segments(&std::fs::read(&json).context("speech recognition wrote no result")?)
-            })
-            .collect()
+        windows.iter().map(|w| parse_segments(&std::fs::read(result(w)).context("speech recognition wrote no result")?)).collect()
     }
 }
 

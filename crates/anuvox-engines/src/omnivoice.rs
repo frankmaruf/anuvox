@@ -2,11 +2,11 @@
 
 use crate::failure;
 use anuvox_core::{
-    engine::{Audio, Tts},
+    engine::{Audio, Misaligned, Tts},
     lang::Lang,
     wav,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use async_trait::async_trait;
 use std::{path::PathBuf, process::Stdio};
 use tokio::{
@@ -95,7 +95,7 @@ impl OmniVoice {
                 break;
             }
             for file in split.push(&buf[..n]) {
-                let (id, _) = items.get(done).context("the voice engine returned more clips than lines")?;
+                let (id, _) = items.get(done).ok_or_else(|| Misaligned("the voice engine returned more clips than lines".into()))?;
                 on_clip(*id, wav::decode(&file)?)?;
                 done += 1;
             }
@@ -106,12 +106,12 @@ impl OmniVoice {
             return Ok((done, Some(failure("the voice engine", &errors.await?))));
         }
         if let Some(file) = split.finish() {
-            let (id, _) = items.get(done).context("the voice engine returned more clips than lines")?;
+            let (id, _) = items.get(done).ok_or_else(|| Misaligned("the voice engine returned more clips than lines".into()))?;
             on_clip(*id, wav::decode(&file)?)?;
             done += 1;
         }
         if done != items.len() {
-            bail!("the voice engine returned {done} clips for {} lines", items.len());
+            return Err(Misaligned(format!("the voice engine returned {done} clips for {} lines", items.len())).into());
         }
         Ok((done, None))
     }

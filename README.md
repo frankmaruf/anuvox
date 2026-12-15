@@ -11,6 +11,7 @@ anuvox prepare film.mkv --to bn          # make the dub (interrupt it any time, 
 anuvox play film.mkv                     # watch in mpv with the dub
 anuvox prepare film.mkv --to bn --mux    # also write film.anuvox.mkv with the dub as a second audio track
 anuvox export film.mkv                   # transcript and translation as SRT files
+anuvox transcribe film.mkv               # only recognize the speech, print it as SRT
 anuvox profile list                      # Claude Code profiles, and which one translation uses
 ```
 

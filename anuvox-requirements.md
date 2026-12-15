@@ -664,7 +664,7 @@ Everything here is an **Analyst Recommendation** based on measurements in `M0-re
 | --- | --- |
 | 3.1 | Rust 1.100.1, libmpv 2.6.0. `whisper.cpp` with Vulkan works on the 780M from Debian packages |
 | 5.1 FR-SRC-004 | Also detect a JavaScript runtime for yt-dlp (deno or node) |
-| 5.2 FR-ASR-003, FR-ASR-004 | **Anuvox owns the clock.** Voice activity detection runs on the full audio and gives the line start times. Speech is cut into windows of up to 25 s with inner silence kept, and Whisper transcribes the windows. Whisper's own `--vad` timestamps are not used: they were up to 3 s off |
+| 5.2 FR-ASR-003, FR-ASR-004 | **Anuvox owns the clock.** Voice activity detection runs on the full audio and gives the line start times. Speech is cut into windows of up to 25 s with inner silence kept, and Whisper transcribes the windows. Whisper's own `--vad` timestamps are not used: on clips with known line times they were within 300 ms for 28 of 40 lines, against 36 of 40 this way, and on a film more than 1 s off for single lines |
 | 5.4 FR-DUB-003 | Where the voice engine can generate to a given length, **cap** a line at its slot when it is too long. Never stretch a line to fill its slot |
 | 8.2 | The dub plays through Anuvox's own output stream, scheduled on mpv's clock. Mixing inside mpv is used only for export. libmpv renders through OpenGL on Linux, with `BLOCK_FOR_TARGET_TIME = 0` and the Wayland display passed in |
 | 8.5 Audio | Use the audio library's native PipeWire or PulseAudio backend, and rebuild the stream on error |

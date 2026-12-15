@@ -3,7 +3,7 @@
 use crate::{
     Line,
     cache::{Cache, Translation, key},
-    engine::{Asr, Audio, Region, TranslateItem, Translator, Tts},
+    engine::{Asr, Audio, Misaligned, Region, TranslateItem, Translator, Tts},
     fit::{self, Fit},
     lang::Lang,
     media::{self, Media},
@@ -93,9 +93,15 @@ pub struct Engines<'a> {
 /// Progress for people: which stage, and how far along it is.
 pub type Report<'a> = &'a mut (dyn FnMut(&str, usize, usize) + Send);
 
+/// Recognizes the speech of a file, without translating it.
+pub async fn transcript(media: &Media, cache: &Cache, asr: &dyn Asr, source: Option<&str>, report: Report<'_>) -> Result<(String, Vec<Line>)> {
+    let (_, lang, lines) = transcribe(media, cache, asr, source, report).await?;
+    Ok((lang, lines))
+}
+
 pub async fn prepare(media: &Media, cache: &mut Cache, engines: Engines<'_>, opts: &Options, report: Report<'_>) -> Result<Dub> {
     let Engines { asr, translator, tts } = engines;
-    let (transcript, source, lines) = transcribe(media, cache, asr, opts, report).await?;
+    let (transcript, source, lines) = transcribe(media, cache, asr, opts.source.as_deref(), report).await?;
     if source == opts.target.code {
         bail!("the speech is already in {}, so there is nothing to dub", opts.target.name);
     }
@@ -180,8 +186,8 @@ pub async fn prepare(media: &Media, cache: &mut Cache, engines: Engines<'_>, opt
     Ok(dub)
 }
 
-async fn transcribe(media: &Media, cache: &Cache, asr: &dyn Asr, opts: &Options, report: Report<'_>) -> Result<(String, String, Vec<Line>)> {
-    let id = key(&[&media.id, &asr.id(), TIMING_VERSION, opts.source.as_deref().unwrap_or("auto")]);
+async fn transcribe(media: &Media, cache: &Cache, asr: &dyn Asr, source: Option<&str>, report: Report<'_>) -> Result<(String, String, Vec<Line>)> {
+    let id = key(&[&media.id, &asr.id(), TIMING_VERSION, source.unwrap_or("auto")]);
     if let Some((lang, lines)) = cache.transcript(&id)? {
         report("Transcript (from cache)", lines.len(), lines.len());
         return Ok((id, lang, lines));
@@ -203,8 +209,8 @@ async fn transcribe(media: &Media, cache: &Cache, asr: &dyn Asr, opts: &Options,
         wav::write(&path, &wav::read_part(&audio, w.start, w.end)?)?;
         Ok(path)
     };
-    let lang = match &opts.source {
-        Some(l) => l.clone(),
+    let lang = match source {
+        Some(l) => l.to_string(),
         None => asr.detect_language(&cut("language.wav".into(), longest)?).await?,
     };
     let mut segments = Vec::with_capacity(windows.len());
@@ -312,15 +318,24 @@ async fn speak(cache: &Cache, tts: &dyn Tts, texts: &HashMap<u32, Translation>, 
     let mut done = total - todo.len();
     report("Speaking", done, total);
     if !todo.is_empty() {
-        tts.speak(&todo, target, &mut |id, audio| {
-            let path = paths.get(&id).context("the voice engine returned an unknown line")?;
-            // A silent clip is stored too, so the line is not tried forever; it is skipped below.
-            wav::write(path, &wav::trim(&audio))?;
-            done += 1;
-            report("Speaking", done, total);
-            Ok(())
-        })
-        .await?;
+        let mut made = Vec::new();
+        let result = tts
+            .speak(&todo, target, &mut |id, audio| {
+                let path = paths.get(&id).context("the voice engine returned an unknown line")?;
+                // A silent clip is stored too, so the line is not tried forever; it is skipped below.
+                wav::write(path, &wav::trim(&audio))?;
+                made.push(path);
+                done += 1;
+                report("Speaking", done, total);
+                Ok(())
+            })
+            .await;
+        if let Err(e) = result {
+            if e.is::<Misaligned>() {
+                made.into_iter().try_for_each(std::fs::remove_file)?;
+            }
+            return Err(e);
+        }
     }
     let mut out = HashMap::new();
     for (id, path) in paths {
@@ -501,6 +516,26 @@ mod tests {
         let mut again = translator(22, 20);
         go(&mut s, &asr("ja"), &mut again, &FakeTts::default()).await.unwrap();
         assert_eq!(again.calls, 0, "a shortened line is not shortened again");
+    }
+
+    #[tokio::test]
+    async fn clips_of_a_miscounting_engine_are_thrown_away() {
+        struct Miscounts;
+        #[async_trait]
+        impl Tts for Miscounts {
+            fn id(&self) -> String {
+                "miscounts".into()
+            }
+            async fn speak(&self, items: &[(u32, String)], _: Lang, on_clip: &mut (dyn FnMut(u32, Audio) -> Result<()> + Send)) -> Result<()> {
+                on_clip(items[0].0, Audio { rate: 8000, samples: vec![0.5; 8000] })?;
+                Err(Misaligned("1 clip for 4 lines".into()).into())
+            }
+        }
+        let mut s = setup();
+        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25 };
+        let engines = Engines { asr: &asr("ja"), translator: &mut translator(8, 4), tts: &Miscounts };
+        assert!(prepare(&s.media, &mut s.cache, engines, &opts, &mut |_, _, _| {}).await.is_err());
+        assert!(!s.cache.clip(&key(&["miscounts", "bn", "00000001"])).exists());
     }
 
     #[tokio::test]

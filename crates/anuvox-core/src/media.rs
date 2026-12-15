@@ -181,6 +181,33 @@ mod tests {
     use super::*;
     use crate::{engine::Audio, mix::Clip};
 
+    /// First sound in a track, in seconds from the media's time zero.
+    fn first_sound(file: &Path, track: usize) -> f64 {
+        let args = ["-map", &format!("0:a:{track}"), "-af", FROM_ZERO, "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"].map(String::from);
+        let pcm = run(Command::new("ffmpeg").args(["-nostdin", "-v", "error", "-i"]).arg(input(file)).args(args)).unwrap();
+        pcm.as_chunks::<2>().0.iter().position(|b| i16::from_le_bytes(*b).unsigned_abs() > 1500).unwrap() as f64 / 8000.0
+    }
+
+    #[test]
+    fn audio_that_starts_late_stays_in_time_for_recognition_and_in_the_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("late.mkv");
+        run(Command::new("ffmpeg")
+            .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=s=64x64:r=10:d=6", "-itsoffset", "1.5", "-f", "lavfi", "-i", "sine=f=400:d=3"])
+            .args(["-map", "0", "-map", "1", "-c:a", "flac"])
+            .arg(input(&file)))
+        .unwrap();
+        let media = Media::open(&file).unwrap();
+        let wav = dir.path().join("a.wav");
+        media.extract_speech(&wav).unwrap();
+        assert!((first_sound(&wav, 0) - 1.5).abs() < 0.02, "recognition hears it at {}", first_sound(&wav, 0));
+
+        let out = media.dubbed_path();
+        media.write_dubbed(&out, crate::lang::target("en").unwrap(), Mixer::new(vec![], 0.15)).unwrap();
+        let (original, added) = (first_sound(&out, 0), first_sound(&out, 1));
+        assert!((original - added).abs() < 0.02 && (original - 1.5).abs() < 0.02, "original {original}, added {added}");
+    }
+
     #[test]
     fn pump_keeps_the_original_length_and_extends_for_a_late_clip() {
         let original = vec![0u8; 10_000 * 8];
