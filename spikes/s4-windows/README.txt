@@ -1,12 +1,12 @@
 Anuvox Windows test
 ===================
 
-About 5 minutes. It makes no sound, installs nothing and does not use the internet.
+About 6 minutes. It makes no sound, installs nothing and does not use the internet.
 
 1. Right-click the zip file, choose "Extract All". Do not start it from inside the zip.
 2. Double-click anuvox-windows-test.exe.
    Windows may warn about an unknown program: "More info", then "Run anyway".
-3. Four tests run by themselves, about two and a half minutes. Please do not use the
+3. Six tests run by themselves, about three and a half minutes. Please do not use the
    computer meanwhile, and leave the windows in front.
 4. A last window stays open. Please try: pull a corner to change its size, press F for
    full screen, press F again, then close the window.

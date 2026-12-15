@@ -190,7 +190,7 @@ Two details found while building:
 
 ### Slint gate spike, item 3: Windows (prepared 2026-12-15, waiting for the owner's computer)
 
-`spikes/s4-windows` plays a 720p film and the 4K HEVC clip for 30 s each, with a seek, first with mpv alone and then inside a Slint window with glass, Bengali and Hindi. It writes its own verdict. `tools/windows-test.sh` cross-builds it with mingw-w64 and packs it with mpv's Windows library (shinchiro build of 2026-12-10, checksum pinned).
+`spikes/s4-windows` plays a 720p film and the 4K HEVC clip for 30 s each, with a seek, with mpv alone, with mpv alone on plain OpenGL, and inside a Slint window with glass, Bengali and Hindi. It writes its own verdict. The OpenGL run decides nothing; it shows whether a loss comes from OpenGL (then ANGLE or Direct3D is the answer) or from the Slint window (then the fallback is). `tools/windows-test.sh` cross-builds it with mingw-w64 and packs it with mpv's Windows library (shinchiro build of 2026-12-10, checksum pinned).
 
 **Rule, fixed before the run:** both clips show a picture in the Slint window, and lose no more pictures in steady playback than mpv alone does on the same computer. Which hardware decoder is used is a finding, not a condition: with plain OpenGL on Windows, mpv may have to copy decoded pictures through memory, which would be a reason to look at ANGLE or Direct3D.
 
@@ -200,7 +200,9 @@ Two details found while building:
 | Wine on the same computer | 0, mpv alone 0 | 0, mpv alone 0 | Picture stays |
 | **Owner's Windows computer** | **open** | **open** | **open** |
 
-Wine only shows that the program starts, finds mpv's library and draws. It had no hardware decoding and uses Linux's graphics driver, so it says **nothing** about speed on Windows.
+Wine only shows that the program starts, finds mpv's library and draws. It had no hardware decoding and uses Linux's graphics driver, so it says **nothing** about speed on Windows. It can also see Linux's fonts, so correct Bengali there proves little; both fonts are inside the program.
+
+Broken on purpose: a killed test and a missing clip each give a line with the reason, and the other tests still run.
 
 The rest of the program (command line, player core with mpv as a library) compiles and links for Windows. It has not been run there.
 

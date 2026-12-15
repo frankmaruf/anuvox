@@ -29,7 +29,7 @@ fn main() -> Result<()> {
     let clip = |name: &str| home.join(format!("{name}.mkv"));
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => all(&results),
-        ["plain", name, told] => plain::run(&clip(name), &results.join(format!("plain-{name}.log")), told).map(|v| println!("{v}")),
+        [kind @ ("plain" | "opengl"), name, told] => plain::run(&clip(name), &results.join(format!("{kind}-{name}.log")), told, kind == "opengl").map(|v| println!("{v}")),
         ["window", name, told] => window::run(&clip(name), &results.join(format!("window-{name}.log")), told, Some(&results.join(format!("window-{name}.png")))),
         ["free", told] => window::run(&clip("film"), &results.join("free.log"), told, None),
         _ => anyhow::bail!("start it without arguments"),
@@ -43,14 +43,15 @@ pub fn alone() -> bool {
 
 fn all(results: &Path) -> Result<()> {
     let mut found = Vec::new();
-    for (n, (clip, kind)) in CLIPS.iter().flat_map(|(clip, _)| [(clip, "plain"), (clip, "window")]).enumerate() {
-        found.push(stage(&[kind, clip, &format!("Test {} of 4. Nothing to do, about 35 seconds", n + 1)], 90));
+    for (n, (clip, kind)) in CLIPS.iter().flat_map(|(clip, _)| ["plain", "opengl", "window"].map(|kind| (clip, kind))).enumerate() {
+        found.push(stage(&[kind, clip, &format!("Test {} of 6. Nothing to do, about 35 seconds", n + 1)], 90));
     }
     let (text, verdict) = report(&found);
     let file = results.join("report.txt");
-    std::fs::write(&file, &text)?;
+    let save = |text: &str| std::fs::write(&file, if cfg!(windows) { text.replace('\n', "\r\n") } else { text.into() });
+    save(&text)?;
     let last = stage(&["free", &format!("{verdict}. Now you: pull a corner of the window, press F, then close it")], 3600);
-    std::fs::write(&file, format!("{text}\nWindow tried by hand: {last}\n"))?;
+    save(&format!("{text}\nWindow tried by hand: {last}\n"))?;
     #[cfg(windows)]
     if !alone() {
         Command::new("notepad.exe").arg(&file).spawn()?;
@@ -92,9 +93,10 @@ fn report(found: &[Value]) -> (String, &'static str) {
     let version = if cfg!(windows) { Command::new("cmd").args(["/c", "ver"]).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default() } else { "Linux".into() };
     writeln!(s, "Anuvox Windows test, 1\n{version}\n{} ({} threads)\n", computer("PROCESSOR_IDENTIFIER"), computer("NUMBER_OF_PROCESSORS")).ok();
     writeln!(s, "Rule, fixed before the test: both clips show a picture in Anuvox's kind of window, and").ok();
-    writeln!(s, "lose no more pictures in steady playback than mpv alone does on the same computer.\n").ok();
-    for ((_, name), pair) in CLIPS.iter().zip(found.chunks(2)) {
-        let (plain, window) = (&pair[0], &pair[1]);
+    writeln!(s, "lose no more pictures in steady playback than mpv alone does on the same computer.").ok();
+    writeln!(s, "mpv alone on OpenGL decides nothing. It shows where a loss comes from: OpenGL or the window.\n").ok();
+    for ((_, name), pair) in CLIPS.iter().zip(found.chunks(3)) {
+        let (plain, opengl, window) = (&pair[0], &pair[1], &pair[2]);
         let steady = |v: &Value| v["drops_steady"].as_i64();
         let problem = if let Some(why) = window["failed"].as_str() {
             Some(format!("the window failed: {why}"))
@@ -109,7 +111,7 @@ fn report(found: &[Value]) -> (String, &'static str) {
         };
         passed &= problem.is_none();
         writeln!(s, "{name}: {}", problem.map_or("PASS".into(), |p| format!("LOOK: {p}"))).ok();
-        writeln!(s, "  mpv alone: {plain}\n  window:    {window}\n").ok();
+        writeln!(s, "  mpv alone:            {plain}\n  mpv alone, on OpenGL: {opengl}\n  window:               {window}\n").ok();
     }
     let verdict = if passed { "Result: PASS" } else { "Result: LOOK at the report" };
     writeln!(s, "{verdict}").ok();

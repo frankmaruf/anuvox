@@ -1,11 +1,13 @@
-//! The measure to compare with: the same libmpv in its own window.
+//! The measure to compare with: the same libmpv in its own window, drawing as it likes best
+//! (Direct3D on Windows), or with the plain OpenGL that the Slint window has to use.
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-pub fn run(clip: &Path, log: &Path, told: &str) -> Result<Value> {
-    let m = crate::mpv(log, &[("vo", "gpu"), ("geometry", "1280x720"), ("osd-level", "1"), ("osd-msg1", told), ("title", "mpv alone")])?;
+pub fn run(clip: &Path, log: &Path, told: &str, opengl: bool) -> Result<Value> {
+    let (api, context) = if !opengl { ("auto", "auto") } else { ("opengl", if cfg!(windows) { "win" } else { "auto" }) };
+    let m = crate::mpv(log, &[("gpu-api", api), ("gpu-context", context), ("vo", "gpu"), ("geometry", "1280x720"), ("osd-level", "1"), ("osd-msg1", told), ("title", "mpv alone")])?;
     let nap = || std::thread::sleep(Duration::from_millis(5));
     let opened = Instant::now();
     m.command("loadfile", &[&clip.to_string_lossy()]).map_err(|e| anyhow::anyhow!("{e}"))?;
