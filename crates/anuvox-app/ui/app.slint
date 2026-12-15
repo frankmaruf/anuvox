@@ -1,0 +1,41 @@
+import { Theme } from "theme.slint";
+import "../fonts/Inter-Regular.otf";
+import "../fonts/Inter-Medium.otf";
+import "../fonts/Inter-SemiBold.otf";
+import "../fonts/NotoSansBengali-Regular.ttf";
+import "../fonts/NotoSansBengali-Medium.ttf";
+import "../fonts/NotoSansBengali-SemiBold.ttf";
+import "../fonts/NotoSansDevanagari-Regular.ttf";
+import "../fonts/NotoSansDevanagari-Medium.ttf";
+import "../fonts/NotoSansDevanagari-SemiBold.ttf";
+
+// The film, drawn by mpv into a texture, and its blurred copy for the glass.
+export global Film {
+    in property <image> picture;
+    in property <image> blurred;
+}
+
+export global Keys {
+    // Returns whether the key means something.
+    callback pressed(string, bool, bool, bool) -> bool;
+}
+
+export component App inherits Window {
+    in property <string> name: "Anuvox";
+    // Where the film is drawn, and whether its blurred copy is needed right now.
+    out property <length> stage-width: root.width;
+    out property <length> stage-height: root.height;
+    out property <bool> glass: false;
+    title: name;
+    preferred-width: 1280px;
+    preferred-height: 720px;
+    min-width: 480px;
+    min-height: 270px;
+    background: Theme.canvas;
+    default-font-family: Theme.font;
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(e) => { Keys.pressed(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift) ? accept : reject }
+    }
+    Image { x: 0; y: 0; width: root.stage-width; height: root.stage-height; source: Film.picture; image-fit: fill; }
+}
