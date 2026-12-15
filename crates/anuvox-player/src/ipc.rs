@@ -59,7 +59,7 @@ impl MpvProcess {
     /// `args` are added after Anuvox's own options and so can change them.
     pub fn start(args: &[String]) -> Result<MpvProcess> {
         let mut c = Command::new("mpv");
-        c.args(OPTIONS.iter().map(|(k, v)| format!("--{k}={v}"))).arg("--input-terminal=no").args(args);
+        c.args(OPTIONS.iter().map(|(k, v)| format!("--{k}={v}"))).arg("--terminal=no").args(args);
         let (child, pipe) = spawn(&mut c)?;
         let (send_event, events) = channel();
         let (send_answer, answers) = channel();

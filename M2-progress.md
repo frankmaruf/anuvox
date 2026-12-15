@@ -12,7 +12,7 @@ mpv is reached in two ways behind one interface: as a separate program with its 
 
 | Requirement | State |
 | --- | --- |
-| FR-FUT-004 control interface | 44 commands, one state, versioned |
+| FR-FUT-004 control interface | 42 commands, one state, versioned |
 | FR-PLAY-001, 012 controls and speed | Done, except the seek bar and menus of the window |
 | FR-PLAY-003 Dub, Mixed, Original | Done |
 | FR-PLAY-010, 011 | Plays anything without AI, models or a dub. A finished dub is used until the user switches it off; the choice is remembered per film |
