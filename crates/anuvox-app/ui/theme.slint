@@ -74,9 +74,11 @@ export component Wave inherits Rectangle {
     in property <color> tint: Theme.accent;
     in property <length> size: 22px;
     in property <[float]> bars: [0.34, 0.72, 1.0, 0.56, 0.82, 0.3];
+    in property <bool> alive: false;
     width: size * 1.25; height: size;
     for b[i] in bars: Rectangle {
-        width: root.width / 11; height: root.height * b;
+        // Asks for the time only while alive, because that alone makes the window draw all the time.
+        width: root.width / 11; height: root.height * (root.alive ? 0.25 + 0.75 * b * abs(sin(animation-tick() / 900ms * 360deg + i * 67deg)) : b);
         x: i * root.width / 5 * 0.91; y: (parent.height - self.height) / 2;
         border-radius: self.width / 2; background: root.tint;
     }

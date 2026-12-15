@@ -22,6 +22,8 @@ pub enum Command {
     Play,
     Pause,
     TogglePause,
+    /// Closes what is open and empties the queue. `Play` brings it back.
+    Close,
     /// Saves everything and ends the player.
     Quit,
     /// Seconds from the start. `rough` goes to the nearest key picture, which is instant also

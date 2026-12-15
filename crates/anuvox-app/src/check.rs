@@ -67,10 +67,11 @@ impl Check {
                     send.send(Command::Seek { to: 5.0, rough: false }).ok();
                 }
                 // The position stands still until the new picture is there.
-                if let Some(at) = sought.filter(|at| arrived.is_none() && at.elapsed().as_millis() > 30) {
-                    if s.position > 5.0 && s.position < 10.0 {
-                        arrived = Some(at.elapsed().as_millis() as u64);
-                    }
+                if let Some(at) = sought.filter(|at| arrived.is_none() && at.elapsed().as_millis() > 30)
+                    && s.position > 5.0
+                    && s.position < 10.0
+                {
+                    arrived = Some(at.elapsed().as_millis() as u64);
                 }
                 if t >= END_AT {
                     break;
@@ -99,7 +100,7 @@ impl Check {
     /// The window draws a frame, with or without a new picture of the film in it.
     pub fn frame(&mut self, new_picture: bool) {
         let (mut f, now) = (self.frames.lock().unwrap_or_else(|e| e.into_inner()), Instant::now());
-        if !f.recording {
+        if !f.recording || f.first_picture_ms.is_none() {
             if new_picture {
                 // The last one before playback is known to run: the film's first.
                 f.first_picture_ms = UNIX_EPOCH.elapsed().ok().map(|t| t.as_millis());

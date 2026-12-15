@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Opens Anuvox's window for 30 s per film on a silent virtual sink and measures it: time to the
 # first picture, pictures lost, seek time, evenness of the window's frames, use of the processor.
+# With MENU=1 a menu stays open, so that the glass is drawn all the time.
 # usage: window-check.sh <film>...
 set -eu
 SINK=anuvox_window_check; W=$(mktemp -d)
@@ -10,7 +11,7 @@ MOD=$(pactl load-module module-null-sink sink_name=$SINK)
 trap 'pactl unload-module "$MOD"; rm -rf "$W"' EXIT
 for film in "$@"; do
   rm -rf "$W/data" "$W/config"; T=$(date +%s%3N)
-  XDG_DATA_HOME="$W/data" XDG_CONFIG_HOME="$W/config" bash -c 'time "$0" "$@"' "$BIN" "$film" --audio-device "pulse/$SINK" --check "$W/report" 2> "$W/time" || { cat "$W/time"; exit 1; }
+  XDG_DATA_HOME="$W/data" XDG_CONFIG_HOME="$W/config" bash -c 'time "$0" "$@"' "$BIN" "$film" --audio-device "pulse/$SINK" --check "$W/report" ${MENU:+--check-menu} 2> "$W/time" || { cat "$W/time"; exit 1; }
   grep -v -E '^(real|user|sys|$)' "$W/time" || true
   python3 -I - "$W/report" "$T" "$W/time" "$(basename "$film")" <<'PY'
 import json, re, sys

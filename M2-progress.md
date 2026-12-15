@@ -1,18 +1,38 @@
 # Anuvox M2: Desktop player, progress
 
-**State 2026-12-15:** the player's core is built and tested, mostly without picture and sound. One short run opened a real window; **nobody has watched anything with it yet**. Anuvox's own window is not started: it waits for the owner's approval of the mockups (FR-UI-004) and for the check on the owner's Windows computer (requirements 8.3). M2 itself passes only after a week of real use.
+**State 2026-12-15:** the player's core is done, and Anuvox's own window plays films with the approved design. The owner has not watched anything with it yet. Started before the Windows result was in, see requirements 8.3. M2 itself passes only after a week of real use.
+
+## The window (`crates/anuvox-app`)
+
+Three threads: the window draws, the player does everything else, mpv runs by itself. The window sends commands and shows the state, both from the control interface.
+
+| Measured on the owner's computer, invisible screen at scale 1.5 | 720p film | 4K HEVC | Wanted |
+| --- | --- | --- | --- |
+| First picture after the start of the program | 0.5 to 0.7 s | 0.5 to 0.6 s | 1.5 s |
+| Pictures lost in 30 s, with a seek, controls hidden | 0 | 0 | as mpv alone (0) |
+| The same with menu and glass drawn all the time | 0 | 0 | as mpv alone (0) |
+| Exact seek | 60 to 90 ms | **210 to 270 ms** | 150 ms |
+| Processor, start screen | under 1 % of one core | | near zero |
+
+A tour clicks through 25 steps (buttons, seek bar, all menus, queue, typing a name, full screen, small window) and checks each. Checked by hand: hard kill, ending by signal and by command, the screen stays on while a film plays and may switch off afterwards.
+
+**Works:** film, start screen with the last films and their pictures, play and seek, volume and output, sound tracks and dubs, level of the original under the dub, subtitles with delay and size, speed, queue with shuffle, repeat and dragging, full screen, saving a picture, picture facts, messages and short answers to keys.
+
+**Differs from the mockups on purpose:** transcript, assistant and TV have no buttons until they exist (M3, M5, M6). Previous and next appear when there is a queue. Without a dub there is no dub button.
+
+**Missing in the window:** settings page; dropping a file on it (Slint cannot receive files on Wayland, so this needs code of our own); choice of chapters from a list; subtitle position and style; copying a picture to the clipboard; changing the decoder from the menu; remembering the window's size; looking at a film by touch.
 
 ## Structure
 
-One controller talks to mpv. Everything else sends it commands and reads its state, both plain data that can be written as JSON (FR-FUT-004). The command line and the keys are its first users; window, phone remote, plugins and assistant will use the same commands.
+One controller talks to mpv. Everything else sends it commands and reads its state, both plain data that can be written as JSON (FR-FUT-004). The window, the command line and the keys use it; phone remote, plugins and assistant will use the same commands.
 
-mpv is reached in two ways behind one interface: as a separate program with its own window (used now), and as a library inside Anuvox (needed for drawing the picture in Anuvox's window). Every test scenario runs over both.
+mpv is reached in two ways behind one interface: as a separate program with its own window (`anuvox play`), and as a library inside Anuvox (`anuvox-app`). Every test scenario runs over both.
 
 ## Done
 
 | Requirement | State |
 | --- | --- |
-| FR-FUT-004 control interface | 42 commands, one state, versioned |
+| FR-FUT-004 control interface | 44 commands, one state, versioned |
 | FR-PLAY-001, 012 controls and speed | Done, except the seek bar and menus of the window |
 | FR-PLAY-003 Dub, Mixed, Original | Done |
 | FR-PLAY-010, 011 | Plays anything without AI, models or a dub. A prepared dub plays until it is switched off for that film (a decision, now in the requirements). Subtitles stay off while a dub plays, until asked for |
@@ -41,7 +61,7 @@ mpv is reached in two ways behind one interface: as a separate program with its 
 
 ## Tests
 
-98 automated tests, 30 of them whole-player scenarios against real mpv; repeated runs of about a thousand scenarios had no failure. Two tools measure the real sound:
+113 automated tests, 36 of them whole-player scenarios against real mpv; repeated runs of about a thousand scenarios had no failure. Two tools measure the real sound:
 
 - `tools/sync-check.sh`: dub +7 to +9 ms from the film, also after seek and pause.
 - `tools/play-through.sh`: the whole 10 minute film through `anuvox play`: 129 of 130 dubbed lines found in the recording, +7 to +11 ms from the film, no drift. The same as M1 measured with the code this replaced.
@@ -52,4 +72,4 @@ The test program is ready for the owner's Windows computer and passed dry runs o
 
 ## Open in M2
 
-Window, settings page, online quality choice (FR-PLAY-024), keeping the screen awake inside Anuvox's own window (mpv's window does it already), automated builds for Linux, Windows and macOS.
+What is missing in the window (above), online quality choice (FR-PLAY-024), automated builds for Linux, Windows and macOS.

@@ -1,0 +1,57 @@
+import { Theme, Icon, Icons, Wave, Label } from "theme.slint";
+import { Player } from "player.slint";
+import { Tap } from "parts.slint";
+
+export component Panel inherits Rectangle {
+    in property <string> title;
+    callback close();
+    background: Theme.panel;
+    TouchArea { }
+    Rectangle { width: 1px; height: 100%; x: 0; background: Theme.edge; }
+    Label { x: 28px; y: 24px; height: 28px; text: root.title; font-size: Theme.large; font-weight: 600; }
+    Tap { x: parent.width - 60px; y: 18px; icon: Icons.close; label: "Close"; tapped => { root.close(); } }
+    @children
+}
+
+export component Queue inherits Panel {
+    title: "Queue";
+    property <length> step: 52px;
+    // The row being dragged, and how far.
+    property <int> held: -1;
+    property <length> moved;
+    property <int> target: clamp(held + round(moved / step), 0, Player.queue.length - 1);
+
+    HorizontalLayout {
+        x: 20px; y: 68px; width: parent.width - 40px; height: 40px; alignment: start; spacing: 4px;
+        Tap { icon: "M4 7 h3 c5 0 5 10 10 10 h3 M17.5 14 L20.5 17 L17.5 20 M4 17 h3 c1.6 0 2.8 -1 3.8 -2.4 M13.2 9.4 C14.2 8 15.4 7 17 7 h3 M17.5 4 L20.5 7 L17.5 10"; label: "Shuffle"; on: Player.shuffle; tapped => { Player.act(Player.shuffle ? "shuffle-off" : "shuffle-on"); } }
+        Tap { icon: "M17 3.5 L20.5 7 L17 10.5 M20 7 H7 a3 3 0 0 0 -3 3 v2 M7 20.5 L3.5 17 L7 13.5 M4 17 h13 a3 3 0 0 0 3 -3 v-2"; label: "Repeat"; on: Player.repeat != 0; tapped => { Player.act(Player.repeat == 0 ? "repeat-all" : (Player.repeat == 2 ? "repeat-one" : "repeat-off")); }
+            if Player.repeat == 1: Label { width: 100%; height: 100%; text: "1"; font-size: 10px; font-weight: 600; color: Theme.accent; horizontal-alignment: center; } }
+        Tap { icon: "M6 12 h12 M12 6 v12"; label: "Add files"; tapped => { Player.browse("add"); } }
+    }
+    Flickable {
+        x: 12px; y: 120px; width: parent.width - 24px; height: parent.height - 132px;
+        content-height: Player.queue.length * root.step;
+        interactive: root.held < 0;
+        for e[i] in Player.queue: Rectangle {
+            property <bool> mine: root.held == i;
+            // Rows make room for the one being dragged.
+            property <length> shift: root.held < 0 || mine ? 0px : (i > root.held && i <= root.target ? -root.step : (i < root.held && i >= root.target ? root.step : 0px));
+            y: i * root.step + (mine ? root.moved : shift); z: mine ? 1 : 0;
+            width: 100%; height: root.step - 2px; border-radius: 14px;
+            background: mine ? #2a2825 : (e.now || touch.has-hover || bin.hovered ? Theme.raised : transparent);
+            if e.now: Rectangle { x: 0; y: 14px; width: 3px; height: parent.height - 28px; border-radius: 1.5px; background: Theme.accent; }
+            Label { x: 18px; width: parent.width - 66px; height: 100%; text: e.title; font-weight: e.now ? 600 : 400; overflow: elide; }
+            touch := TouchArea {
+                mouse-cursor: pointer;
+                property <bool> dragged;
+                moved => { if (root.held < 0 && abs(self.mouse-y - self.pressed-y) > 8px) { root.held = i; self.dragged = true; } if (self.dragged) { root.moved += self.mouse-y - self.pressed-y; } }
+                pointer-event(p) => {
+                    if (p.kind == PointerEventKind.down) { self.dragged = false; root.moved = 0; }
+                    if ((p.kind == PointerEventKind.up || p.kind == PointerEventKind.cancel) && self.dragged) { if (root.target != i) { Player.move-entry(e.id, root.target); } root.held = -1; root.moved = 0; }
+                }
+                clicked => { if (!self.dragged) { Player.play-entry(e.id); } }
+            }
+            bin := Tap { x: parent.width - 44px; y: 5px; visible: touch.has-hover || self.hovered; icon: Icons.close; label: "Remove from the queue"; tapped => { Player.remove-entry(e.id); } }
+        }
+    }
+}

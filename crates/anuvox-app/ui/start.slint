@@ -1,0 +1,66 @@
+import { Theme, Icon, Icons, Wave, Label } from "theme.slint";
+import { Player } from "player.slint";
+import { Tap } from "parts.slint";
+
+export component Start inherits Rectangle {
+    in property <bool> can-drop;
+    // Opens what was copied elsewhere, at once.
+    public function paste() {
+        address.text = ""; address.focus(); address.paste();
+        if (address.text != "") { Player.open-item(address.text); address.text = ""; }
+    }
+    background: #080706;
+    property <int> columns: clamp(Math.floor((self.width - 144px) / 284px), 1, 6);
+    property <length> margin: (self.width - columns * 284px + 32px) / 2;
+    property <length> top: max(24px, (self.height - (Player.recent.length > 0 ? 560px : 240px)) / 2);
+
+    Wave { x: (parent.width - self.width) / 2; y: root.top; size: 56px; }
+    Label { y: root.top + 80px; width: 100%; height: 40px; text: "What shall we watch?"; font-size: Theme.title; font-weight: 600; horizontal-alignment: center; }
+    Rectangle {
+        x: (parent.width - self.width) / 2; y: root.top + 144px; width: min(600px, root.width - 48px); height: 60px; border-radius: 30px;
+        background: Theme.raised; border-width: 1px; border-color: address.has-focus ? Theme.accent : Theme.edge;
+        address := TextInput {
+            x: 28px; width: parent.width - 184px; height: 100%; vertical-alignment: center; single-line: true;
+            color: Theme.text; font-family: Theme.font; font-size: 16px; selection-background-color: Theme.accent; selection-foreground-color: Theme.on-accent;
+            accessible-role: text-input;
+            accessible-label: "File or link";
+            accepted => { if (self.text != "") { Player.open-item(self.text); self.text = ""; } }
+            key-pressed(e) => { if (e.text == Key.Escape) { self.text = ""; self.clear-focus(); return accept; } return reject; }
+        }
+        if address.text == "": Label { x: 28px; width: parent.width - 184px; height: 100%; text: root.can-drop ? "Drop a file here, or paste a link" : "Paste a link or a file name"; color: Theme.text2; font-size: 16px; overflow: elide; }
+        Rectangle {
+            x: parent.width - 140px; y: 8px; width: 132px; height: 44px; border-radius: 22px; background: browse.has-hover ? rgba(255, 255, 255, 0.16) : Theme.hover;
+            accessible-role: button;
+            accessible-label: "Browse";
+            Icon { x: 18px; y: 12px; size: 20px; d: Icons.folder; }
+            Label { x: 48px; height: 100%; text: "Browse"; font-weight: 500; }
+            browse := TouchArea { mouse-cursor: pointer; clicked => { Player.browse("open"); } }
+        }
+    }
+    if Player.recent.length > 0: Label { x: root.margin; y: root.top + 288px; height: 24px; text: "Continue"; font-size: Theme.large; font-weight: 600; }
+    if Player.recent.length > 0: Rectangle {
+        x: root.width - root.margin - 120px; y: root.top + 288px; width: 120px; height: 24px;
+        Label { width: 100%; height: 100%; text: "Forget all"; font-size: Theme.small; color: forget.has-hover ? Theme.text : Theme.text2; horizontal-alignment: right; }
+        forget := TouchArea { mouse-cursor: pointer; clicked => { Player.forget-history(); } }
+    }
+    for r[i] in Player.recent: Rectangle {
+        visible: i < root.columns;
+        x: root.margin + i * 284px; y: root.top + 328px; width: 252px; height: 212px;
+        accessible-role: button;
+        accessible-label: r.title;
+        Rectangle {
+            x: 0; y: 0; width: 100%; height: 142px; border-radius: 16px; clip: true; background: Theme.panel;
+            if r.has-picture: Image { width: parent.width; height: parent.height; source: r.picture; image-fit: cover; }
+            if !r.has-picture: Wave { x: (parent.width - self.width) / 2; y: 55px; size: 32px; tint: Theme.faint; }
+            Rectangle { visible: card.has-hover; background: rgba(0, 0, 0, 0.35); Icon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 40px; d: Icons.play; solid: true; } }
+            if r.done > 0: Rectangle { x: 14px; y: parent.height - 16px; width: parent.width - 28px; height: 4px; border-radius: 2px; background: rgba(0, 0, 0, 0.55);
+                Rectangle { x: 0; width: parent.width * r.done; height: 100%; border-radius: 2px; background: Theme.accent; } }
+        }
+        Label { x: 0; y: 154px; width: 100%; height: 22px; text: r.title; font-weight: 500; overflow: elide; }
+        Label { x: 0; y: 178px; height: 20px; text: r.left; font-size: Theme.small; color: Theme.text2; }
+        if r.dub != "": HorizontalLayout { x: parent.width - 102px; y: 178px; width: 102px; height: 20px; alignment: end; spacing: 6px;
+            Wave { size: 14px; y: 3px; tint: Theme.text2; }
+            Label { text: r.dub; font-size: Theme.small; color: Theme.text2; } }
+        card := TouchArea { mouse-cursor: pointer; clicked => { Player.open-item(r.source); } }
+    }
+}

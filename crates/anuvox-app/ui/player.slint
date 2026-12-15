@@ -1,0 +1,64 @@
+// What the window knows about the player, and what it can ask of it.
+export struct Choice { id: int, name: string, note: string, on: bool, voice: bool }
+export struct Queued { id: int, title: string, now: bool }
+export struct Recent { source: string, title: string, left: string, done: float, dub: string, picture: image, has-picture: bool }
+
+export global Player {
+    in property <bool> open;
+    in property <bool> playing;
+    in property <bool> waiting;
+    in property <string> title;
+    in property <[string]> position;
+    in property <[string]> left;
+    // 0.0 to 1.0. A live stream has no length, and so no place to jump to.
+    in property <float> progress;
+    in property <bool> live;
+    in property <[float]> chapters;
+    in property <bool> dubbed;
+    in property <bool> has-dub;
+    in property <bool> speaking;
+    in property <string> voice;
+    in property <float> volume;
+    in property <bool> muted;
+    in property <float> speed: 1;
+    in property <string> speed-text: "1.0x";
+    in property <[Choice]> sounds;
+    in property <[Choice]> subtitles;
+    in property <[Choice]> outputs;
+    in property <float> under-dub;
+    in property <string> audio-delay;
+    in property <string> subtitle-delay;
+    in property <string> subtitle-size;
+    in property <[Queued]> queue;
+    in property <bool> shuffle;
+    in property <int> repeat;
+    in property <string> statistics;
+    in property <[Recent]> recent;
+    // Counted up for every new message, so that the same text twice is seen twice.
+    in property <int> notice-number;
+    in property <string> notice;
+    in property <int> flash-number;
+    in property <string> flash-icon;
+    in property <string> flash-text;
+
+    // A command without details, by its name in the control interface.
+    callback act(string);
+    callback seek(float, bool);
+    callback time-at(float) -> string;
+    callback set-volume(float);
+    callback set-speed(float);
+    callback set-under-dub(float);
+    callback choose-sound(int);
+    callback choose-subtitle(int);
+    callback choose-output(int);
+    // "audio-delay", "subtitle-delay" or "subtitle-size", one step up or down, 0 for normal.
+    callback step(string, int);
+    callback play-entry(int);
+    callback remove-entry(int);
+    callback move-entry(int, int);
+    callback open-item(string);
+    // "open", "add", "sound" or "subtitle"
+    callback browse(string);
+    callback wheel(length);
+    callback forget-history();
+}

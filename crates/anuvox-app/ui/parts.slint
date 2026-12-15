@@ -1,0 +1,118 @@
+import { Theme, Icon, Icons, Wave, Glass, Label, Round } from "theme.slint";
+import { Player, Choice } from "player.slint";
+
+// What the button under the pointer does.
+export global Hint { in-out property <string> text; }
+
+export component Tap inherits Round {
+    in property <string> label;
+    callback tapped();
+    hovered: touch.has-hover;
+    opacity: touch.enabled ? 1 : 0.35;
+    in property <bool> enabled <=> touch.enabled;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { root.tapped(); }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.tapped(); }
+        changed has-hover => { Hint.text = self.has-hover ? root.label : (Hint.text == root.label ? "" : Hint.text); }
+    }
+    @children
+}
+
+// Digits of equal width: the time must not tremble.
+export component Digits inherits HorizontalLayout {
+    in property <[string]> cells;
+    in property <color> tint: Theme.text;
+    for c in cells: Label { width: c == ":" ? 4.5px : 8.6px; text: c; color: root.tint; font-size: Theme.small; horizontal-alignment: center; }
+}
+
+export component Line inherits Rectangle { height: 1px; background: Theme.edge; }
+
+export component Slider inherits Rectangle {
+    in property <float> value;
+    in property <float> maximum: 1;
+    // A mark, as for 100 % on the volume.
+    in property <float> mark: -1;
+    callback changed-to(float);
+    property <float> shown: touch.pressed ? touch.at : clamp(value / maximum, 0, 1);
+    height: 24px;
+    accessible-role: slider;
+    accessible-value: value;
+    Rectangle { y: 10px; height: 4px; border-radius: 2px; background: Theme.faint; }
+    if mark >= 0: Rectangle { x: parent.width * root.mark / root.maximum - 1px; y: 5px; width: 2px; height: 14px; border-radius: 1px; background: Theme.faint; }
+    Rectangle { x: 0; y: 10px; height: 4px; width: parent.width * root.shown; border-radius: 2px; background: Theme.text; }
+    Rectangle { x: parent.width * root.shown - 8px; y: 4px; width: 16px; height: 16px; border-radius: 8px; background: white; }
+    touch := TouchArea {
+        property <float> at: clamp(self.mouse-x / self.width, 0, 1);
+        mouse-cursor: pointer;
+        pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.changed-to(self.at * root.maximum); } }
+        moved => { root.changed-to(self.at * root.maximum); }
+    }
+}
+
+// Name, minus, value, plus. A click on the value returns to normal.
+export component Stepper inherits Rectangle {
+    in property <string> name;
+    in property <string> value;
+    callback step(int);
+    height: 40px;
+    Label { x: 24px; height: 100%; text: root.name; font-size: Theme.small; color: Theme.text2; }
+    Tap { x: parent.width - 162px; y: 4px; size: 32px; icon: "M6 12 h12"; label: root.name + ": less"; tapped => { root.step(-1); } }
+    Label { x: parent.width - 130px; width: 76px; height: 100%; text: root.value; font-size: Theme.small; horizontal-alignment: center;
+        TouchArea { mouse-cursor: pointer; clicked => { root.step(0); } } }
+    Tap { x: parent.width - 54px; y: 4px; size: 32px; icon: "M6 12 h12 M12 6 v12"; label: root.name + ": more"; tapped => { root.step(1); } }
+}
+
+export component Option inherits Rectangle {
+    in property <string> name;
+    in property <string> note;
+    in property <bool> on;
+    in property <bool> voice;
+    in property <string> icon;
+    callback chosen();
+    height: note == "" ? 42px : 54px;
+    border-radius: 14px;
+    background: on || touch.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: name;
+    accessible-checked: on;
+    accessible-action-default => { root.chosen(); }
+    if voice: Wave { x: 14px; y: (parent.height - self.height) / 2; size: 18px; tint: root.on ? Theme.accent : Theme.text2; }
+    if !voice && icon != "": Icon { x: 14px; y: (parent.height - self.height) / 2; size: 20px; d: root.icon; tint: Theme.text2; }
+    Label { x: root.voice || root.icon != "" ? 54px : 18px; y: root.note == "" ? 0 : 8px; width: parent.width - self.x - 40px; height: root.note == "" ? parent.height : 20px; text: root.name; font-weight: root.on ? 600 : 400; overflow: elide; }
+    if note != "": Label { x: root.voice || root.icon != "" ? 54px : 18px; y: 28px; width: parent.width - self.x - 40px; height: 18px; text: root.note; font-size: Theme.small; color: Theme.text2; overflow: elide; }
+    if on: Icon { x: parent.width - 36px; y: (parent.height - self.height) / 2; size: 20px; d: Icons.check; tint: Theme.accent; }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.chosen(); } }
+}
+
+// A small glass menu. Long lists scroll inside it.
+export component Menu inherits Glass {
+    in property <string> title;
+    in property <length> most: 480px;
+    width: 332px;
+    height: min(most, content.preferred-height + 20px);
+    border-radius: 22px;
+    tint: rgba(16, 15, 14, 0.84);
+    TouchArea { }
+    Flickable {
+        y: 10px; height: parent.height - 20px;
+        content-height: content.preferred-height;
+        content := VerticalLayout {
+            alignment: start;
+            if root.title != "": Rectangle { height: 34px; Label { x: 24px; height: 28px; text: root.title; font-size: Theme.small; color: Theme.text2; font-weight: 500; } }
+            @children
+        }
+    }
+}
+
+export component Options inherits VerticalLayout {
+    in property <[Choice]> rows;
+    in property <string> icon;
+    callback chosen(int);
+    padding-left: 10px; padding-right: 10px; spacing: 2px;
+    for r in rows: Option { name: r.name; note: r.note; on: r.on; voice: r.voice; icon: root.icon; chosen => { root.chosen(r.id); } }
+}
+
+export component Gap inherits Rectangle { height: 17px; Line { x: 24px; y: 8px; width: parent.width - 48px; } }

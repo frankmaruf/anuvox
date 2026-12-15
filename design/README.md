@@ -1,6 +1,6 @@
 # Anuvox design: "Quiet Cinema"
 
-Mockups for the owner's approval before M2 is coded (FR-UI-004). They are drawn in Slint, the real toolkit, so approved screens become the real interface.
+Mockups, approved by the owner on 2026-12-15 (FR-UI-004). They are drawn in Slint, the real toolkit, so approved screens become the real interface.
 
 Render all screens: `cargo run --release -- FOLDER_WITH_STILLS OUTPUT_FOLDER` (stills named `f154.png` and so on, see `src/main.rs`). Film stills are never committed.
 
@@ -12,7 +12,7 @@ Render all screens: `cargo run --release -- FOLDER_WITH_STILLS OUTPUT_FOLDER` (s
 - **Plain words.** "A voice for every speaker", not "diarization". Every setting says in one line what it does.
 - **Nothing is cut off.** Text wraps; a transcript never ends in "…".
 
-## Tokens (`ui/theme.slint`)
+## Tokens (`../crates/anuvox-app/ui/theme.slint`, shared with the real window)
 
 | Token | Value |
 | --- | --- |
@@ -28,5 +28,5 @@ Contrast was calculated for the worst case, glass over a pure white scene: main 
 
 ## For M2
 
-- Slint has no setting for figures of equal width, so the time display needs fixed digit cells, or it will jitter.
-- The blur here is made once per still. Over moving film it becomes a shader on mpv's picture (gate item 2 in M0-results.md).
+- Done: fixed digit cells for the time, because Slint has no figures of equal width.
+- The blur over the moving film is a chain of smaller copies, made only while something of glass is visible. It looks close to the mockups; a true blur shader is only worth it if the owner sees a difference.

@@ -2,12 +2,13 @@
 
 Listen to a video in your own language: Anuvox recognizes the speech of a film, translates it and speaks it in Bengali, Hindi or English, in time with the picture.
 
-Status: the dubbing tool (M1) and the player behind it (first part of M2) work from the command line, with mpv's own window. Anuvox's window is the next part of M2. What it should become is in [anuvox-requirements.md](anuvox-requirements.md), the measurements behind the design are in [M0-results.md](M0-results.md), [M1-results.md](M1-results.md) and [M2-progress.md](M2-progress.md).
+Status: the dubbing tool (M1) and the player behind it (first part of M2) work from the command line. Anuvox's own window is new: it plays, but has no settings page yet. What it should become is in [anuvox-requirements.md](anuvox-requirements.md), the measurements behind the design are in [M0-results.md](M0-results.md), [M1-results.md](M1-results.md) and [M2-progress.md](M2-progress.md).
 
 ## Use
 
 ```sh
 anuvox prepare film.mkv --to bn          # make the dub (interrupt it any time, it continues)
+anuvox-app film.mkv                      # Anuvox's own window; without a name it shows the last films
 anuvox play film.mkv                     # watch, with the dub if there is one
 anuvox play season1/                     # a folder plays in order; several names make a queue
 anuvox play                              # go on with what was open last time
@@ -25,7 +26,7 @@ Anuvox remembers for every film: position, audio and subtitle track, delays and 
 
 ## Keys
 
-All of mpv's usual keys work (space, arrows, `f`, `m`, `9` and `0`, `[` and `]`, `j` for subtitles). Different in Anuvox:
+All of mpv's usual keys work (space, arrows, `f`, `m`, `9` and `0`, `[` and `]`, `j` for subtitles). In Anuvox's window, up and down change the volume, Ctrl with left and right jumps a minute, Ctrl+V opens a copied link or file, Ctrl+O chooses a file, Ctrl+L shows the queue and `i` the picture facts. A click pauses, a double click is full screen, the wheel is the volume, the right button opens a menu. Different in Anuvox:
 
 | Key | Does |
 | --- | --- |
@@ -78,6 +79,8 @@ voice = "ria"
 cargo test --workspace && cargo clippy --workspace --all-targets
 cargo test --workspace --features anuvox-player/libmpv   # also mpv as a library, as the window will use it
 tools/sync-check.sh                      # measures dub timing, ducking and volume on a silent virtual output
+tools/hidden-screen.sh tools/window-tour.sh out film.mkv   # clicks through the whole window on an invisible screen
+tools/hidden-screen.sh tools/window-check.sh film.mkv      # measures it: first picture, lost pictures, seeks
 tools/play-through.sh film.mkv bn          # plays a whole film silently and finds every dubbed line in the sound
 tools/windows-test.sh film.mkv 4k.mkv out   # packs the picture test for a Windows computer
 tools/check-dub.py film.anuvox.mkv latest   # finds every line in a finished dub track

@@ -271,6 +271,11 @@ impl Controller {
             C::Pause => self.mpv.set("pause", json!(true))?,
             C::TogglePause if !open => self.load()?,
             C::TogglePause => self.toggle("pause")?,
+            C::Close => {
+                self.save()?;
+                self.queue = Queue::default();
+                self.stop()?;
+            }
             C::Quit => self.mpv.command(&["quit"])?,
             C::Seek { to, rough } => {
                 self.mpv.command(&["seek", &to.max(0.0).to_string(), "absolute", precision(rough)])?;
@@ -361,7 +366,12 @@ impl Controller {
             C::ToggleFullscreen => self.toggle("fullscreen")?,
             C::Screenshot { subtitles } => self.screenshot(subtitles)?,
             C::HardwareDecoding { on } => self.mpv.set("hwdec", json!(if on { "auto-safe" } else { "no" }))?,
-            C::ClearHistory => self.library.clear_history()?,
+            C::ClearHistory => {
+                if !open {
+                    self.queue = Queue::default(); // or it would be written down again
+                }
+                self.library.clear_history()?;
+            }
             C::Press { key } => self.mpv.command(&["keypress", &key])?,
         }
         self.show_queue();

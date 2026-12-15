@@ -87,7 +87,7 @@ fn name(text: &str, ctrl: bool, alt: bool, shift: bool) -> Option<String> {
         (Key::F12, "F12"),
     ];
     let c = text.chars().next()?;
-    let known = special.into_iter().find(|(k, _)| char::from(k.clone()) == c).map(|(_, n)| n);
+    let known = special.into_iter().find(|(k, _)| char::from(*k) == c).map(|(_, n)| n);
     let base = match known {
         Some(n) => n.to_string(),
         // mpv itself uses it to join keys.

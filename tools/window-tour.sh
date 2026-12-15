@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Clicks through every screen of Anuvox's window on a silent virtual sink, with a copy of the
+# real data, and leaves a picture of each screen. Fails when a button does not do its work.
+# usage: window-tour.sh <out folder> <film>...
+set -eu
+OUT=$(realpath "$1"); shift; mkdir -p "$OUT"; SINK=anuvox_window_tour; W=$(mktemp -d)
+cd "$(dirname "$0")/.."; cargo build -q --release -p anuvox-app
+BIN=$(cargo metadata --format-version 1 --no-deps | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')/release/anuvox-app
+DATA=${XDG_DATA_HOME:-$HOME/.local/share}/anuvox; mkdir -p "$W/data/anuvox"; cp -r "$DATA/anuvox.db" "$DATA/clips" "$W/data/anuvox/"
+MOD=$(pactl load-module module-null-sink sink_name=$SINK)
+trap 'pactl unload-module "$MOD"; rm -rf "$W"' EXIT
+rm -f "$OUT"/*.ppm "$OUT"/*.png
+run() { XDG_DATA_HOME="$W/data" XDG_CONFIG_HOME="$W/config" XDG_CACHE_HOME="$W/cache" XDG_PICTURES_DIR="$W" "$BIN" --audio-device "pulse/$SINK" "$@"; }
+for film in "$@"; do run "$film" --check /dev/null & P=$!; sleep 14; kill $P; wait $P 2>/dev/null || true; done   # a history to show
+run "$@" --tour "$OUT" | tee "$W/said"
+for f in "$OUT"/*.ppm; do ffmpeg -nostdin -v error -y -i "$f" "${f%.ppm}.png"; rm "$f"; done
+grep -q '^0 of' "$W/said"

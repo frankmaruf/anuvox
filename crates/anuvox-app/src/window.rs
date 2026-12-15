@@ -1,14 +1,19 @@
 //! Connects the window with the player: pictures and state in, commands out.
 
-use crate::{App, Film, Keys, check::Check, keys, picture::*};
-use anuvox_core::config::Config;
-use anuvox_player::control::{Command, State};
+use crate::{
+    App, Choice, Film, Keys, Player, Queued, Recent, awake,
+    check::Check,
+    keys,
+    picture::{Handle, Picture},
+    recent, view,
+};
+use anuvox_core::config::{Config, Dirs};
+use anuvox_player::control::{Command, Mode, Repeat, Sound, State, Status};
 use anyhow::{Context, Result};
 use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
-use slint::{ComponentHandle, GraphicsAPI, RenderingState};
+use slint::{ComponentHandle, GraphicsAPI, Model, ModelRc, RenderingState, SharedString, VecModel};
 use std::{
-    cell::RefCell,
-    path::PathBuf,
+    cell::{Cell, RefCell},
     rc::Rc,
     sync::{
         Arc, Mutex,
@@ -20,44 +25,340 @@ use std::{
 /// The player's side: hands a new state to the window without waiting for it.
 pub struct StateSender {
     newest: Arc<Mutex<State>>,
+    flash: Arc<Mutex<Option<view::Flash>>>,
     on_the_way: Arc<AtomicBool>,
     app: slint::Weak<App>,
+    awake: Sender<bool>,
     check: Option<Sender<State>>,
+}
+
+thread_local! {
+    /// What the window shows now, on the window's thread.
+    static SHOWN: RefCell<Shown> = RefCell::default();
+}
+
+#[derive(Default)]
+struct Shown {
+    state: State,
+    dirs: Option<Dirs>,
+}
+
+/// What the window shows at this moment.
+pub fn state() -> State {
+    SHOWN.with_borrow(|s| s.state.clone())
 }
 
 impl StateSender {
     pub fn show(&self, s: &State) {
-        *self.newest.lock().unwrap_or_else(|e| e.into_inner()) = s.clone();
+        let old = std::mem::replace(&mut *lock(&self.newest), s.clone());
+        // Compared here, where no state is ever left out.
+        if let Some(f) = view::flash(&old, s) {
+            *lock(&self.flash) = Some(f);
+        }
+        let watching = |s: &State| s.status == Status::Playing && s.picture.width > 0;
+        if watching(&old) != watching(s) {
+            self.awake.send(watching(s)).ok();
+        }
         if let Some(c) = &self.check {
             c.send(s.clone()).ok();
         }
         if self.on_the_way.swap(true, Ordering::SeqCst) {
             return; // the window has not yet taken the last one and will find this one instead
         }
-        let (newest, on_the_way) = (self.newest.clone(), self.on_the_way.clone());
+        let (newest, flash, on_the_way) = (self.newest.clone(), self.flash.clone(), self.on_the_way.clone());
         let show = move |app: App| {
             on_the_way.store(false, Ordering::SeqCst);
-            let state = newest.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            take_in(&app, &state);
+            let state = lock(&newest).clone();
+            take_in(&app, state);
+            if let Some(f) = lock(&flash).take() {
+                let p = app.global::<Player>();
+                p.set_flash_icon(f.icon.into());
+                p.set_flash_text(f.text.into());
+                p.set_flash_number(p.get_flash_number() + 1);
+            }
         };
         self.app.upgrade_in_event_loop(show).ok();
     }
 }
 
-fn take_in(app: &App, s: &State) {
-    app.set_name(if s.title.is_empty() { "Anuvox".into() } else { s.title.as_str().into() });
-    if app.window().is_fullscreen() != s.fullscreen {
-        app.window().set_fullscreen(s.fullscreen);
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Changes only the rows that differ, so that the row under the pointer stays the same one.
+fn fill<T: Clone + PartialEq + 'static>(now: &ModelRc<T>, new: Vec<T>, set: impl FnOnce(ModelRc<T>)) {
+    let Some(model) = now.as_any().downcast_ref::<VecModel<T>>() else { return set(ModelRc::new(VecModel::from(new))) };
+    if model.row_count() != new.len() {
+        return model.set_vec(new);
+    }
+    for (i, row) in new.into_iter().enumerate() {
+        if model.row_data(i).as_ref() != Some(&row) {
+            model.set_row_data(i, row);
+        }
     }
 }
 
-pub fn connect(app: &App, mpv: Handle, config: &Config, send: &Sender<Command>, can_draw: Sender<()>, freed: Sender<()>, check: Option<PathBuf>) -> Result<StateSender> {
+fn cells(text: &str) -> Vec<SharedString> {
+    text.chars().map(|c| SharedString::from(c.to_string())).collect()
+}
+
+fn choices(rows: Vec<view::Choice>) -> Vec<Choice> {
+    rows.into_iter().map(|c| Choice { id: c.id, name: c.name.into(), note: c.note.into(), on: c.on, voice: c.voice }).collect()
+}
+
+fn take_in(app: &App, s: State) {
+    let old = SHOWN.with_borrow_mut(|shown| std::mem::replace(&mut shown.state, s.clone()));
+    let p = app.global::<Player>();
+    let open = s.status != Status::Idle;
+    if app.window().is_fullscreen() != s.fullscreen {
+        app.window().set_fullscreen(s.fullscreen);
+    }
+    p.set_open(open);
+    p.set_playing(s.status == Status::Playing);
+    p.set_waiting(s.buffering || s.status == Status::Loading);
+    p.set_live(s.duration <= 0.0);
+    p.set_progress(if s.duration > 0.0 { (s.position / s.duration) as f32 } else { 0.0 });
+    p.set_speaking(s.speaking);
+    if view::clock(s.position) != view::clock(old.position) || s.duration != old.duration || p.get_position().row_count() == 0 {
+        fill(&p.get_position(), cells(&view::clock(s.position)), |m| p.set_position(m));
+        fill(&p.get_left(), cells(&view::clock(s.duration - s.position)), |m| p.set_left(m));
+    }
+    // Everything below changes rarely; the position alone changes with every picture.
+    let quiet = State { position: s.position, picture: s.picture.clone(), speaking: s.speaking, ..old.clone() };
+    if s.picture != old.picture || s.hardware_decoder != old.hardware_decoder {
+        p.set_statistics(view::statistics(&s).into());
+    }
+    if quiet == s && p.get_title().as_str() == s.title {
+        return;
+    }
+    app.set_name(if s.title.is_empty() { "Anuvox".into() } else { s.title.as_str().into() });
+    p.set_title(s.title.as_str().into());
+    p.set_has_dub(!s.dubs.is_empty());
+    p.set_dubbed(s.sound != Sound::Original && s.mode != Mode::Original);
+    let voice = match &s.sound {
+        Sound::Dub(l) => Some(l),
+        Sound::Original => s.dubs.first(),
+    };
+    p.set_voice(voice.map(|l| view::own_name(l)).unwrap_or_default().into());
+    p.set_volume(s.volume as f32);
+    p.set_muted(s.muted);
+    p.set_speed(s.speed as f32);
+    p.set_speed_text(view::speed(s.speed).into());
+    p.set_under_dub(s.under_dub);
+    p.set_audio_delay(view::delay(s.audio_delay).into());
+    p.set_subtitle_delay(view::delay(s.subtitle_delay).into());
+    p.set_subtitle_size(format!("{:.0} %", s.subtitle_size * 100.0).into());
+    p.set_shuffle(s.shuffle);
+    p.set_repeat(view::repeat(s.repeat));
+    fill(&p.get_sounds(), choices(view::sounds(&s)), |m| p.set_sounds(m));
+    fill(&p.get_subtitles(), choices(view::subtitles(&s)), |m| p.set_subtitles(m));
+    fill(&p.get_outputs(), choices(view::outputs(&s)), |m| p.set_outputs(m));
+    let marks = s.chapters.iter().map(|c| (c.start / s.duration.max(1.0)) as f32).filter(|x| *x > 0.001 && *x < 1.0);
+    fill(&p.get_chapters(), marks.collect(), |m| p.set_chapters(m));
+    let queue = s.queue.iter().map(|e| Queued { id: e.id as i32, title: e.title.as_str().into(), now: Some(e.id) == s.current });
+    fill(&p.get_queue(), queue.collect(), |m| p.set_queue(m));
+    if let Some((n, text)) = s.notice.as_ref().filter(|n| old.notice.as_ref().is_none_or(|o| o.0 != n.0)) {
+        p.set_notice(sentence(text).into());
+        p.set_notice_number(*n as i32);
+    }
+    if !open && old.status != Status::Idle {
+        look_up_recent(app);
+    }
+}
+
+/// Messages come as parts of a sentence; alone on the screen they start like one.
+fn sentence(text: &str) -> String {
+    let mut c = text.chars();
+    c.next().map(|first| first.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+fn look_up_recent(app: &App) {
+    let Some(dirs) = SHOWN.with_borrow(|s| s.dirs.clone()) else { return };
+    let weak = app.as_weak();
+    std::thread::spawn(move || {
+        let show = |films: Vec<recent::Film>| {
+            let put = move |app: App| {
+                let card = |f: recent::Film| {
+                    let picture = f.picture.and_then(|p| slint::Image::load_from_path(&p).ok());
+                    Recent {
+                        source: f.source.into(),
+                        title: f.title.into(),
+                        left: f.left.into(),
+                        done: f.done,
+                        dub: f.dub.into(),
+                        has_picture: picture.is_some(),
+                        picture: picture.unwrap_or_default(),
+                    }
+                };
+                app.global::<Player>().set_recent(ModelRc::new(VecModel::from(films.into_iter().map(card).collect::<Vec<_>>())));
+            };
+            weak.upgrade_in_event_loop(put).ok();
+        };
+        if let Err(e) = recent::find(&dirs, show) {
+            tracing::warn!("history: {e:#}");
+        }
+    });
+}
+
+/// The window's buttons, as commands of the control interface.
+fn connect_actions(app: &App, dirs: &Dirs, send: &Sender<Command>) {
+    let p = app.global::<Player>();
+    // A failed send means the player is ending, and the window with it.
+    let to_player = {
+        let send = send.clone();
+        move |c: Command| drop(send.send(c))
+    };
+
+    let send = to_player.clone();
+    p.on_act(move |name| {
+        let command = match name.as_str() {
+            "back" => Command::Skip { by: -10.0, rough: false },
+            "forward" => Command::Skip { by: 10.0, rough: false },
+            "picture" => Command::Screenshot { subtitles: false },
+            "shuffle-on" => Command::Shuffle { on: true },
+            "shuffle-off" => Command::Shuffle { on: false },
+            "repeat-off" => Command::Repeat { mode: Repeat::Off },
+            "repeat-one" => Command::Repeat { mode: Repeat::One },
+            "repeat-all" => Command::Repeat { mode: Repeat::All },
+            plain => match serde_json::from_value(serde_json::json!({ "do": plain })) {
+                Ok(c) => c,
+                Err(e) => return tracing::error!("the window sends '{plain}': {e}"),
+            },
+        };
+        send(command);
+    });
+    let send = to_player.clone();
+    p.on_seek(move |part, rough| send(Command::Seek { to: f64::from(part) * state().duration, rough }));
+    p.on_time_at(move |part| view::clock(f64::from(part) * state().duration).into());
+    let send = to_player.clone();
+    p.on_set_volume(move |v| send(Command::Volume { to: snap(v, 100.0, 4.0) }));
+    let send = to_player.clone();
+    p.on_set_speed(move |x| send(Command::Speed { to: f64::from(x) }));
+    let send = to_player.clone();
+    p.on_set_under_dub(move |to| send(Command::UnderDub { to }));
+    let send = to_player.clone();
+    p.on_choose_sound(move |id| {
+        let s = state();
+        send(match id {
+            // Back to the track that was heard under the dub.
+            0 => Command::Sound { to: Sound::Original },
+            id if id < 0 => match s.dubs.get((-1 - id) as usize) {
+                Some(l) => Command::Sound { to: Sound::Dub(l.clone()) },
+                None => return,
+            },
+            id => Command::Audio { track: id.into() },
+        });
+    });
+    let send = to_player.clone();
+    p.on_choose_subtitle(move |id| send(Command::Subtitle { track: id.into() }));
+    let send = to_player.clone();
+    p.on_choose_output(move |id| {
+        if let Some(o) = state().outputs.get(id as usize) {
+            send(Command::Output { name: o.name.clone() });
+        }
+    });
+    let send = to_player.clone();
+    p.on_step(move |what, n| {
+        let (s, n) = (state(), f64::from(n));
+        let moved = |now: f64, step: f64, normal: f64| if n == 0.0 { normal } else { ((now + n * step) / step).round() * step };
+        send(match what.as_str() {
+            "audio-delay" => Command::AudioDelay { to: moved(s.audio_delay, 0.05, 0.0) },
+            "subtitle-delay" => Command::SubtitleDelay { to: moved(s.subtitle_delay, 0.1, 0.0) },
+            _ => Command::SubtitleSize { to: moved(s.subtitle_size, 0.1, 1.0) },
+        });
+    });
+    let send = to_player.clone();
+    p.on_play_entry(move |id| send(Command::PlayEntry { id: id as u64 }));
+    let send = to_player.clone();
+    p.on_remove_entry(move |id| send(Command::RemoveEntry { id: id as u64 }));
+    let send = to_player.clone();
+    p.on_move_entry(move |id, to| send(Command::MoveEntry { id: id as u64, to: to as usize }));
+    let send = to_player.clone();
+    p.on_open_item(move |item| send(Command::Open { items: vec![as_typed(&item)], add: false }));
+    let (send, turned) = (to_player.clone(), Cell::new(0.0));
+    p.on_wheel(move |by| {
+        // A wheel moves by 60 at once, a touchpad by many small steps.
+        turned.set(turned.get() + by);
+        let steps = (turned.get() / 60.0).trunc();
+        if steps != 0.0 {
+            turned.set(turned.get() - steps * 60.0);
+            send(Command::VolumeBy { by: f64::from(steps) * 5.0 });
+        }
+    });
+    let (weak, send) = (app.as_weak(), to_player.clone());
+    p.on_browse(move |what| {
+        if let Some(app) = weak.upgrade() {
+            browse(&app, what.as_str().into(), send.clone());
+        }
+    });
+    let (weak, dirs) = (app.as_weak(), dirs.clone());
+    p.on_forget_history(move || {
+        to_player(Command::ClearHistory);
+        recent::forget_pictures(&dirs);
+        if let Some(app) = weak.upgrade() {
+            app.global::<Player>().set_recent(ModelRc::default());
+        }
+    });
+}
+
+/// Sticks to the normal value when close to it.
+fn snap(x: f32, to: f64, within: f64) -> f64 {
+    let x = f64::from(x);
+    if (x - to).abs() < within { to } else { x }
+}
+
+/// Files copied in a file manager arrive as "file:///…", paths often with quotes around them.
+fn as_typed(text: &str) -> String {
+    let t = text.lines().next().unwrap_or_default().trim().trim_matches(['"', '\'']);
+    let Some(path) = t.strip_prefix("file://") else { return t.into() };
+    let bytes = path.as_bytes();
+    let (mut out, mut i) = (Vec::new(), 0);
+    while i < bytes.len() {
+        let hex = (bytes[i] == b'%').then(|| path.get(i + 1..i + 3)).flatten().and_then(|h| u8::from_str_radix(h, 16).ok());
+        out.push(hex.unwrap_or(bytes[i]));
+        i += if hex.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn browse(app: &App, what: String, send: impl Fn(Command) + 'static) {
+    let mut d = rfd::AsyncFileDialog::new().set_parent(&app.window().window_handle());
+    d = match what.as_str() {
+        "subtitle" => d.set_title("Add a subtitle file").add_filter("Subtitles", &["srt", "ass", "ssa", "vtt", "sub", "sup", "idx"]),
+        "sound" => d.set_title("Add a sound file"),
+        _ => d.set_title("Open"),
+    };
+    let opened = slint::spawn_local(async move {
+        let file = |f: &rfd::FileHandle| f.path().to_string_lossy().into_owned();
+        if matches!(what.as_str(), "subtitle" | "sound") {
+            let Some(f) = d.pick_file().await else { return };
+            send(if what == "sound" { Command::AddAudio { file: file(&f) } } else { Command::AddSubtitle { file: file(&f) } });
+        } else if let Some(files) = d.pick_files().await {
+            send(Command::Open { items: files.iter().map(file).collect(), add: what == "add" });
+        }
+    });
+    if let Err(e) = opened {
+        tracing::error!("no file dialog: {e}");
+    }
+}
+
+/// Everything the drawing needs to tell others.
+pub struct Signals {
+    /// mpv can draw now, so a film may be opened.
+    pub can_draw: Sender<()>,
+    /// mpv draws no more, so it may end.
+    pub freed: Sender<()>,
+}
+
+pub fn connect(app: &App, mpv: Handle, dirs: &Dirs, config: &Config, send: &Sender<Command>, signals: Signals, check: Option<Check>) -> Result<StateSender> {
     let own = config.shortcuts.iter().map(|(k, v)| Ok((k.clone(), v.clone().try_into().with_context(|| format!("shortcut '{k}' in the settings"))?)));
     let shortcuts = keys::Keys::new(own.collect::<Result<_>>()?);
     let to_player = send.clone();
     app.global::<Keys>().on_pressed(move |text, ctrl, alt, shift| shortcuts.command(&text, ctrl, alt, shift).is_some_and(|c| to_player.send(c).is_ok()));
+    connect_actions(app, dirs, send);
+    SHOWN.with_borrow_mut(|s| s.dirs = Some(dirs.clone()));
+    look_up_recent(app);
 
-    let check = check.map(|file| Check::start(file, send.clone()));
     let states = check.as_ref().map(Check::states);
     let check = Rc::new(RefCell::new(check));
     let (weak, mut picture) = (app.as_weak(), None::<Picture>);
@@ -68,7 +369,7 @@ pub fn connect(app: &App, mpv: Handle, config: &Config, send: &Sender<Command>, 
                 RenderingState::RenderingSetup => match set_up(&app, mpv, api) {
                     Ok(p) => {
                         picture = Some(p);
-                        can_draw.send(()).ok();
+                        signals.can_draw.send(()).ok();
                     }
                     Err(e) => {
                         tracing::error!("{e:#}");
@@ -95,13 +396,13 @@ pub fn connect(app: &App, mpv: Handle, config: &Config, send: &Sender<Command>, 
                 RenderingState::AfterRendering => picture.iter().for_each(Picture::shown),
                 RenderingState::RenderingTeardown => {
                     picture = None;
-                    freed.send(()).ok();
+                    signals.freed.send(()).ok();
                 }
                 _ => {}
             }
         })
         .context("the window cannot show films")?;
-    Ok(StateSender { newest: Arc::default(), on_the_way: Arc::default(), app: app.as_weak(), check: states })
+    Ok(StateSender { newest: Arc::default(), flash: Arc::default(), on_the_way: Arc::default(), app: app.as_weak(), awake: awake::start(), check: states })
 }
 
 fn set_up(app: &App, mpv: Handle, api: &GraphicsAPI<'_>) -> Result<Picture> {
@@ -116,4 +417,18 @@ fn set_up(app: &App, mpv: Handle, api: &GraphicsAPI<'_>) -> Result<Picture> {
         weak.upgrade_in_event_loop(|app| app.window().request_redraw()).ok();
     };
     Picture::new(mpv, get_proc_address, wayland, Box::new(redraw))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn understands_what_people_paste() {
+        assert_eq!(as_typed(" \"/films/a b.mkv\"\n"), "/films/a b.mkv");
+        assert_eq!(as_typed("file:///films/a%20b%E0%A6%AB.mkv\nfile:///second"), "/films/a bফ.mkv");
+        assert_eq!(as_typed("https://example.org/100%25.mp4"), "https://example.org/100%25.mp4");
+        assert_eq!((snap(98.0, 100.0, 4.0), snap(50.5, 100.0, 4.0)), (100.0, 50.5));
+        assert_eq!(sentence("nothing to play"), "Nothing to play");
+    }
 }

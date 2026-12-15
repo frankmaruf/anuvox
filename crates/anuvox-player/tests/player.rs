@@ -574,5 +574,13 @@ fn play_goes_on_with_the_last_queue(connect: Connect) {
     let mut c = p.player();
     c.apply(C::Play);
     until(&mut c, 5.0, "second again", |s| s.title == "2" && s.status == Status::Playing && s.queue.len() == 2);
+    c.apply(C::Close);
+    until(&mut c, 5.0, "closed", |s| s.status == Status::Idle && s.queue.is_empty() && s.title.is_empty());
+    c.apply(C::Play);
+    until(&mut c, 5.0, "back once more", |s| s.title == "2" && s.status == Status::Playing && s.queue.len() == 2);
+    c.apply(C::Close);
+    c.apply(C::ClearHistory);
+    c.apply(C::Play);
+    assert_eq!(c.state().notice.as_ref().unwrap().1, "nothing was open last time");
     close(c);
 }

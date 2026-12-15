@@ -4,9 +4,13 @@
 //! itself. The window sends commands and shows the state. It never waits for the player, and
 //! the player waits for the window only once, at the end.
 
+mod awake;
 mod check;
 mod keys;
 mod picture;
+mod recent;
+mod tour;
+mod view;
 mod window;
 
 use anuvox_core::{
@@ -43,6 +47,12 @@ struct Args {
     /// Plays for half a minute, writes measurements to this file and ends.
     #[arg(long, hide = true)]
     check: Option<PathBuf>,
+    /// With a menu open, so that controls and glass are drawn all the time.
+    #[arg(long, hide = true, requires = "check")]
+    check_menu: bool,
+    /// Clicks through every screen and saves pictures into this folder.
+    #[arg(long, hide = true)]
+    tour: Option<PathBuf>,
 }
 
 fn main() -> Result<()> {
@@ -66,7 +76,8 @@ fn main() -> Result<()> {
     let (send, commands) = channel();
     let (can_draw, drawing) = channel();
     let (freed, gone) = channel();
-    let state = window::connect(&app, handle, &config, &send, can_draw, freed, args.check)?;
+    let check = args.check.map(|file| check::Check::start(file, send.clone()));
+    let state = window::connect(&app, handle, &dirs, &config, &send, window::Signals { can_draw, freed }, check)?;
 
     let weak = app.as_weak();
     mpv.before_close(move || {
@@ -84,7 +95,14 @@ fn main() -> Result<()> {
         let mut player = Controller::new(Box::new(mpv), Library::open(&database)?, cache, settings, Box::new(anuvox_player::system_output))?;
         player.run(&commands, false, |s| state.show(s))
     })?;
-    if !args.items.is_empty() {
+    if args.check_menu {
+        let weak = app.as_weak();
+        // Opening a film closes menus, so it is opened after that.
+        slint::Timer::single_shot(Duration::from_secs(2), move || weak.upgrade().into_iter().for_each(|app| app.set_menu("sound".into())));
+    }
+    if let Some(folder) = args.tour {
+        tour::start(&app, folder, args.items, send.clone(), window::state);
+    } else if !args.items.is_empty() {
         send.send(Command::Open { items: args.items, add: false })?;
     }
     let shown = app.run().context("the window failed");

@@ -15,8 +15,10 @@ anuvox-player = { workspace = true, features = ["libmpv"] }
 anyhow.workspace = true
 clap.workspace = true
 glow = "0.18"
+keepawake = "0.6"
 libmpv2-sys = "4"
 raw-window-handle = "0.6"
+rfd = "0.18"
 serde_json.workspace = true
 slint = { version = "1.19", features = ["raw-window-handle-06"] }
 tracing.workspace = true
@@ -24,3 +26,6 @@ tracing-subscriber.workspace = true
 
 [build-dependencies]
 slint-build = "1.19"
+
+[dev-dependencies]
+tempfile.workspace = true

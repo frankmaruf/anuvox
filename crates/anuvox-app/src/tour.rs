@@ -1,0 +1,163 @@
+//! Clicks through the whole window like a person would and saves a picture of every screen
+//! (`--tour FOLDER`). For checking by eye that everything looks right, and by itself that the
+//! buttons do what they say.
+
+use crate::{App, Player};
+use anuvox_player::control::{Command, State, Status};
+use slint::{
+    ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString, Timer, TimerMode,
+    platform::{Key, PointerEventButton, WindowEvent},
+};
+use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::mpsc::Sender, time::Duration};
+
+type Step = (&'static str, u64, Box<dyn Fn(&App)>, Box<dyn Fn(&App) -> bool>);
+
+fn at(app: &App, event: fn(LogicalPosition) -> WindowEvent, x: f32, y: f32) {
+    app.window().dispatch_event(event(LogicalPosition::new(x, y)));
+}
+
+fn click(app: &App, x: f32, y: f32) {
+    at(app, |position| WindowEvent::PointerMoved { position }, x, y);
+    at(app, |position| WindowEvent::PointerPressed { position, button: PointerEventButton::Left }, x, y);
+    at(app, |position| WindowEvent::PointerReleased { position, button: PointerEventButton::Left }, x, y);
+}
+
+/// A place on the island, counted from its middle and its top.
+fn island(app: &App, from_middle: f32, y: f32) -> (f32, f32) {
+    (app.get_stage_width() / 2.0 + from_middle, app.get_stage_height() - 140.0 + y)
+}
+
+fn key(app: &App, text: &str) {
+    app.window().dispatch_event(WindowEvent::KeyPressed { text: text.into() });
+    app.window().dispatch_event(WindowEvent::KeyReleased { text: text.into() });
+}
+
+pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Command>, state: fn() -> State) {
+    let press = |from_middle: f32, y: f32| -> Box<dyn Fn(&App)> {
+        Box::new(move |app| {
+            let (x, y) = island(app, from_middle, y);
+            click(app, x, y);
+        })
+    };
+    let yes = || -> Box<dyn Fn(&App) -> bool> { Box::new(|_| true) };
+    let menu = |name: &'static str| -> Box<dyn Fn(&App) -> bool> { Box::new(move |app| app.get_menu() == name) };
+    let open = send.clone();
+    let typed = items.last().cloned().unwrap_or_default();
+    // Name, how long to wait before looking, what to do, what must be true then.
+    let steps: Vec<Step> = vec![
+        ("start", 2500, Box::new(|_| ()), Box::new(|app| app.global::<Player>().get_recent().row_count() > 0)),
+        (
+            "typed",
+            1800,
+            Box::new(move |app| {
+                click(app, 500.0, 254.0);
+                typed.chars().for_each(|c| key(app, &c.to_string()));
+                key(app, &SharedString::from(Key::Return));
+            }),
+            Box::new(move |_| state().status == Status::Playing),
+        ),
+        ("keys-after-typing", 500, Box::new(|app| key(app, " ")), Box::new(move |_| state().status == Status::Paused)),
+        ("player", 2500, Box::new(move |_| drop(open.send(Command::Open { items: items.clone(), add: false }))), Box::new(move |_| state().status == Status::Playing)),
+        ("paused", 500, press(0.0, 74.0), Box::new(move |_| state().status == Status::Paused)),
+        ("playing", 500, press(0.0, 74.0), Box::new(move |_| state().status == Status::Playing)),
+        ("seek", 700, press(-360.0 + 84.0 + 552.0 * 0.5, 26.0), Box::new(move |_| (state().position / state().duration - 0.5).abs() < 0.02)),
+        ("volume", 500, press(360.0 - 202.0, 74.0), menu("volume")),
+        ("sound", 500, press(360.0 - 160.0, 74.0), menu("sound")),
+        ("subtitles", 500, press(360.0 - 118.0, 74.0), menu("subtitles")),
+        ("speed", 500, press(360.0 - 78.0, 74.0), menu("speed")),
+        ("closed-by-click-beside", 400, Box::new(|app| click(app, 100.0, 300.0)), Box::new(move |app| app.get_menu().is_empty() && state().status == Status::Playing)),
+        ("louder", 300, Box::new(|app| key(app, &SharedString::from(Key::UpArrow))), yes()),
+        ("more", 500, Box::new(|app| click(app, app.get_stage_width() - 50.0, 50.0)), menu("more")),
+        ("escape", 300, Box::new(|app| key(app, &SharedString::from(Key::Escape))), menu("")),
+        (
+            "queue",
+            700,
+            Box::new(|app| click(app, app.get_stage_width() - 94.0, 50.0)),
+            Box::new(|app| app.get_side() == "queue" && app.get_stage_width() < app.window().size().to_logical(app.window().scale_factor()).width),
+        ),
+        ("facts", 700, Box::new(|app| key(app, "i")), yes()),
+        (
+            "full-screen",
+            900,
+            Box::new(|app| {
+                key(app, "i");
+                app.set_side("".into());
+                click(app, 300.0, 200.0);
+                click(app, 300.0, 200.0);
+            }),
+            Box::new(move |_| state().fullscreen && state().status == Status::Playing),
+        ),
+        ("window-again", 900, Box::new(|app| key(app, "f")), Box::new(move |_| !state().fullscreen)),
+        (
+            "narrow",
+            900,
+            Box::new(|app| {
+                app.window().set_size(LogicalSize::new(600.0, 400.0));
+                at(app, |position| WindowEvent::PointerMoved { position }, 310.0, 90.0);
+            }),
+            Box::new(|app| (app.get_stage_width() - 600.0).abs() < 1.0),
+        ),
+        ("narrow-menu", 600, press(284.0 - 160.0, 74.0), menu("sound")),
+        (
+            "wide",
+            900,
+            Box::new(|app| {
+                key(app, &SharedString::from(Key::Escape));
+                app.window().set_size(LogicalSize::new(1280.0, 720.0));
+            }),
+            menu(""),
+        ),
+        // Longer than the controls stay by themselves: under a resting pointer they must not go.
+        (
+            "resting-on-play",
+            4500,
+            Box::new(|app| {
+                let (x, y) = island(app, 0.0, 74.0);
+                at(app, |position| WindowEvent::PointerMoved { position }, x, 300.0);
+                at(app, |position| WindowEvent::PointerMoved { position }, x, y);
+            }),
+            Box::new(|app| app.get_glass()),
+        ),
+        ("calm", 4500, Box::new(|app| at(app, |position| WindowEvent::PointerMoved { position }, 640.0, 300.0)), Box::new(|app| !app.get_glass())),
+        ("closed", 1500, Box::new(move |_| drop(send.send(Command::Close))), Box::new(move |_| state().status == Status::Idle)),
+    ];
+    let (weak, n, failed) = (app.as_weak(), RefCell::new(0), Rc::new(RefCell::new(0)));
+    let next = move || -> Option<u64> {
+        let app = weak.upgrade()?;
+        let mut n = n.borrow_mut();
+        if *n > 0 {
+            let (name, _, _, fine) = &steps[*n - 1];
+            let fine = fine(&app);
+            *failed.borrow_mut() += i32::from(!fine);
+            println!("{} {name}", if fine { "ok    " } else { "FAILED" });
+            if let Ok(shot) = app.window().take_snapshot() {
+                let file = std::fs::File::create(folder.join(format!("{:02}-{name}.ppm", *n)));
+                let write = |mut f: std::fs::File| -> std::io::Result<()> {
+                    use std::io::Write;
+                    writeln!(f, "P6 {} {} 255", shot.width(), shot.height())?;
+                    f.write_all(&shot.as_slice().iter().flat_map(|p| [p.r, p.g, p.b]).collect::<Vec<u8>>())
+                };
+                file.and_then(write).unwrap_or_else(|e| println!("no picture: {e}"));
+            }
+        }
+        let Some((_, wait, act, _)) = steps.get(*n) else {
+            println!("{} of {} failed", failed.borrow(), steps.len());
+            app.hide().ok();
+            return None;
+        };
+        act(&app);
+        *n += 1;
+        Some(*wait)
+    };
+    // Every step has its own waiting time, so the timer is set anew each time.
+    fn again(timer: &Rc<Timer>, wait: u64, next: Rc<dyn Fn() -> Option<u64>>) {
+        let t = timer.clone();
+        timer.start(TimerMode::SingleShot, Duration::from_millis(wait), move || {
+            if let Some(wait) = next() {
+                let (t, next) = (t.clone(), next.clone());
+                Timer::single_shot(Duration::ZERO, move || again(&t, wait, next));
+            }
+        });
+    }
+    again(&Rc::new(Timer::default()), 100, Rc::new(next));
+}
