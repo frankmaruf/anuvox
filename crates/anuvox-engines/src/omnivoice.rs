@@ -188,6 +188,10 @@ mod tests {
         assert_eq!(one_line(" মা,\n তুমি\r\n ভালো "), "মা, তুমি ভালো");
     }
 
+    /// Linux refuses to start a program while any process still has it open for writing, and a
+    /// process forked by another test can. Tests that write a program therefore take turns.
+    static PROGRAMS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     /// A stand-in engine: one clip per line, and it dies on the word "crash".
     #[cfg(unix)]
     fn fake_engine(dir: &std::path::Path) -> OmniVoice {
@@ -204,6 +208,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_failing_line_is_skipped_and_clips_stay_with_their_lines() {
+        let _turn = PROGRAMS.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let tts = fake_engine(dir.path());
         let items: Vec<_> = ["one", "…", "two", "crash", "three"].iter().enumerate().map(|(i, t)| (i as u32 + 1, t.to_string())).collect();
@@ -221,6 +226,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn an_engine_that_never_works_is_an_error() {
+        let _turn = PROGRAMS.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let items: Vec<_> = (1..9).map(|i| (i, "crash".to_string())).collect();
         let e = fake_engine(dir.path()).speak(&items, lang::target("en").unwrap(), &mut |_, _| Ok(())).await.unwrap_err();
