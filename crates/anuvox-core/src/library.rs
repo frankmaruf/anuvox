@@ -1,0 +1,169 @@
+//! What the player remembers: where each item stopped, how each sound output is set up, and
+//! the open queue. Written all the time, so that a crash loses a few seconds at most.
+
+use anyhow::Result;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Serialize, de::DeserializeOwned};
+use std::path::Path;
+
+/// Positions this close to the start are not worth returning to.
+const START: f64 = 10.0;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Item {
+    /// Identity: the content of a file, or the address of a stream.
+    pub key: String,
+    /// Where it was last found.
+    pub source: String,
+    pub title: String,
+    pub position: f64,
+    pub duration: f64,
+    pub speed: f64,
+    /// Chosen tracks; 0 means switched off, `None` means never chosen.
+    pub audio: Option<i64>,
+    pub subtitle: Option<i64>,
+    pub audio_delay: f64,
+    pub subtitle_delay: f64,
+    /// Chosen sound: "original", or the language of a dub. `None` means never chosen.
+    pub sound: Option<String>,
+}
+
+impl Item {
+    /// Watched to the end, give or take the credits.
+    pub fn finished(&self) -> bool {
+        self.duration > 0.0 && self.duration - self.position < (self.duration * 0.04).clamp(5.0, 180.0)
+    }
+
+    /// Where to continue, if that is not the beginning.
+    pub fn resume_at(&self) -> Option<f64> {
+        (self.position >= START && !self.finished()).then_some(self.position)
+    }
+}
+
+/// Settings of one sound output, for example a Bluetooth headset.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Output {
+    pub volume: f64,
+    /// Sound later (positive) or earlier than the picture, in seconds.
+    pub delay: f64,
+}
+
+impl Default for Output {
+    fn default() -> Self {
+        Output { volume: 100.0, delay: 0.0 }
+    }
+}
+
+pub struct Library {
+    db: Connection,
+}
+
+const ITEM: &str = "key, source, title, position, duration, speed, audio, subtitle, audio_delay, subtitle_delay, sound";
+
+fn item(r: &rusqlite::Row<'_>) -> rusqlite::Result<Item> {
+    Ok(Item {
+        key: r.get(0)?,
+        source: r.get(1)?,
+        title: r.get(2)?,
+        position: r.get(3)?,
+        duration: r.get(4)?,
+        speed: r.get(5)?,
+        audio: r.get(6)?,
+        subtitle: r.get(7)?,
+        audio_delay: r.get(8)?,
+        subtitle_delay: r.get(9)?,
+        sound: r.get(10)?,
+    })
+}
+
+impl Library {
+    pub fn open(database: &Path) -> Result<Library> {
+        Ok(Library { db: crate::cache::database(database)? })
+    }
+
+    pub fn item(&self, key: &str) -> Result<Option<Item>> {
+        Ok(self.db.query_row(&format!("SELECT {ITEM} FROM item WHERE key = ?"), [key], item).optional()?)
+    }
+
+    pub fn save_item(&self, i: &Item) -> Result<()> {
+        self.db.execute(
+            &format!("INSERT OR REPLACE INTO item ({ITEM}, seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch('subsec'))"),
+            params![i.key, i.source, i.title, i.position, i.duration, i.speed, i.audio, i.subtitle, i.audio_delay, i.subtitle_delay, i.sound],
+        )?;
+        Ok(())
+    }
+
+    /// The last items played, newest first.
+    pub fn recent(&self, limit: usize) -> Result<Vec<Item>> {
+        let mut q = self.db.prepare(&format!("SELECT {ITEM} FROM item ORDER BY seen DESC, rowid DESC LIMIT ?"))?;
+        Ok(q.query_map([limit as i64], item)?.collect::<Result<_, _>>()?)
+    }
+
+    pub fn clear_history(&self) -> Result<()> {
+        self.db.execute_batch("DELETE FROM item; DELETE FROM player_session;")?;
+        Ok(())
+    }
+
+    pub fn output(&self, name: &str) -> Result<Output> {
+        let row = self.db.query_row("SELECT volume, delay FROM output WHERE name = ?", [name], |r| Ok(Output { volume: r.get(0)?, delay: r.get(1)? }));
+        Ok(row.optional()?.unwrap_or_default())
+    }
+
+    pub fn save_output(&self, name: &str, o: &Output) -> Result<()> {
+        self.db.execute("INSERT OR REPLACE INTO output VALUES (?, ?, ?)", params![name, o.volume, o.delay])?;
+        Ok(())
+    }
+
+    /// The open queue and whatever else the player wants back after closing.
+    pub fn session<T: DeserializeOwned>(&self) -> Result<Option<T>> {
+        let data = self.db.query_row("SELECT data FROM player_session", [], |r| r.get::<_, String>(0)).optional()?;
+        // A session written by another version is not worth an error; the player starts empty.
+        Ok(data.and_then(|d| serde_json::from_str(&d).ok()))
+    }
+
+    pub fn save_session<T: Serialize>(&self, session: &T) -> Result<()> {
+        self.db.execute("INSERT OR REPLACE INTO player_session VALUES (1, ?)", [serde_json::to_string(session)?])?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(position: f64, duration: f64) -> Item {
+        Item { key: "k".into(), position, duration, ..Default::default() }
+    }
+
+    #[test]
+    fn resumes_in_the_middle_but_not_at_the_edges() {
+        assert_eq!(at(5.0, 6000.0).resume_at(), None);
+        assert_eq!(at(3000.0, 6000.0).resume_at(), Some(3000.0));
+        assert_eq!(at(5900.0, 6000.0).resume_at(), None, "only the credits were left");
+        assert!(!at(50.0, 60.0).finished() && at(56.0, 60.0).finished());
+        assert_eq!(at(500.0, 0.0).resume_at(), Some(500.0), "unknown length");
+    }
+
+    #[test]
+    fn remembers_items_outputs_and_the_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.db");
+        let l = Library::open(&path).unwrap();
+        let film = Item { audio: Some(2), subtitle: Some(0), sound: Some("bn".into()), ..at(100.0, 600.0) };
+        l.save_item(&film).unwrap();
+        l.save_item(&Item { key: "later".into(), ..at(1.0, 2.0) }).unwrap();
+        l.save_output("headset", &Output { volume: 60.0, delay: 0.18 }).unwrap();
+        l.save_session(&vec!["a", "b"]).unwrap();
+
+        let l = Library::open(&path).unwrap();
+        assert_eq!(l.item("k").unwrap().unwrap(), film);
+        assert_eq!(l.recent(9).unwrap().iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["later", "k"]);
+        assert_eq!(l.output("headset").unwrap().delay, 0.18);
+        assert_eq!(l.output("speakers").unwrap(), Output::default());
+        assert_eq!(l.session::<Vec<String>>().unwrap().unwrap(), ["a", "b"]);
+        assert_eq!(l.session::<u32>().unwrap(), None, "a session in an unknown form is ignored");
+        l.clear_history().unwrap();
+        assert!(l.recent(9).unwrap().is_empty());
+        assert_eq!(l.output("headset").unwrap().volume, 60.0, "outputs are settings, not history");
+    }
+}

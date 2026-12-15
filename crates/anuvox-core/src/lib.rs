@@ -6,6 +6,7 @@ pub mod config;
 pub mod engine;
 pub mod fit;
 pub mod lang;
+pub mod library;
 pub mod media;
 pub mod mix;
 pub mod prepare;

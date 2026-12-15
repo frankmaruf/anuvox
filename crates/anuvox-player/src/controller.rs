@@ -1,0 +1,807 @@
+//! The player: applies commands, follows mpv, and remembers everything worth remembering.
+
+use crate::{
+    control::{Chapter, Command, Mode, Output, Repeat, Sound, State, Status, Track, TrackKind},
+    dub::Voice,
+    queue::{self, Queue},
+    transport::{End, Event, Transport},
+};
+use anuvox_core::{
+    cache::Cache,
+    config::{DubConfig, PlayerConfig},
+    library::{self, Item, Library},
+    media,
+    prepare::Dub,
+};
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    sync::mpsc::{Receiver, TryRecvError},
+    time::{Duration, Instant},
+};
+
+const SAVE_EVERY: Duration = Duration::from_secs(5);
+const LOOK_AT_OUTPUT_EVERY: Duration = Duration::from_secs(1);
+/// After this many items in a row that cannot be played, something else is wrong.
+const MAX_FAILURES: usize = 3;
+/// "Previous" returns to the start of the item first when it has run this long.
+const RESTART_AFTER: f64 = 5.0;
+
+pub struct Settings {
+    pub player: PlayerConfig,
+    pub dub: DubConfig,
+    /// Show notices in mpv's own window.
+    pub show_notices: bool,
+    /// Play no dub sound, for tests.
+    pub silent: bool,
+}
+
+/// How the player finds out which output the system uses.
+pub type OutputProbe = Box<dyn FnMut() -> Option<String> + Send>;
+
+pub struct Controller {
+    mpv: Box<dyn Transport>,
+    library: Library,
+    cache: Cache,
+    settings: Settings,
+    probe: OutputProbe,
+    queue: Queue,
+    state: State,
+    /// The open item as it will be saved.
+    item: Option<Item>,
+    /// False until the tracks mpv chose by itself are known; later changes are the user's.
+    settled: bool,
+    voice: Option<Voice>,
+    /// Asked for before opening, for the next item only: a sound, or a dub by its number.
+    wanted_sound: Option<Sound>,
+    wanted_dub: Option<i64>,
+    original_level: f32,
+    output: library::Output,
+    failures: usize,
+    saved: Instant,
+    looked: Instant,
+    changed: bool,
+    /// Set when the last item has ended by itself.
+    finished: bool,
+}
+
+/// What is restored after closing.
+#[derive(Serialize, Deserialize)]
+struct Session {
+    queue: Queue,
+    mode: Mode,
+    output: String,
+}
+
+const OBSERVED: &[&str] = &[
+    "pause",
+    "speed",
+    "volume",
+    "mute",
+    "time-pos",
+    "duration",
+    "track-list",
+    "chapter-list",
+    "chapter",
+    "media-title",
+    "fullscreen",
+    "audio-delay",
+    "sub-delay",
+    "audio-device",
+    "audio-device-list",
+    "hwdec-current",
+    "paused-for-cache",
+];
+
+impl Controller {
+    pub fn new(mut mpv: Box<dyn Transport>, library: Library, cache: Cache, settings: Settings, probe: OutputProbe) -> Result<Controller> {
+        for p in OBSERVED {
+            mpv.observe(p)?;
+        }
+        let p = &settings.player;
+        mpv.set("alang", json!(p.audio_languages.join(",")))?;
+        mpv.set("slang", json!(p.subtitle_languages.join(",")))?;
+        mpv.set("hwdec", json!(if p.hardware_decoding { "auto-safe" } else { "no" }))?;
+        let now = Instant::now();
+        let mut c = Controller {
+            mpv,
+            library,
+            cache,
+            settings,
+            probe,
+            queue: Queue::default(),
+            state: State::default(),
+            item: None,
+            settled: false,
+            voice: None,
+            wanted_sound: None,
+            wanted_dub: None,
+            original_level: 1.0,
+            output: library::Output::default(),
+            failures: 0,
+            saved: now,
+            looked: now,
+            changed: true,
+            finished: false,
+        };
+        c.follow_output()?;
+        Ok(c)
+    }
+
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+
+    /// How loud the original is let through at this moment, 0.0 to 1.0.
+    pub fn original_level(&self) -> f32 {
+        self.original_level
+    }
+
+    /// Whether everything in the queue has been played.
+    pub fn finished(&self) -> bool {
+        self.finished
+    }
+
+    /// Plays this dub, by its number, for the next item that has it.
+    pub fn want_dub(&mut self, id: i64) {
+        self.wanted_dub = Some(id);
+    }
+
+    /// Starts the next item with this sound, whatever was chosen for it before.
+    pub fn want_sound(&mut self, sound: Sound) {
+        self.wanted_sound = Some(sound);
+    }
+
+    /// Brings back the queue of the last time. Says whether there was one.
+    pub fn restore(&mut self) -> Result<bool> {
+        let Some(s) = self.library.session::<Session>()? else { return Ok(false) };
+        if s.queue.current().is_none() {
+            return Ok(false);
+        }
+        (self.queue, self.state.mode) = (s.queue, s.mode);
+        if s.output != "auto" {
+            self.mpv.set("audio-device", json!(s.output)).ok(); // it may be unplugged
+        }
+        self.load()?;
+        Ok(true)
+    }
+
+    /// Lets a key in mpv's own window send a command.
+    pub fn bind(&mut self, key: &str, command: &Command) -> Result<()> {
+        let message = serde_json::to_string(&serde_json::to_string(command)?)?;
+        self.mpv.command(&["keybind", key, &format!("script-message anuvox {message}")])
+    }
+
+    /// Runs until the player is closed, or nothing is left to play if `until_end`.
+    pub fn run(&mut self, commands: &Receiver<Command>, until_end: bool, mut changed: impl FnMut(&State)) -> Result<()> {
+        loop {
+            let began = Instant::now();
+            loop {
+                match commands.try_recv() {
+                    Ok(Command::Quit) | Err(TryRecvError::Disconnected) => return self.quit(),
+                    Ok(c) => self.apply(c),
+                    Err(TryRecvError::Empty) => break,
+                }
+            }
+            let alive = self.tick();
+            // Also before ending, so that the reason for ending is seen.
+            if std::mem::take(&mut self.changed) {
+                changed(&self.state);
+            }
+            if !alive || (until_end && self.finished) {
+                return self.quit();
+            }
+            // The dub needs a close look at the clock; everything else does not.
+            let pause = if self.voice.is_some() && self.state.status == Status::Playing { 10 } else { 30 };
+            std::thread::sleep(Duration::from_millis(pause).saturating_sub(began.elapsed()));
+        }
+    }
+
+    fn quit(&mut self) -> Result<()> {
+        let saved = self.save();
+        self.voice = None;
+        self.mpv.close();
+        saved
+    }
+
+    fn notice(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        tracing::info!("{text}");
+        if self.settings.show_notices {
+            self.mpv.command(&["show-text", &text, "3000"]).ok();
+        }
+        let n = self.state.notice.as_ref().map_or(0, |n| n.0);
+        self.state.notice = Some((n + 1, text));
+        self.changed = true;
+    }
+
+    /// Carries out a command. A command that does not work is reported, never fatal.
+    pub fn apply(&mut self, command: Command) {
+        self.changed = true;
+        if let Err(e) = self.carry_out(command) {
+            self.notice(format!("{e:#}"));
+        }
+    }
+
+    fn carry_out(&mut self, command: Command) -> Result<()> {
+        use Command as C;
+        let open = self.item.is_some();
+        match command {
+            C::Open { items, add } => {
+                let found: Vec<String> = items.iter().flat_map(|i| queue::expand(i)).collect();
+                if found.is_empty() {
+                    bail!("nothing to play in {}", items.join(", "));
+                }
+                let idle = self.queue.current().is_none() || self.finished;
+                if add && !idle {
+                    self.queue.add(found);
+                } else {
+                    self.queue.replace(found);
+                    self.failures = 0;
+                    self.load()?;
+                }
+            }
+            C::Play if !open => self.load()?,
+            C::Play => self.mpv.set("pause", json!(false))?,
+            C::Pause => self.mpv.set("pause", json!(true))?,
+            C::TogglePause if !open => self.load()?,
+            C::TogglePause => self.toggle("pause")?,
+            C::Quit => self.mpv.command(&["quit"])?,
+            C::Seek { to } => self.mpv.command(&["seek", &to.max(0.0).to_string(), "absolute", "exact"])?,
+            C::Skip { by } => self.mpv.command(&["seek", &by.to_string(), "relative", "exact"])?,
+            C::Frame { back } => self.mpv.command(&[if back { "frame-back-step" } else { "frame-step" }])?,
+            C::Speed { to } => self.set_speed(to)?,
+            C::SpeedBy { by } => {
+                let now = self.number("speed")?;
+                self.set_speed(now + by)?;
+            }
+            C::Volume { to } => self.set_volume(to)?,
+            C::VolumeBy { by } => {
+                let now = self.number("volume")?;
+                self.set_volume(now + by)?;
+            }
+            C::ToggleMute => self.toggle("mute")?,
+            C::Audio { track } => {
+                self.mpv.set("aid", track_value(track))?;
+                self.choose_sound(Sound::Original)?;
+            }
+            C::NextAudio => self.next_audio()?,
+            C::AddAudio { file } => {
+                self.mpv.command(&["audio-add", &file, "select"])?;
+                self.choose_sound(Sound::Original)?;
+            }
+            C::Subtitle { track } => self.mpv.set("sid", track_value(track))?,
+            C::NextSubtitle => self.mpv.command(&["cycle", "sub"])?,
+            C::AddSubtitle { file } => self.mpv.command(&["sub-add", &file, "select"])?,
+            C::AudioDelay { to } => self.mpv.set("audio-delay", json!(to + self.output.delay))?,
+            C::SubtitleDelay { to } => self.mpv.set("sub-delay", json!(to))?,
+            C::SubtitleSize { to } => self.mpv.set("sub-scale", json!(to.clamp(0.2, 5.0)))?,
+            C::SubtitlePosition { to } => self.mpv.set("sub-pos", json!(to.clamp(0.0, 150.0)))?,
+            C::Sound { to } => self.choose_sound(to)?,
+            C::Mode { to } => self.set_mode(to),
+            C::NextMode => self.set_mode(match self.state.mode {
+                Mode::Dub => Mode::Mixed,
+                Mode::Mixed => Mode::Original,
+                Mode::Original => Mode::Dub,
+            }),
+            C::Chapter { to } => self.mpv.set("chapter", json!(to))?,
+            C::ChapterBy { by } => self.mpv.command(&["add", "chapter", &by.to_string()])?,
+            C::Next => {
+                if !self.advance(false)? {
+                    bail!("this is the last one");
+                }
+            }
+            C::Previous if self.state.position > RESTART_AFTER => self.mpv.command(&["seek", "0", "absolute"])?,
+            C::Previous => match self.queue.previous() {
+                Some(_) => self.load()?,
+                None => self.mpv.command(&["seek", "0", "absolute"])?,
+            },
+            C::PlayEntry { id } => {
+                self.queue.select(id).context("that item is no longer in the queue")?;
+                self.load()?;
+            }
+            C::RemoveEntry { id } => {
+                if self.queue.remove(id) {
+                    if self.queue.current().is_some() { self.load()? } else { self.stop()? }
+                }
+            }
+            C::MoveEntry { id, to } => self.queue.move_to(id, to),
+            C::Shuffle { on } => {
+                let seed = std::time::UNIX_EPOCH.elapsed().map_or(1, |t| t.as_nanos() as u64);
+                self.queue.shuffle(on, seed);
+            }
+            C::Repeat { mode } => self.queue.repeat = mode,
+            C::Output { name } => self.mpv.set("audio-device", json!(name))?,
+            C::OutputDelay { to } => {
+                let own = self.state.audio_delay;
+                self.output.delay = to;
+                self.state.output_delay = to;
+                self.mpv.set("audio-delay", json!(own + to))?;
+                self.library.save_output(&self.state.heard_on, &self.output)?;
+            }
+            C::ToggleFullscreen => self.toggle("fullscreen")?,
+            C::Screenshot { subtitles } => self.screenshot(subtitles)?,
+            C::HardwareDecoding { on } => self.mpv.set("hwdec", json!(if on { "auto-safe" } else { "no" }))?,
+            C::ClearHistory => self.library.clear_history()?,
+            C::Press { key } => self.mpv.command(&["keypress", &key])?,
+        }
+        self.show_queue();
+        Ok(())
+    }
+
+    // Relative changes start from what mpv has right now. The state follows a moment later, and
+    // two quick key presses would otherwise count as one.
+    fn number(&mut self, property: &str) -> Result<f64> {
+        self.mpv.get(property)?.as_f64().with_context(|| format!("mpv has no {property}"))
+    }
+
+    fn toggle(&mut self, property: &str) -> Result<()> {
+        let on = self.mpv.get(property)?.as_bool().unwrap_or(false);
+        self.mpv.set(property, json!(!on))
+    }
+
+    fn set_speed(&mut self, to: f64) -> Result<()> {
+        // Rounded, so that steps of 0.1 really come back to 1.0.
+        self.mpv.set("speed", json!((to.clamp(0.25, 4.0) * 100.0).round() / 100.0))
+    }
+
+    fn set_volume(&mut self, to: f64) -> Result<()> {
+        self.mpv.set("volume", json!(to.clamp(0.0, 200.0).round()))
+    }
+
+    fn set_mode(&mut self, mode: Mode) {
+        self.state.mode = mode;
+        if self.voice.is_some() {
+            self.notice(match mode {
+                Mode::Dub => "Dub",
+                Mode::Mixed => "Dub with the original",
+                Mode::Original => "Original",
+            });
+        }
+    }
+
+    /// Goes through the audio tracks and then the dubs.
+    fn next_audio(&mut self) -> Result<()> {
+        let tracks: Vec<i64> = self.state.tracks.iter().filter(|t| t.kind == TrackKind::Audio).map(|t| t.id).collect();
+        let all = tracks.len() + self.state.dubs.len();
+        if all == 0 {
+            bail!("this item has no sound");
+        }
+        let now = match &self.state.sound {
+            Sound::Dub(l) => self.state.dubs.iter().position(|d| d == l).map(|i| tracks.len() + i),
+            Sound::Original => tracks.iter().position(|id| *id == self.state.selected(TrackKind::Audio)),
+        };
+        let next = now.map_or(0, |i| (i + 1) % all);
+        match tracks.get(next) {
+            Some(id) => self.carry_out(Command::Audio { track: *id }),
+            None => self.choose_sound(Sound::Dub(self.state.dubs[next - tracks.len()].clone())),
+        }
+    }
+
+    fn choose_sound(&mut self, to: Sound) -> Result<()> {
+        self.use_sound(to.clone())?;
+        if let Some(i) = &mut self.item {
+            i.sound = Some(match to {
+                Sound::Original => "original".into(),
+                Sound::Dub(l) => l,
+            });
+        }
+        Ok(())
+    }
+
+    fn use_sound(&mut self, to: Sound) -> Result<()> {
+        self.voice = None;
+        if let Sound::Dub(lang) = &to {
+            let key = self.item.as_ref().context("nothing is open")?.key.clone();
+            let dubs = self.cache.dubs(&key)?;
+            let wanted = self.wanted_dub.take().and_then(|id| dubs.iter().position(|d| d.id == id));
+            let at = wanted.or_else(|| dubs.iter().position(|d| d.dub.target == *lang)).with_context(|| format!("there is no dub in '{lang}' yet"))?;
+            let dub: Dub = dubs.into_iter().nth(at).context("dub")?.dub;
+            let voice = Voice::load(dub, self.cache.clips().into(), &self.settings.dub, self.voice_output(), self.settings.silent);
+            {
+                let (mut clock, now) = (voice.clock.lock().unwrap_or_else(|e| e.into_inner()), Instant::now());
+                clock.set_speed(self.state.speed, now);
+                clock.update(self.state.position, now);
+                clock.set_paused(self.state.status == Status::Paused, now);
+            }
+            self.voice = Some(voice);
+            if self.state.mode == Mode::Original {
+                self.state.mode = Mode::Dub;
+            }
+        }
+        self.state.sound = to;
+        self.changed = true;
+        Ok(())
+    }
+
+    /// The output for the dub: the same device mpv uses, without mpv's prefix.
+    fn voice_output(&self) -> Option<String> {
+        let name = &self.state.output;
+        (name != "auto").then(|| name.split_once('/').map_or(name.as_str(), |(_, n)| n).to_string())
+    }
+
+    /// Opens the current queue entry, where it was left.
+    fn load(&mut self) -> Result<()> {
+        self.leave();
+        self.finished = false;
+        let Some(entry) = self.queue.current().cloned() else { return self.stop() };
+        let known = if queue::is_address(&entry.source) { Ok(format!("url:{}", entry.source)) } else { media::identity(Path::new(&entry.source)) };
+        let key = match known {
+            Ok(k) => k,
+            Err(_) => return self.failed("the file is missing or cannot be read"),
+        };
+        let p = &self.settings.player;
+        let mut item = if p.remember { self.library.item(&key)? } else { None }.unwrap_or_default();
+        (item.key, item.source, item.title) = (key, entry.source.clone(), entry.title.clone());
+        let start = if p.resume { item.resume_at() } else { None };
+        item.position = start.unwrap_or(0.0);
+        self.mpv.set("start", json!(start.map_or("none".into(), |s| format!("{s:.3}"))))?;
+        self.mpv.set("aid", item.audio.map_or(json!("auto"), track_value))?;
+        self.mpv.set("sid", item.subtitle.map_or(json!("auto"), track_value))?;
+        self.mpv.set("audio-delay", json!(item.audio_delay + self.output.delay))?;
+        self.mpv.set("sub-delay", json!(item.subtitle_delay))?;
+        if p.remember_speed && item.speed > 0.0 {
+            self.mpv.set("speed", json!(item.speed))?;
+        }
+        self.mpv.set("pause", json!(false))?;
+        let s = &mut self.state;
+        (s.status, s.title, s.position, s.duration) = (Status::Loading, entry.title, item.position, 0.0);
+        (s.audio_delay, s.subtitle_delay) = (item.audio_delay, item.subtitle_delay);
+        self.item = Some(item);
+        self.settled = false;
+        self.show_queue();
+        self.mpv.command(&["loadfile", &entry.source, "replace"])
+    }
+
+    /// Closes the open item, after saving where it was.
+    fn leave(&mut self) {
+        if let Err(e) = self.save() {
+            tracing::warn!("could not save: {e:#}");
+        }
+        self.item = None;
+        self.voice = None;
+        self.set_original(1.0);
+        let s = &mut self.state;
+        (s.tracks, s.chapters, s.chapter, s.dubs, s.sound) = (vec![], vec![], None, vec![], Sound::Original);
+    }
+
+    fn stop(&mut self) -> Result<()> {
+        self.leave();
+        (self.state.status, self.state.position, self.state.duration) = (Status::Idle, 0.0, 0.0);
+        self.state.title.clear();
+        self.show_queue();
+        self.mpv.command(&["stop"])
+    }
+
+    /// Goes to the next item. Returns false when there is none.
+    fn advance(&mut self, ended: bool) -> Result<bool> {
+        if self.queue.next(ended).is_none() {
+            let more = self.queue.current().filter(|_| self.settings.player.continue_folder && !self.queue.shuffled()).and_then(|e| queue::next_in_folder(&e.source));
+            let Some(next) = more else { return Ok(false) };
+            self.queue.add(vec![next]);
+            self.queue.next(false);
+        }
+        self.load()?;
+        Ok(true)
+    }
+
+    fn failed(&mut self, why: &str) -> Result<()> {
+        let title = self.queue.current().map(|e| e.title.clone()).unwrap_or_default();
+        self.item = None; // nothing was seen of it, so nothing is saved
+        self.failures += 1;
+        self.notice(format!("Cannot play {title}: {why}"));
+        let more = self.failures < MAX_FAILURES && self.queue.entries().len() > 1 && self.queue.repeat != Repeat::One;
+        if !(more && self.queue.next(false).is_some()) {
+            self.finished = true;
+            return self.stop();
+        }
+        self.load()
+    }
+
+    fn screenshot(&mut self, subtitles: bool) -> Result<()> {
+        if self.item.is_none() {
+            bail!("nothing is open");
+        }
+        let folder = self.settings.player.screenshot_folder()?;
+        std::fs::create_dir_all(&folder).with_context(|| format!("cannot write to {}", folder.display()))?;
+        let t = self.state.position as u64;
+        let name: String = self.state.title.chars().map(|c| if c.is_alphanumeric() || " -_.()".contains(c) { c } else { '_' }).take(80).collect();
+        let stem = format!("{name} {:02}-{:02}-{:02}", t / 3600, t / 60 % 60, t % 60);
+        let file = |n: u32| folder.join(if n == 0 { format!("{stem}.png") } else { format!("{stem} ({n}).png") });
+        let path: PathBuf = (0..).map(file).find(|p| !p.exists()).context("no free file name")?;
+        self.mpv.command(&["screenshot-to-file", &path.to_string_lossy(), if subtitles { "subtitles" } else { "video" }])?;
+        self.notice(format!("Saved {}", path.display()));
+        Ok(())
+    }
+
+    fn show_queue(&mut self) {
+        let s = &mut self.state;
+        s.queue = self.queue.entries().to_vec();
+        s.current = self.queue.current().map(|e| e.id);
+        (s.shuffle, s.repeat) = (self.queue.shuffled(), self.queue.repeat);
+        self.changed = true;
+    }
+
+    /// Writes down where everything is.
+    fn save(&mut self) -> Result<()> {
+        self.saved = Instant::now();
+        if !self.settings.player.remember {
+            return Ok(());
+        }
+        if let Some(i) = self.item.as_mut().filter(|_| self.settled) {
+            (i.position, i.duration, i.speed) = (self.state.position, self.state.duration, self.state.speed);
+            self.library.save_item(i)?;
+        }
+        if self.queue.current().is_some() {
+            self.library.save_session(&Session { queue: self.queue.clone(), mode: self.state.mode, output: self.state.output.clone() })?;
+        }
+        Ok(())
+    }
+
+    /// Follows the sound to another output, with that output's own volume and delay.
+    fn follow_output(&mut self) -> Result<()> {
+        self.looked = Instant::now();
+        let name = if self.state.output == "auto" { (self.probe)().unwrap_or_else(|| "system".into()) } else { self.state.output.clone() };
+        if name == self.state.heard_on {
+            return Ok(());
+        }
+        self.output = self.library.output(&name)?;
+        self.state.heard_on = name;
+        self.state.output_delay = self.output.delay;
+        self.mpv.set("volume", json!(self.output.volume))?;
+        self.mpv.set("audio-delay", json!(self.state.audio_delay + self.output.delay))?;
+        self.state.volume = self.output.volume;
+        self.changed = true;
+        Ok(())
+    }
+
+    fn set_original(&mut self, level: f32) {
+        let same = (level - self.original_level).abs() < 0.02 && (level < 1.0 || self.original_level >= 1.0);
+        if !same && self.mpv.set("volume-gain", json!(20.0 * f64::from(level.max(1e-3)).log10())).is_ok() {
+            self.original_level = level;
+        }
+    }
+
+    /// Takes in what happened since the last time. Returns false when mpv is gone.
+    pub fn tick(&mut self) -> bool {
+        while let Some(event) = self.mpv.next_event() {
+            if event == Event::Closed {
+                return false;
+            }
+            if let Err(e) = self.handle(event) {
+                self.notice(format!("{e:#}"));
+            }
+        }
+        self.follow_dub();
+        let due = if self.looked.elapsed() >= LOOK_AT_OUTPUT_EVERY { self.follow_output() } else { Ok(()) };
+        let saved = if self.saved.elapsed() >= SAVE_EVERY { self.save() } else { Ok(()) };
+        for e in [due, saved].into_iter().filter_map(Result::err) {
+            tracing::warn!("{e:#}");
+        }
+        true
+    }
+
+    fn follow_dub(&mut self) {
+        let (mode, volume, muted) = (self.state.mode, self.state.volume, self.state.muted);
+        let Some(voice) = &mut self.voice else { return };
+        if self.state.status == Status::Playing && voice.needs_clock(mode) {
+            // The sound position, not the picture's: the dub must match what is heard.
+            if let Some(at) = self.mpv.get("audio-pts").ok().and_then(|v| v.as_f64()) {
+                voice.clock.lock().unwrap_or_else(|e| e.into_inner()).update(at, Instant::now());
+            }
+        }
+        match voice.tick(mode, volume, muted) {
+            Ok(level) => self.set_original(level),
+            Err(e) => {
+                self.voice = None;
+                self.state.sound = Sound::Original;
+                self.set_original(1.0);
+                self.notice(format!("The dub cannot be played: {e:#}"));
+            }
+        }
+    }
+
+    fn handle(&mut self, event: Event) -> Result<()> {
+        match event {
+            Event::Property(name, value) => self.property(&name, &value)?,
+            Event::Loaded => {
+                let Some(item) = &self.item else { return Ok(()) };
+                let mut dubs: Vec<String> = Vec::new();
+                let stored = self.cache.dubs(&item.key)?;
+                for d in &stored {
+                    if !dubs.contains(&d.dub.target) {
+                        dubs.push(d.dub.target.clone());
+                    }
+                }
+                let wanted = self.wanted_dub.and_then(|id| stored.iter().find(|d| d.id == id)).map(|d| d.dub.target.clone());
+                let wanted = wanted.map(Sound::Dub).or(self.wanted_sound.take());
+                let sound = wanted.unwrap_or_else(|| first_sound(item.sound.as_deref(), &dubs, &self.settings.player.dub_language));
+                self.state.dubs = dubs;
+                self.use_sound(sound)?;
+            }
+            Event::Running => {
+                self.failures = 0;
+                if !self.settled {
+                    self.settled = true;
+                    self.library_note()?;
+                }
+                if self.state.status == Status::Loading {
+                    self.state.status = if self.mpv.get("pause")?.as_bool() == Some(true) { Status::Paused } else { Status::Playing };
+                }
+            }
+            Event::Seeking => {
+                if let Some(v) = &self.voice {
+                    v.clock.lock().unwrap_or_else(|e| e.into_inner()).invalidate();
+                }
+            }
+            Event::Ended { reason: End::Finished, .. } => {
+                self.state.position = self.state.duration;
+                if !self.advance(true)? {
+                    self.finished = true;
+                    self.stop()?;
+                }
+            }
+            Event::Ended { reason: End::Failed, error } => self.failed(&error.unwrap_or_else(|| "unknown reason".into()))?,
+            Event::Message(args) if args.first().is_some_and(|a| a == "anuvox") => {
+                let command = serde_json::from_str(args.get(1).map_or("", String::as_str)).context("a key sends an unknown command")?;
+                self.apply(command);
+            }
+            Event::Ended { .. } | Event::Message(_) | Event::Closed => {}
+        }
+        self.changed = true;
+        Ok(())
+    }
+
+    /// Tells the user when an item goes on somewhere in the middle.
+    fn library_note(&mut self) -> Result<()> {
+        let at = self.item.as_ref().map_or(0.0, |i| i.position) as u64;
+        if at > 0 {
+            self.notice(format!("Continuing at {}:{:02}", at / 60, at % 60));
+        }
+        Ok(())
+    }
+
+    fn property(&mut self, name: &str, v: &Value) -> Result<()> {
+        let s = &mut self.state;
+        let number = v.as_f64();
+        let now = Instant::now();
+        // Values that arrive while nothing is open describe nothing.
+        let open = self.item.is_some();
+        match (name, number) {
+            ("time-pos", Some(t)) if open => {
+                s.position = t;
+                if let Some(voice) = self.voice.as_ref().filter(|_| s.status == Status::Paused) {
+                    voice.clock.lock().unwrap_or_else(|e| e.into_inner()).update(t, now);
+                }
+            }
+            ("duration", Some(d)) if open => s.duration = d,
+            ("speed", Some(x)) => {
+                s.speed = x;
+                if let Some(voice) = &self.voice {
+                    voice.clock.lock().unwrap_or_else(|e| e.into_inner()).set_speed(x, now);
+                    if (x - 1.0).abs() > 1e-3 {
+                        self.notice("The dub is silent until the speed is 1.0x again");
+                    }
+                }
+            }
+            ("volume", Some(x)) => {
+                s.volume = x;
+                if (x - self.output.volume).abs() > 0.01 {
+                    self.output.volume = x;
+                    self.library.save_output(&self.state.heard_on, &self.output)?;
+                }
+            }
+            ("audio-delay", Some(x)) => {
+                s.audio_delay = x - self.output.delay;
+                if let Some(i) = self.item.as_mut().filter(|_| self.settled) {
+                    i.audio_delay = s.audio_delay;
+                }
+            }
+            ("sub-delay", Some(x)) => {
+                s.subtitle_delay = x;
+                if let Some(i) = self.item.as_mut().filter(|_| self.settled) {
+                    i.subtitle_delay = x;
+                }
+            }
+            ("chapter", n) => s.chapter = n.filter(|n| *n >= 0.0).map(|n| n as usize),
+            ("pause", _) => {
+                let paused = v.as_bool().unwrap_or(false);
+                if matches!(s.status, Status::Playing | Status::Paused) {
+                    s.status = if paused { Status::Paused } else { Status::Playing };
+                }
+                if let Some(voice) = &self.voice {
+                    voice.clock.lock().unwrap_or_else(|e| e.into_inner()).set_paused(paused, now);
+                }
+                if paused {
+                    self.save()?;
+                }
+            }
+            ("mute", _) => s.muted = v.as_bool().unwrap_or(false),
+            ("fullscreen", _) => s.fullscreen = v.as_bool().unwrap_or(false),
+            ("paused-for-cache", _) => s.buffering = v.as_bool().unwrap_or(false),
+            ("hwdec-current", _) => s.hardware_decoder = v.as_str().filter(|d| *d != "no").unwrap_or_default().into(),
+            ("media-title", _) => {
+                // For addresses the title comes from the site. File names are fine as they are.
+                if let Some((i, title)) = self.item.as_mut().filter(|i| queue::is_address(&i.source)).zip(v.as_str()) {
+                    (i.title, s.title) = (title.into(), title.into());
+                }
+            }
+            ("chapter-list", _) => {
+                let chapter = |(n, c): (usize, &Value)| Chapter {
+                    title: c["title"].as_str().map_or_else(|| format!("Chapter {}", n + 1), Into::into),
+                    start: c["time"].as_f64().unwrap_or(0.0),
+                };
+                s.chapters = v.as_array().into_iter().flatten().enumerate().map(chapter).collect();
+            }
+            ("track-list", _) => {
+                let before = (s.selected(TrackKind::Audio), s.selected(TrackKind::Subtitle));
+                s.tracks = v.as_array().into_iter().flatten().filter_map(track).collect();
+                let after = (s.selected(TrackKind::Audio), s.selected(TrackKind::Subtitle));
+                if let Some(i) = self.item.as_mut().filter(|_| self.settled && !self.state.tracks.is_empty()) {
+                    if before.0 != after.0 {
+                        i.audio = Some(after.0);
+                    }
+                    if before.1 != after.1 {
+                        i.subtitle = Some(after.1);
+                    }
+                }
+            }
+            ("audio-device", _) => {
+                let name = v.as_str().unwrap_or("auto");
+                if name != s.output {
+                    s.output = name.into();
+                    let device = self.voice_output();
+                    if let Some(voice) = &mut self.voice {
+                        voice.use_device(device);
+                    }
+                    self.follow_output()?;
+                }
+            }
+            ("audio-device-list", _) => {
+                let output = |d: &Value| Some(Output { name: d["name"].as_str()?.into(), description: d["description"].as_str()?.into() });
+                s.outputs = v.as_array().into_iter().flatten().filter_map(output).collect();
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// mpv names "no track" with a word.
+fn track_value(id: i64) -> Value {
+    if id == 0 { json!("no") } else { json!(id) }
+}
+
+fn track(t: &Value) -> Option<Track> {
+    let kind = match t["type"].as_str()? {
+        "video" => TrackKind::Video,
+        "audio" => TrackKind::Audio,
+        "sub" => TrackKind::Subtitle,
+        _ => return None,
+    };
+    let text = |k: &str| t[k].as_str().map(Into::into);
+    Some(Track {
+        kind,
+        id: t["id"].as_i64()?,
+        title: text("title"),
+        language: text("lang"),
+        codec: text("codec"),
+        channels: text("demux-channels"),
+        external: t["external"].as_bool().unwrap_or(false),
+        selected: t["selected"].as_bool().unwrap_or(false),
+    })
+}
+
+/// Which sound an item starts with. Making a dub counts as wanting to hear it, unless the
+/// user has since switched back to the original.
+fn first_sound(remembered: Option<&str>, dubs: &[String], preferred: &str) -> Sound {
+    let has = |l: &str| dubs.iter().any(|d| d == l);
+    match remembered {
+        Some("original") => Sound::Original,
+        Some(l) if has(l) => Sound::Dub(l.into()),
+        _ if has(preferred) => Sound::Dub(preferred.into()),
+        _ => dubs.first().cloned().map_or(Sound::Original, Sound::Dub),
+    }
+}

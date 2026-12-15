@@ -7,7 +7,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::Instant,
 };
@@ -83,7 +83,25 @@ impl Follower {
     }
 }
 
-pub fn open(track: &Arc<Track>, clock: &Arc<Mutex<Clock>>, device: Option<&str>, failed: &Arc<AtomicBool>) -> Result<cpal::Stream> {
+/// A loudness shared with the audio thread.
+#[derive(Default)]
+pub struct Gain(AtomicU32);
+
+impl Gain {
+    pub fn set(&self, v: f32) {
+        self.0.store(v.to_bits(), Ordering::Relaxed);
+    }
+    fn get(&self) -> f32 {
+        f32::from_bits(self.0.load(Ordering::Relaxed))
+    }
+}
+
+/// Name of the output the system currently uses, to recognize a headset that was plugged in.
+pub fn system_output() -> Option<String> {
+    cpal::default_host().default_output_device()?.id().ok().map(|i| i.to_string())
+}
+
+pub fn open(track: &Arc<Track>, clock: &Arc<Mutex<Clock>>, gain: &Arc<Gain>, device: Option<&str>, failed: &Arc<AtomicBool>) -> Result<cpal::Stream> {
     let host = cpal::default_host();
     let device = match device {
         None => host.default_output_device().context("no audio output found")?,
@@ -97,7 +115,8 @@ pub fn open(track: &Arc<Track>, clock: &Arc<Mutex<Clock>>, device: Option<&str>,
     let buffer_size = cpal::BufferSize::Fixed(supported.sample_rate() / BUFFERS_PER_SECOND);
     let config = cpal::StreamConfig { channels: supported.channels(), sample_rate: supported.sample_rate(), buffer_size };
     let (channels, rate) = (usize::from(config.channels), f64::from(config.sample_rate));
-    let (track, clock, failed) = (track.clone(), clock.clone(), failed.clone());
+    let (track, clock, gain, failed) = (track.clone(), clock.clone(), gain.clone(), failed.clone());
+    let mut level = 0.0;
     let mut follower = Follower::default();
     let stream = device.build_output_stream(
         config,
@@ -106,9 +125,13 @@ pub fn open(track: &Arc<Track>, clock: &Arc<Mutex<Clock>>, device: Option<&str>,
             let heard = Instant::now() + ts.playback.duration_since(ts.callback);
             let at = clock.lock().unwrap_or_else(|e| e.into_inner()).dub_time(heard);
             let start = follower.start(at, &track);
+            let (from, to, frames) = (level, gain.get(), (data.len() / channels).max(1));
             for (i, frame) in data.chunks_mut(channels).enumerate() {
-                frame.fill(start.map_or(0.0, |s| track.sample(s + i as f64 / rate)));
+                // A change of volume is spread over the buffer, so it makes no click.
+                let g = from + (to - from) * (i + 1) as f32 / frames as f32;
+                frame.fill(start.map_or(0.0, |s| anuvox_core::mix::amplify(track.sample(s + i as f64 / rate), g)));
             }
+            level = to;
             follower.advance((data.len() / channels) as f64 / rate);
         },
         move |e| {

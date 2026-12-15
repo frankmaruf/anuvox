@@ -23,6 +23,11 @@ const MIGRATIONS: &[&str] = &[
     "DROP TABLE dub;
      CREATE TABLE dub (id INTEGER PRIMARY KEY, media TEXT NOT NULL, target TEXT NOT NULL, made_with TEXT NOT NULL,
         made INTEGER NOT NULL, data TEXT NOT NULL, UNIQUE (media, target, made_with));",
+    // From here on, migrations only add: nothing a user has is dropped again.
+    "CREATE TABLE item (key TEXT PRIMARY KEY, source TEXT NOT NULL, title TEXT NOT NULL, position REAL NOT NULL, duration REAL NOT NULL,
+        speed REAL NOT NULL, audio INTEGER, subtitle INTEGER, audio_delay REAL NOT NULL, subtitle_delay REAL NOT NULL, sound TEXT, seen REAL NOT NULL);
+     CREATE TABLE output (name TEXT PRIMARY KEY, volume REAL NOT NULL, delay REAL NOT NULL);
+     CREATE TABLE player_session (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);",
 ];
 
 pub struct Cache {
@@ -54,28 +59,33 @@ pub fn key(parts: &[&str]) -> String {
     h.finalize().to_hex()[..32].to_string()
 }
 
-impl Cache {
-    pub fn open(database: &Path, clips: &Path) -> Result<Cache> {
-        if let Some(dir) = database.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        Self::with(Connection::open(database)?, clips)
+/// Opens the database, bringing an older one up to date.
+pub(crate) fn database(path: &Path) -> Result<Connection> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
     }
+    migrate(Connection::open(path)?)
+}
 
-    fn with(mut db: Connection, clips: &Path) -> Result<Cache> {
-        db.pragma_update(None, "journal_mode", "WAL")?;
-        db.busy_timeout(std::time::Duration::from_secs(10))?;
-        let have: usize = db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? as usize;
-        if have > MIGRATIONS.len() {
-            bail!("the Anuvox database was written by a newer version");
-        }
-        for (i, sql) in MIGRATIONS.iter().enumerate().skip(have) {
-            let tx = db.transaction()?;
-            tx.execute_batch(sql)?;
-            tx.pragma_update(None, "user_version", i as i64 + 1)?;
-            tx.commit()?;
-        }
-        Ok(Cache { db, clips: clips.into() })
+fn migrate(mut db: Connection) -> Result<Connection> {
+    db.pragma_update(None, "journal_mode", "WAL")?;
+    db.busy_timeout(std::time::Duration::from_secs(10))?;
+    let have: usize = db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? as usize;
+    if have > MIGRATIONS.len() {
+        bail!("the Anuvox database was written by a newer version");
+    }
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(have) {
+        let tx = db.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", i as i64 + 1)?;
+        tx.commit()?;
+    }
+    Ok(db)
+}
+
+impl Cache {
+    pub fn open(path: &Path, clips: &Path) -> Result<Cache> {
+        Ok(Cache { db: database(path)?, clips: clips.into() })
     }
 
     pub fn transcript(&self, key: &str) -> Result<Option<(String, Vec<Line>)>> {
@@ -150,7 +160,7 @@ mod tests {
     use super::*;
 
     fn cache() -> Cache {
-        Cache::with(Connection::open_in_memory().unwrap(), Path::new("/clips")).unwrap()
+        Cache { db: migrate(Connection::open_in_memory().unwrap()).unwrap(), clips: "/clips".into() }
     }
 
     #[test]

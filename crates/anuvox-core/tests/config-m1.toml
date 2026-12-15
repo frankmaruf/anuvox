@@ -1,0 +1,44 @@
+schema = 1
+
+[asr]
+whisper_cli = "whisper-cli"
+vad_tool = "whisper-vad-speech-segments"
+model = "whisper/ggml-large-v3-turbo-q5_0.bin"
+vad_model = "whisper/ggml-silero-v6.2.0.bin"
+gpu = true
+
+[translation]
+model = "sonnet"
+effort = "low"
+profile = "work"
+
+[[claude_profiles]]
+name = "work"
+config_dir = "/somewhere"
+
+[omnivoice]
+program = "/somewhere"
+model = "tts/omnivoice-gguf/omnivoice-base-Q8_0.gguf"
+codec = "tts/omnivoice-gguf/omnivoice-tokenizer-Q8_0.gguf"
+device = ""
+steps = 16
+
+[voices.bn]
+engine = "omnivoice"
+voice = "female, young adult, moderate pitch"
+seed = 42
+
+[voices.en]
+engine = "omnivoice"
+voice = "female, young adult, moderate pitch"
+seed = 42
+
+[voices.hi]
+engine = "omnivoice"
+voice = "female, young adult, moderate pitch"
+seed = 42
+
+[dub]
+max_rate = 1.25
+duck_level = 0.15
+offset_ms = 0

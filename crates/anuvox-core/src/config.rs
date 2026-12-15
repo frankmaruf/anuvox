@@ -39,6 +39,10 @@ pub struct Config {
     /// Voice per target language code.
     pub voices: BTreeMap<String, Voice>,
     pub dub: DubConfig,
+    pub player: PlayerConfig,
+    /// Keys and the commands they send, as described in the README. They are added to mpv's.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub shortcuts: BTreeMap<String, toml::Value>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -115,8 +119,58 @@ pub struct DubConfig {
     pub max_rate: f64,
     /// Loudness of the original while a dubbed line speaks, 0.0 to 1.0.
     pub duck_level: f32,
-    /// Plays the dub earlier (negative) or later, for outputs with their own delay.
+    /// Loudness of the original in "mixed" mode, where its voices stay audible.
+    pub mixed_level: f32,
+    /// Plays the dub earlier (negative) or later than the original.
     pub offset_ms: i32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PlayerConfig {
+    /// Preferred languages, best first, as codes such as "ja" or "en".
+    pub audio_languages: Vec<String>,
+    pub subtitle_languages: Vec<String>,
+    /// Continue where an item was left.
+    pub resume: bool,
+    /// Keep a history at all.
+    pub remember: bool,
+    /// Give each item its own playback speed.
+    pub remember_speed: bool,
+    /// Go on with the next file of the same folder, for series.
+    pub continue_folder: bool,
+    pub hardware_decoding: bool,
+    /// Language to dub into whenever a finished dub exists and nothing else was chosen.
+    /// Empty: the newest dub.
+    pub dub_language: String,
+    /// Folder for screenshots; empty uses the system's pictures folder.
+    pub screenshots: PathBuf,
+}
+
+impl PlayerConfig {
+    pub fn screenshot_folder(&self) -> Result<PathBuf> {
+        if !self.screenshots.as_os_str().is_empty() {
+            return Ok(self.screenshots.clone());
+        }
+        let dirs = directories::UserDirs::new().context("no home directory")?;
+        Ok(dirs.picture_dir().map_or_else(|| dirs.home_dir().join("Pictures"), Into::into).join("Anuvox"))
+    }
+}
+
+impl Default for PlayerConfig {
+    fn default() -> Self {
+        PlayerConfig {
+            audio_languages: vec![],
+            subtitle_languages: vec![],
+            resume: true,
+            remember: true,
+            remember_speed: false,
+            continue_folder: true,
+            hardware_decoding: true,
+            dub_language: String::new(),
+            screenshots: PathBuf::new(),
+        }
+    }
 }
 
 impl Default for Config {
@@ -132,6 +186,8 @@ impl Default for Config {
             voice_engines: BTreeMap::new(),
             voices: crate::lang::TARGETS.iter().map(|l| (l.code.to_string(), voice(female))).collect(),
             dub: DubConfig::default(),
+            player: PlayerConfig::default(),
+            shortcuts: BTreeMap::new(),
         }
     }
 }
@@ -168,7 +224,7 @@ impl Default for OmniVoiceConfig {
 
 impl Default for DubConfig {
     fn default() -> Self {
-        DubConfig { max_rate: 1.25, duck_level: 0.15, offset_ms: 0 }
+        DubConfig { max_rate: 1.25, duck_level: 0.15, mixed_level: 0.45, offset_ms: 0 }
     }
 }
 
@@ -195,8 +251,8 @@ impl Config {
         if !(1.0..=2.0).contains(&c.dub.max_rate) {
             bail!("dub.max_rate must be between 1.0 and 2.0");
         }
-        if !(0.0..=1.0).contains(&c.dub.duck_level) {
-            bail!("dub.duck_level must be between 0.0 and 1.0");
+        if ![c.dub.duck_level, c.dub.mixed_level].iter().all(|l| (0.0..=1.0).contains(l)) {
+            bail!("dub.duck_level and dub.mixed_level must be between 0.0 and 1.0");
         }
         Ok(c)
     }
@@ -260,6 +316,12 @@ mod tests {
             Config::parse("[voice_engines.next]\nprogram = \"next-tts\"\nargs = [\"--lang\", \"{lang}\", \"{voice}\"]\n[voices.bn]\nengine = \"next\"\nvoice = \"ria\"").unwrap();
         assert_eq!(c.voice_engines["next"].args.len(), 3);
         assert_eq!(c.voices["bn"].engine, "next");
+    }
+
+    #[test]
+    fn settings_from_m1_still_open() {
+        let c = Config::parse(include_str!("../tests/config-m1.toml")).unwrap();
+        assert_eq!((c.translation.profile.as_str(), c.voices.len(), c.player.resume), ("work", 3, true));
     }
 
     #[test]

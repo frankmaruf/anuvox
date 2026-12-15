@@ -191,6 +191,12 @@ pub async fn prepare(media: &Media, cache: &mut Cache, engines: Engines<'_>, opt
 }
 
 async fn transcribe(media: &Media, cache: &Cache, asr: &dyn Asr, source: Option<&str>, report: Report<'_>) -> Result<(String, String, Vec<Line>)> {
+    if media.audio_tracks == 0 {
+        bail!("{} has no sound, so there is nothing to dub", media.path.display());
+    }
+    if media.seconds <= 0.0 {
+        bail!("{} has no known length, so it cannot be prepared", media.path.display());
+    }
     let id = key(&[&media.id, &asr.id(), TIMING_VERSION, source.unwrap_or("auto")]);
     if let Some((lang, lines)) = cache.transcript(&id)? {
         report("Transcript (from cache)", lines.len(), lines.len());
@@ -470,7 +476,8 @@ mod tests {
     /// A 30 second file made by ffmpeg, so no film material is needed in the repository.
     fn setup() -> Setup {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("film: one.mkv");
+        // On Unix a name may look like a protocol; Windows does not allow the colon.
+        let file = dir.path().join(if cfg!(windows) { "film one.mkv" } else { "film: one.mkv" });
         let ok = Command::new("ffmpeg")
             .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=f=300:d=30", "-f", "lavfi", "-i", "color=s=64x64:r=5:d=30", "-map", "1", "-map", "0", "-c:a", "flac"])
             .arg(format!("file:{}", file.display()))
@@ -542,6 +549,16 @@ mod tests {
         let engines = Engines { asr: &asr("ja"), translator: &mut translator(8, 4), tts: &Miscounts };
         assert!(prepare(&s.media, &mut s.cache, engines, &opts, &mut |_, _, _| {}).await.is_err());
         assert!(!s.cache.clips().join(Cache::clip_name(&key(&["miscounts", "bn", "00000001"]))).exists());
+    }
+
+    #[tokio::test]
+    async fn a_silent_film_opens_but_cannot_be_dubbed() {
+        let mut s = setup();
+        let file = s._dir.path().join("silent.mkv");
+        media::run(Command::new("ffmpeg").args(["-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=s=64x64:r=5:d=2"]).arg(&file)).unwrap();
+        s.media = Media::open(&file).unwrap();
+        let e = go(&mut s, &asr("ja"), &mut translator(8, 4), &FakeTts::default()).await.unwrap_err();
+        assert!(e.to_string().contains("no sound"), "{e}");
     }
 
     #[tokio::test]

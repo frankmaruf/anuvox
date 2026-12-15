@@ -11,12 +11,13 @@ cat > "$W/script.lua" <<'LUA'
 mp.add_timeout(12, function() mp.commandv("seek", "31.4", "absolute", "exact") end)
 mp.add_timeout(20, function() mp.set_property_bool("pause", true) end)
 mp.add_timeout(22, function() mp.set_property_bool("pause", false) end)
+mp.add_timeout(26.3, function() mp.set_property_number("volume", 50) end)
 mp.add_timeout(30, function() mp.command("quit") end)
 LUA
 MOD=$(pactl load-module module-null-sink sink_name=$SINK)
 trap 'kill ${REC:-} 2>/dev/null || true; pactl unload-module "$MOD"; rm -rf "$W"' EXIT
 parecord -d $SINK.monitor --rate=48000 --channels=1 --file-format=wav "$W/rec.wav" & REC=$!
-"$BIN" "$W/test.mkv" "$W" $SINK --no-config --vo=null --force-window=no --really-quiet --script="$W/script.lua"
+"$BIN" "$W/test.mkv" "$W" $SINK --vo=null --force-window=no --really-quiet --script="$W/script.lua"
 sleep 0.3; kill $REC; wait $REC 2>/dev/null || true
 "$PYTHON" - "$W/rec.wav" <<'PY'
 import sys, numpy as np
@@ -28,11 +29,22 @@ def env(f0, bw):
 def onsets(e, gap, level):
     t = np.flatnonzero(e > level * np.percentile(e, 99.7)) / 1000; return [a for i, a in enumerate(t) if i == 0 or a - t[i - 1] > gap]
 # Beeps under a dubbed line are ducked to 15 %, so they need a low threshold.
-o, d, tone = onsets(env(1000, 250), .3, .07), onsets(env(3000, 250), .3, .4), env(500, 60); ref = np.median(tone[tone > 0.3 * tone.max()])
+o, d, tone = onsets(env(1000, 250), .3, .07), onsets(env(3000, 250), .3, .05), env(500, 60); voice = env(3000, 250); ref = np.median(tone[(tone > 0.5 * tone.max())])
 off = [1000 * (t - min(o, key=lambda b: abs(b - t))) for t in d]
 print(f"dub lines heard: {len(d)}; offset ms per line:", " ".join(f"{t:.1f}s:{v:+.0f}" for t, v in zip(d, off)))
 for name, at in (("line start", 0), ("+100 ms", .1), ("+300 ms", .3)):
     print(f"original level at {name:10s}:", " ".join(f"{tone[min(len(tone)-1, int((t + at) * 1000))] / ref:.2f}" for t in d))
-# A seek or pause in the middle of a line legitimately cuts it; those are not line starts.
-bad = [v for v in off if abs(v) > 40]; sys.exit(f"{len(bad)} lines off by more than 40 ms" if len(bad) > 2 or len(d) < 6 else 0)
+# The script seeks at 12 s, pauses from 20 to 22 s in the middle of a line, and halves the volume at 26.3 s.
+mid = lambda t: voice[int((t + .15) * 1000)]
+late = [t for t in d if t > 26.4]; before = [t for t in d if 13 < t < 19]
+resumed = [t for t in d if 21.5 < t < 22.6]
+ratio = mid(late[0]) / mid(before[0]) if late and before else 0
+print(f"dub at volume 50: {ratio:.3f} of full (mpv's own curve: 0.125)")
+after = max(tone[int(resumed[0] * 1000) : int(resumed[0] * 1000) + 100]) / ref if resumed else 0
+print(f"original in the first 100 ms after the pause: {after:.2f}")
+# At volume 50 the beeps under a line are too quiet to find, so the last line has no partner.
+starts = [v for t, v in zip(d, off) if t < 26.4 and not 11.9 < t < 12.6 and not 21.5 < t < 22.6]
+problems = [f"{len(bad)} lines off by more than 40 ms" for bad in [[v for v in starts if abs(v) > 40]] if bad]
+problems += ["the dub does not follow the volume"] * bool(abs(ratio - .125) > .02) + ["the original is loud after the pause"] * bool(after > .3) + ["too few lines"] * bool(len(starts) < 7)
+sys.exit("; ".join(problems) or 0)
 PY

@@ -5,6 +5,7 @@ use anuvox_core::{
     config::{self, ClaudeProfile, Config, Dirs, Voice},
     engine::Tts,
     lang::{self, Lang},
+    library::Library,
     media::Media,
     mix::{Clip, Mixer},
     prepare::{Dub, Engines, Options, prepare, transcript},
@@ -16,6 +17,11 @@ use anuvox_engines::{
     whisper::Whisper,
 };
 use anuvox_llm::claude_code::{ClaudeCode, ClaudeTranslator};
+use anuvox_player::{
+    control::{Command, Sound, Status, default_shortcuts},
+    controller::{Controller, Settings},
+    ipc::MpvProcess,
+};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use std::{
@@ -57,21 +63,28 @@ enum Cmd {
         #[arg(long)]
         from: Option<String>,
     },
-    /// Play a file in mpv with its prepared dub
+    /// Play files, folders or links, with their dub if there is one. Without a name: go on
+    /// with what was open last time
     Play {
-        file: PathBuf,
-        /// Which dub, when there are several (default: the newest)
+        items: Vec<String>,
+        /// Start with this dub (a language, or "original")
         #[arg(long)]
         to: Option<String>,
         /// A dub by its number from `anuvox dubs`
         #[arg(long)]
         dub: Option<i64>,
-        /// Audio output (PulseAudio or PipeWire sink name)
+        /// Audio output, as named by mpv
         #[arg(long)]
         audio_device: Option<String>,
         /// Extra option for mpv, for example --mpv=--fullscreen
         #[arg(long = "mpv", allow_hyphen_values = true)]
         mpv: Vec<String>,
+    },
+    /// Show what was played, newest first
+    History {
+        /// Forget it, with the open queue and all positions
+        #[arg(long)]
+        clear: bool,
     },
     /// Write the transcript and its translation as SRT files
     Export {
@@ -133,16 +146,21 @@ async fn run(command: Cmd) -> Result<()> {
             print!("{}", srt::write(&lines));
             Ok(())
         }
-        Cmd::Play { file, to, dub, audio_device, mpv } => {
-            let (media, dub) = find_dub(&dirs, &file, to.as_deref(), dub)?;
-            let opts = anuvox_player::Options {
-                clips: open_cache(&dirs)?.clips().into(),
-                duck_level: config.dub.duck_level,
-                offset: f64::from(config.dub.offset_ms) / 1000.0,
-                device: audio_device,
-                mpv_args: mpv,
-            };
-            anuvox_player::play(&media.path, &dub, &opts)
+        Cmd::Play { items, to, dub, audio_device, mpv } => play(&dirs, &config, items, to, dub, audio_device, mpv),
+        Cmd::History { clear } => {
+            let library = Library::open(&dirs.data.join("anuvox.db"))?;
+            if clear {
+                return library.clear_history();
+            }
+            for i in library.recent(30)? {
+                let place = match i.resume_at() {
+                    Some(at) => format!("at {}", clock(at)),
+                    None if i.finished() => "finished".into(),
+                    None => "just begun".into(),
+                };
+                println!("{:<12} {}  ({})", place, i.title, i.source);
+            }
+            Ok(())
         }
         Cmd::Export { file, to, dub, folder } => {
             let (media, dub) = find_dub(&dirs, &file, to.as_deref(), dub)?;
@@ -182,6 +200,67 @@ fn find_dub(dirs: &Dirs, file: &Path, to: Option<&str>, id: Option<i64>) -> Resu
     let wanted = dubs.into_iter().find(|d| to.is_none_or(|t| d.dub.target == t) && id.is_none_or(|i| d.id == i));
     let hint = || format!("no such dub has been made for this file. See 'anuvox dubs', or run: anuvox prepare '{}' --to {}", file.display(), to.unwrap_or("bn"));
     Ok((media, wanted.with_context(hint)?.dub))
+}
+
+fn clock(t: f64) -> String {
+    let t = t as u64;
+    if t >= 3600 { format!("{}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60) } else { format!("{}:{:02}", t / 60, t % 60) }
+}
+
+fn play(dirs: &Dirs, config: &Config, items: Vec<String>, to: Option<String>, dub: Option<i64>, device: Option<String>, mut mpv: Vec<String>) -> Result<()> {
+    if let Some(d) = device {
+        mpv.push(format!("--audio-device={d}"));
+    }
+    mpv.push("--force-window=yes".into());
+    let shortcuts = config
+        .shortcuts
+        .iter()
+        .map(|(k, v)| Ok((k.clone(), v.clone().try_into::<Command>().with_context(|| format!("shortcut '{k}' in the settings"))?)))
+        .collect::<Result<Vec<_>>>()?;
+    let settings = Settings { player: config.player.clone(), dub: config.dub.clone(), show_notices: true, silent: false };
+    let library = Library::open(&dirs.data.join("anuvox.db"))?;
+    let mut player = Controller::new(Box::new(MpvProcess::start(&mpv)?), library, open_cache(dirs)?, settings, Box::new(anuvox_player::system_output))?;
+    for (key, command) in default_shortcuts().into_iter().chain(shortcuts) {
+        player.bind(&key, &command)?;
+    }
+    match to.as_deref() {
+        Some("original") => player.want_sound(Sound::Original),
+        Some(l) => player.want_sound(Sound::Dub(l.into())),
+        None => {}
+    }
+    if let Some(id) = dub {
+        player.want_dub(id);
+    }
+    let (send, commands) = std::sync::mpsc::channel();
+    if items.is_empty() {
+        if !player.restore()? {
+            bail!("nothing was open last time. Name a file, a folder or a link");
+        }
+    } else {
+        send.send(Command::Open { items, add: false })?;
+    }
+    tokio::spawn(async move {
+        tokio::signal::ctrl_c().await.ok();
+        send.send(Command::Quit).ok();
+    });
+    let (mut title, mut told, mut played) = (String::new(), 0, false);
+    tokio::task::block_in_place(|| {
+        player.run(&commands, true, |s| {
+            if s.title != title && !s.title.is_empty() {
+                title.clone_from(&s.title);
+                println!("{title}");
+            }
+            if let Some((n, text)) = s.notice.as_ref().filter(|n| n.0 != told) {
+                told = *n;
+                println!("  {text}");
+            }
+            played |= s.status == Status::Playing;
+        })
+    })?;
+    if told > 0 && !played {
+        bail!("nothing could be played");
+    }
+    Ok(())
 }
 
 fn claude(config: &Config, profile: Option<&ClaudeProfile>) -> Result<ClaudeCode> {

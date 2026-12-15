@@ -32,6 +32,11 @@ impl Clock {
         if self.paused || (self.speed() - 1.0).abs() > 1e-3 { None } else { self.now(t) }
     }
 
+    /// Like [`Clock::dub_time`], but also known while paused.
+    pub fn dub_position(&self, t: Instant) -> Option<f64> {
+        if (self.speed() - 1.0).abs() > 1e-3 { None } else { self.now(t) }
+    }
+
     pub fn update(&mut self, pos: f64, seen: Instant) {
         let smoothed = match self.now(seen) {
             Some(expected) if (pos - expected).abs() < NOISE && !self.paused => expected + (pos - expected) * 0.1,
@@ -70,6 +75,7 @@ mod tests {
         c.set_paused(true, s(1.0));
         assert!((c.now(s(9.0)).unwrap() - 11.0).abs() < 1e-9);
         assert_eq!(c.dub_time(s(9.0)), None);
+        assert!(c.dub_position(s(9.0)).is_some(), "the original stays low while paused in a line");
         c.set_paused(false, s(9.0));
         assert!((c.now(s(10.0)).unwrap() - 12.0).abs() < 1e-9);
     }

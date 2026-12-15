@@ -2,13 +2,16 @@
 
 Listen to a video in your own language: Anuvox recognizes the speech of a film, translates it and speaks it in Bengali, Hindi or English, in time with the picture.
 
-Status: milestone M1, a command line tool for local files. The desktop player is milestone M2. What it should become is in [anuvox-requirements.md](anuvox-requirements.md), the measurements behind the design are in [M0-results.md](M0-results.md) and [M1-results.md](M1-results.md).
+Status: the dubbing tool (M1) and the player behind it (first part of M2) work from the command line, with mpv's own window. Anuvox's window is the next part of M2. What it should become is in [anuvox-requirements.md](anuvox-requirements.md), the measurements behind the design are in [M0-results.md](M0-results.md), [M1-results.md](M1-results.md) and [M2-progress.md](M2-progress.md).
 
 ## Use
 
 ```sh
 anuvox prepare film.mkv --to bn          # make the dub (interrupt it any time, it continues)
-anuvox play film.mkv                     # watch in mpv with the dub
+anuvox play film.mkv                     # watch, with the dub if there is one
+anuvox play season1/                     # a folder plays in order; several names make a queue
+anuvox play                              # go on with what was open last time
+anuvox history                           # what was played, and where it stopped (--clear forgets it)
 anuvox prepare film.mkv --to bn --mux    # also write film.anuvox.mkv with the dub as a second audio track
 anuvox export film.mkv                   # transcript and translation as SRT files
 anuvox transcribe film.mkv               # only recognize the speech, print it as SRT
@@ -16,7 +19,30 @@ anuvox dubs film.mkv                     # all dubs made for a file; choose one 
 anuvox profile list                      # Claude Code profiles, and which one translation uses
 ```
 
-The original file is only ever read. `--from ja` overrides the detected language. Each language keeps its own dub; `play --to hi` chooses one.
+The original file is only ever read. `--from ja` overrides the detected language. Each language keeps its own dub; `play --to hi` or `--to original` chooses one, and the choice is remembered for that film.
+
+Anuvox remembers for every film: position, audio and subtitle track, delays and the chosen dub, also after a crash and when the file was renamed. It remembers for every sound output: volume and delay.
+
+## Keys
+
+All of mpv's usual keys work (space, arrows, `f`, `m`, `9` and `0`, `[` and `]`, `j` for subtitles). Different in Anuvox:
+
+| Key | Does |
+| --- | --- |
+| `>` `<` | Next and previous in the queue |
+| `#` | Next audio track, then the dubs |
+| `D` | Dub, dub with the original clearly audible, original |
+| `s` `S` | Screenshot with and without subtitles, into `Pictures/Anuvox` |
+| Backspace | Normal speed |
+
+Any key can send any command. All commands are in [control.rs](crates/anuvox-player/src/control.rs):
+
+```toml
+[shortcuts]
+"Ctrl+RIGHT" = { do = "skip", by = 60.0 }
+"b" = { do = "sound", to = { dub = "bn" } }
+"o" = { do = "output_delay", to = -0.1 }
+```
 
 ## Needs
 
@@ -26,7 +52,7 @@ The original file is only ever read. `--from ja` overrides the detected language
 - A voice engine: `omnivoice-tts` from [omnivoice.cpp](https://github.com/ServeurpersoCom/omnivoice.cpp) (tested at commit `c860954`), or `espeak-ng` as a robotic fallback
 - Models in `~/.local/share/anuvox/models/` (names in the settings)
 
-Settings are in `~/.config/anuvox/config.toml`. Add a Claude profile with `anuvox profile add NAME FOLDER` and choose it with `anuvox profile use NAME`. With a Bluetooth headset that plays late, `dub.offset_ms` moves the dub.
+Settings are in `~/.config/anuvox/config.toml`. Add a Claude profile with `anuvox profile add NAME FOLDER` and choose it with `anuvox profile use NAME`. `player.audio_languages` and `player.subtitle_languages` choose tracks by language, for example `["ja", "jpn"]`.
 
 Privacy: audio never leaves the machine. The recognized text goes to Claude for translation.
 
@@ -50,7 +76,8 @@ voice = "ria"
 
 ```sh
 cargo test --workspace && cargo clippy --workspace --all-targets
-tools/sync-check.sh                      # measures dub timing and ducking on a silent virtual output
+cargo test --workspace --features anuvox-player/libmpv   # also mpv as a library, as the window will use it
+tools/sync-check.sh                      # measures dub timing, ducking and volume on a silent virtual output
 tools/check-dub.py film.anuvox.mkv latest   # finds every line in a finished dub track
 ```
 

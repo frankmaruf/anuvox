@@ -1,0 +1,380 @@
+//! The whole player against real mpv, without picture and sound. Every scenario runs over
+//! both connections, so that the window and the command line behave the same.
+
+use anuvox_core::{
+    Line,
+    cache::{Cache, key},
+    config::{DubConfig, PlayerConfig},
+    engine::Audio,
+    library::Library,
+    media,
+    prepare::{Dub, DubLine},
+    wav,
+};
+use anuvox_player::{
+    control::{Command as C, Mode, Repeat, Sound, State, Status, TrackKind},
+    controller::{Controller, OutputProbe, Settings},
+    ipc::MpvProcess,
+    transport::Transport,
+};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+type Connect = fn() -> Box<dyn Transport>;
+
+fn process() -> Box<dyn Transport> {
+    let args = ["--vo=null", "--ao=null", "--really-quiet"].map(String::from);
+    Box::new(MpvProcess::start(&args).expect("these tests need mpv"))
+}
+#[cfg(feature = "libmpv")]
+fn inside() -> Box<dyn Transport> {
+    Box::new(anuvox_player::inside::MpvInside::start(&[("vo", "null"), ("ao", "null")]).unwrap())
+}
+
+/// Runs a scenario once per connection.
+macro_rules! scenarios {
+    ($($name:ident)*) => {
+        mod process { $(#[test] fn $name() { super::$name(super::process) })* }
+        #[cfg(feature = "libmpv")]
+        mod inside { $(#[test] fn $name() { super::$name(super::inside) })* }
+    };
+}
+scenarios! {
+    plays_a_queue_to_its_end
+    continues_where_it_stopped
+    remembers_chosen_tracks_over_preferences
+    skips_what_cannot_be_played
+    goes_on_with_the_next_episode
+    plays_a_dub_and_lowers_the_original
+    keeps_settings_per_output
+    obeys_keys_and_reports_mistakes
+    restores_the_queue
+    takes_pictures
+}
+
+struct Place {
+    dir: tempfile::TempDir,
+    connect: Connect,
+    config: PlayerConfig,
+    output: Arc<Mutex<String>>,
+}
+
+impl Place {
+    fn new(connect: Connect) -> Place {
+        Place { dir: tempfile::tempdir().unwrap(), connect, config: PlayerConfig::default(), output: Arc::new(Mutex::new("speakers".into())) }
+    }
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+    fn database(&self) -> PathBuf {
+        self.path("data/anuvox.db")
+    }
+    fn cache(&self) -> Cache {
+        Cache::open(&self.database(), &self.path("clips")).unwrap()
+    }
+    /// A film with one audio track per language. The length makes each file different.
+    fn film(&self, name: &str, seconds: f64, languages: &[&str]) -> String {
+        let path = self.path(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut c = Command::new("ffmpeg");
+        c.args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", &format!("testsrc2=s=64x64:r=25:d={seconds}")]);
+        for (i, _) in languages.iter().enumerate() {
+            c.args(["-f", "lavfi", "-i", &format!("sine=f={}:d={seconds}", 300 + 100 * i)]);
+        }
+        c.args(["-map", "0"]);
+        for (i, l) in languages.iter().enumerate() {
+            c.args(["-map", &(i + 1).to_string(), &format!("-metadata:s:a:{i}"), &format!("language={l}")]);
+        }
+        assert!(c.args(["-c:v", "mpeg4", "-g", "5", "-c:a", "flac"]).arg(&path).status().expect("these tests need ffmpeg").success());
+        path.to_str().unwrap().into()
+    }
+    fn player(&self) -> Controller {
+        let settings = Settings { player: self.config.clone(), dub: DubConfig::default(), show_notices: false, silent: true };
+        let output = self.output.clone();
+        let probe: OutputProbe = Box::new(move || Some(output.lock().unwrap().clone()));
+        Controller::new((self.connect)(), Library::open(&self.database()).unwrap(), self.cache(), settings, probe).unwrap()
+    }
+    /// Stores a dub with lines of one second at the given times.
+    fn dub(&self, film: &str, language: &str, starts: &[f64]) {
+        let cache = self.cache();
+        let clip = Cache::clip_name(&key(&[language]));
+        wav::write(&cache.clips().join(&clip), &Audio { rate: 8000, samples: vec![0.3; 8000] }).unwrap();
+        let line = |(i, s): (usize, &f64)| DubLine {
+            line: Line { id: i as u32, start: *s, end: s + 1.0, text: String::new(), speaker: None },
+            translation: String::new(),
+            clip: Some(clip.clone()),
+            start: *s,
+            seconds: 1.0,
+            rate: 1.0,
+        };
+        let lines = starts.iter().enumerate().map(line).collect();
+        let dub = Dub { source: "ja".into(), target: language.into(), made_with: "test".into(), gain: 1.0, lines };
+        cache.save_dub(&media::identity(Path::new(film)).unwrap(), &dub).unwrap();
+    }
+}
+
+fn until(c: &mut Controller, seconds: f64, what: &str, done: impl Fn(&State) -> bool) {
+    let end = Instant::now() + Duration::from_secs_f64(seconds);
+    loop {
+        assert!(c.tick(), "mpv closed while waiting until {what}");
+        if done(c.state()) {
+            return;
+        }
+        assert!(Instant::now() < end, "not within {seconds} s: {what}\n{:#?}", c.state());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+fn run(c: &mut Controller, seconds: f64) {
+    let end = Instant::now() + Duration::from_secs_f64(seconds);
+    while Instant::now() < end {
+        assert!(c.tick());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+fn open(c: &mut Controller, items: &[&str]) {
+    c.apply(C::Open { items: items.iter().map(|s| s.to_string()).collect(), add: false });
+    until(c, 10.0, "playing", |s| s.status == Status::Playing && s.position > 0.0 || s.status == Status::Idle);
+}
+fn close(mut c: Controller) {
+    let (_keep, commands) = std::sync::mpsc::channel();
+    _keep.send(C::Quit).unwrap();
+    c.run(&commands, false, |_| {}).unwrap();
+}
+fn notice(s: &State) -> &str {
+    s.notice.as_ref().map_or("", |n| &n.1)
+}
+
+fn plays_a_queue_to_its_end(connect: Connect) {
+    let p = Place::new(connect);
+    let (a, b) = (p.film("one/a.mkv", 1.2, &["eng"]), p.film("two/b.mkv", 1.4, &["eng"]));
+    let mut c = p.player();
+    assert_eq!(c.state().status, Status::Idle);
+    open(&mut c, &[&a, &b]);
+    let s = c.state();
+    assert_eq!((s.title.as_str(), s.queue.len(), s.tracks.len()), ("a", 2, 2));
+    assert!((s.duration - 1.2).abs() < 0.1);
+    until(&mut c, 5.0, "second item", |s| s.title == "b" && s.status == Status::Playing);
+    until(&mut c, 5.0, "the end", |s| s.status == Status::Idle);
+    assert!(c.finished());
+    c.apply(C::Play);
+    until(&mut c, 5.0, "played again", |s| s.status == Status::Playing && s.title == "b");
+    c.apply(C::Repeat { mode: Repeat::One });
+    c.apply(C::Seek { to: 1.2 });
+    until(&mut c, 5.0, "repeated", |s| s.status == Status::Playing && s.position < 0.6 && s.position > 0.0);
+}
+
+fn continues_where_it_stopped(connect: Connect) {
+    let p = Place::new(connect);
+    let film = p.film("film.mkv", 60.0, &["eng"]);
+    let mut c = p.player();
+    open(&mut c, &[&film]);
+    c.apply(C::Seek { to: 30.0 });
+    until(&mut c, 5.0, "at 30 s", |s| s.position > 30.2);
+    close(c);
+
+    // Found again under another name, by its content.
+    let moved = p.path("renamed.mkv");
+    std::fs::rename(&film, &moved).unwrap();
+    let mut c = p.player();
+    open(&mut c, &[moved.to_str().unwrap()]);
+    assert!((30.0..32.0).contains(&c.state().position), "{}", c.state().position);
+    assert_eq!(notice(c.state()), "Continuing at 0:30");
+    c.apply(C::Seek { to: 59.0 });
+    until(&mut c, 5.0, "the end", |s| s.status == Status::Idle);
+    open(&mut c, &[moved.to_str().unwrap()]);
+    assert!(c.state().position < 2.0, "a finished film starts again");
+}
+
+fn remembers_chosen_tracks_over_preferences(connect: Connect) {
+    let mut p = Place::new(connect);
+    p.config.audio_languages = vec!["ja".into(), "jpn".into()];
+    let film = p.film("film.mkv", 40.0, &["eng", "jpn", "ben"]);
+    let audio = |c: &Controller| c.state().selected(TrackKind::Audio);
+    let mut c = p.player();
+    open(&mut c, &[&film]);
+    assert_eq!(audio(&c), 2, "the preferred language is chosen by itself");
+    c.apply(C::NextAudio);
+    until(&mut c, 3.0, "third track", |s| s.selected(TrackKind::Audio) == 3);
+    c.apply(C::SubtitleDelay { to: 0.5 });
+    c.apply(C::AudioDelay { to: -0.2 });
+    until(&mut c, 3.0, "delays", |s| s.subtitle_delay == 0.5 && (s.audio_delay + 0.2).abs() < 1e-9);
+    close(c);
+
+    let mut c = p.player();
+    open(&mut c, &[&film]);
+    assert_eq!(audio(&c), 3, "the user's choice wins");
+    assert!((c.state().audio_delay + 0.2).abs() < 1e-9 && c.state().subtitle_delay == 0.5);
+    let srt = p.path("own.srt");
+    std::fs::write(&srt, "1\n00:00:01,000 --> 00:00:30,000\nhello\n").unwrap();
+    c.apply(C::AddSubtitle { file: srt.to_str().unwrap().into() });
+    until(&mut c, 3.0, "subtitle", |s| s.tracks.iter().any(|t| t.kind == TrackKind::Subtitle && t.selected && t.external));
+    let other = p.film("other/x.mkv", 30.0, &["eng", "jpn"]);
+    open(&mut c, &[&other]);
+    assert_eq!((audio(&c), c.state().audio_delay), (2, 0.0), "nothing carries over to another film");
+}
+
+fn skips_what_cannot_be_played(connect: Connect) {
+    let p = Place::new(connect);
+    let good = p.film("good.mkv", 1.0, &["eng"]);
+    let broken = p.path("broken.mkv");
+    std::fs::write(&broken, "this is not a film").unwrap();
+    let mut c = p.player();
+    open(&mut c, &["/nowhere/gone.mkv", broken.to_str().unwrap(), &good]);
+    until(&mut c, 5.0, "the good one", |s| s.title == "good" && s.status == Status::Playing);
+    assert!(notice(c.state()).starts_with("Cannot play broken: "), "{}", notice(c.state()));
+    c.apply(C::Repeat { mode: Repeat::All });
+    open(&mut c, &["/nowhere/1.mkv", "/nowhere/2.mkv"]);
+    assert_eq!(c.state().status, Status::Idle, "gives up instead of turning in circles");
+    c.apply(C::Open { items: vec![p.path("empty").to_str().unwrap().into()], add: false });
+    assert!(notice(c.state()).contains("empty"));
+}
+
+fn goes_on_with_the_next_episode(connect: Connect) {
+    let mut p = Place::new(connect);
+    let first = p.film("series/Show 9.mkv", 1.0, &["eng"]);
+    p.film("series/Show 10.mkv", 1.1, &["eng"]);
+    let mut c = p.player();
+    open(&mut c, &[&first]);
+    until(&mut c, 5.0, "next episode", |s| s.title == "Show 10" && s.status == Status::Playing);
+    c.apply(C::Previous);
+    until(&mut c, 5.0, "back", |s| s.title == "Show 9" && s.status == Status::Playing);
+    drop(c);
+    p.config.continue_folder = false;
+    let mut c = p.player();
+    open(&mut c, &[&first]);
+    until(&mut c, 5.0, "stops", |s| s.status == Status::Idle);
+}
+
+fn plays_a_dub_and_lowers_the_original(connect: Connect) {
+    let p = Place::new(connect);
+    let film = p.film("film.mkv", 40.0, &["jpn"]);
+    p.dub(&film, "hi", &[2.0, 12.0]);
+    p.dub(&film, "bn", &[2.0, 12.0]);
+    let level = |c: &Controller| (c.original_level() * 100.0).round() as i32;
+    let mut c = p.player();
+    open(&mut c, &[&film]);
+    assert_eq!((c.state().dubs.clone(), &c.state().sound), (vec!["bn".to_string(), "hi".into()], &Sound::Dub("bn".into())));
+    run(&mut c, 0.3);
+    assert_eq!(level(&c), 100);
+    c.apply(C::Seek { to: 12.3 });
+    run(&mut c, 0.4);
+    assert_eq!(level(&c), 15, "a line speaks at {}", c.state().position);
+    c.apply(C::NextMode);
+    run(&mut c, 0.1);
+    assert_eq!((c.state().mode, level(&c)), (Mode::Mixed, 45));
+    c.apply(C::Mode { to: Mode::Dub });
+    c.apply(C::Pause);
+    run(&mut c, 0.3);
+    assert_eq!((c.state().status, level(&c)), (Status::Paused, 15), "still low, so going on is not loud");
+    c.apply(C::Seek { to: 30.0 });
+    run(&mut c, 0.3);
+    assert_eq!(level(&c), 100, "a seek while paused counts too");
+    c.apply(C::Seek { to: 12.2 });
+    c.apply(C::Speed { to: 1.5 });
+    c.apply(C::Play);
+    run(&mut c, 0.2);
+    assert_eq!(level(&c), 100, "no dub at other speeds, so no lowering");
+    assert!(notice(c.state()).contains("1.0x"));
+    c.apply(C::Speed { to: 1.0 });
+    c.apply(C::Sound { to: Sound::Original });
+    run(&mut c, 0.2);
+    assert_eq!((level(&c), &c.state().sound), (100, &Sound::Original));
+    close(c);
+    let mut c = p.player();
+    open(&mut c, &[&film]);
+    assert_eq!(c.state().sound, Sound::Original, "the choice stays");
+    c.apply(C::NextAudio);
+    assert_eq!(c.state().sound, Sound::Dub("bn".into()), "one key goes through tracks and dubs");
+}
+
+fn keeps_settings_per_output(connect: Connect) {
+    let p = Place::new(connect);
+    let film = p.film("film.mkv", 30.0, &["eng"]);
+    let mut c = p.player();
+    open(&mut c, &[&film]);
+    c.apply(C::Volume { to: 40.0 });
+    until(&mut c, 2.0, "quiet", |s| s.volume == 40.0);
+    *p.output.lock().unwrap() = "headset".into();
+    until(&mut c, 3.0, "headset", |s| s.heard_on == "headset" && s.volume == 100.0);
+    c.apply(C::OutputDelay { to: 0.15 });
+    c.apply(C::VolumeBy { by: 35.0 });
+    until(&mut c, 2.0, "boost", |s| s.volume == 135.0);
+    assert_eq!((c.state().audio_delay, c.state().output_delay), (0.0, 0.15), "the film itself is in time");
+    *p.output.lock().unwrap() = "speakers".into();
+    until(&mut c, 3.0, "speakers", |s| s.heard_on == "speakers" && s.volume == 40.0 && s.output_delay == 0.0);
+    close(c);
+    *p.output.lock().unwrap() = "headset".into();
+    let c = p.player();
+    assert_eq!((c.state().volume, c.state().output_delay), (135.0, 0.15));
+}
+
+fn obeys_keys_and_reports_mistakes(connect: Connect) {
+    let p = Place::new(connect);
+    let film = p.film("film.mkv", 30.0, &["eng"]);
+    let mut c = p.player();
+    c.bind("x", &C::Skip { by: 12.0 }).unwrap();
+    open(&mut c, &[&film]);
+    c.apply(C::Press { key: "x".into() });
+    until(&mut c, 3.0, "the key skipped", |s| s.position > 12.0);
+    c.apply(C::SpeedBy { by: 0.1 });
+    c.apply(C::SpeedBy { by: 0.1 });
+    until(&mut c, 3.0, "faster", |s| s.speed == 1.2);
+    for _ in 0..3 {
+        c.apply(C::ToggleMute);
+        c.apply(C::TogglePause);
+    }
+    until(&mut c, 3.0, "every press counts", |s| s.muted && s.status == Status::Paused);
+    c.apply(C::Sound { to: Sound::Dub("bn".into()) });
+    assert!(notice(c.state()).contains("no dub"), "{}", notice(c.state()));
+    let n = c.state().notice.as_ref().unwrap().0;
+    c.apply(C::Next);
+    assert_eq!(c.state().notice.as_ref().unwrap().0, n + 1);
+    assert!(notice(c.state()).contains("last one"));
+}
+
+fn restores_the_queue(connect: Connect) {
+    let mut p = Place::new(connect);
+    let (a, b) = (p.film("a.mkv", 30.0, &["eng"]), p.film("b.mkv", 31.0, &["eng"]));
+    let mut c = p.player();
+    assert!(!c.restore().unwrap());
+    open(&mut c, &[&a, &b]);
+    c.apply(C::Next);
+    until(&mut c, 5.0, "b", |s| s.title == "b" && s.status == Status::Playing);
+    c.apply(C::Seek { to: 15.0 });
+    until(&mut c, 5.0, "at 15 s", |s| s.position > 15.1);
+    close(c);
+    let mut c = p.player();
+    assert!(c.restore().unwrap());
+    until(&mut c, 5.0, "b again", |s| s.status == Status::Playing && s.position > 15.0);
+    assert_eq!((c.state().title.as_str(), c.state().queue.len()), ("b", 2));
+    c.apply(C::ClearHistory);
+    drop(c);
+    p.config.remember = false;
+    let mut c = p.player();
+    open(&mut c, &[&a]);
+    close(c);
+    assert!(!p.player().restore().unwrap(), "nothing is written down when the history is off");
+}
+
+fn takes_pictures(connect: Connect) {
+    let mut p = Place::new(connect);
+    p.config.screenshots = p.path("shots");
+    let film = p.film("film.mkv", 30.0, &["eng"]);
+    let mut c = p.player();
+    open(&mut c, &[&film]);
+    c.apply(C::Pause);
+    for subtitles in [false, true] {
+        c.apply(C::Screenshot { subtitles });
+        assert!(notice(c.state()).starts_with("Saved "), "{}", notice(c.state()));
+    }
+    let mut files: Vec<_> = std::fs::read_dir(p.path("shots")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    files.sort();
+    assert_eq!(files, ["film 00-00-00 (1).png", "film 00-00-00.png"]);
+    let before = c.state().position;
+    c.apply(C::Frame { back: false });
+    until(&mut c, 3.0, "one picture further", |s| s.position > before && s.position < before + 0.1);
+}

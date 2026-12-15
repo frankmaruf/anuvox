@@ -186,7 +186,7 @@ Priority: **M** = must have for version 1, **S** = should have, **L** = later.
 | FR-SRC-009 | Sites that need a login use the login of a chosen browser. Proxy setting. | S |
 | FR-PLAY-001 | Standard controls: play, pause, seek bar, plus and minus 10 seconds (step configurable), volume, mute, fullscreen, playback speed. | M |
 | FR-PLAY-002 | Keyboard shortcuts for all controls in FR-PLAY-001, using mpv's familiar defaults where possible. | M |
-| FR-PLAY-003 | A three-way audio mode switch, reachable with one key: **Dub**, **Original**, **Mixed** (dub with quiet original underneath). | M |
+| FR-PLAY-003 | A three-way audio mode switch, reachable with one key: **Dub** (the original almost disappears while a line speaks, 15 %), **Mixed** (the actors stay clearly audible under the dub, 45 %), **Original**. Between lines the original is always at full level. | M |
 | FR-PLAY-004 | Hardware video decoding (VA-API) when available, software decoding otherwise. | S |
 | FR-PLAY-005 | Playback speed other than 1.0x keeps the dub in sync (the dub is time-stretched with the video). Until that is built, changing speed while dubbing shows a notice and switches to original audio. Speed control itself (FR-PLAY-012) always works for normal playback. | S |
 

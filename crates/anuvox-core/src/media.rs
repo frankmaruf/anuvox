@@ -21,6 +21,7 @@ pub struct Media {
     pub path: PathBuf,
     /// Identity of the content, so that renaming or moving a file keeps its cache.
     pub id: String,
+    /// Zero when the file does not say.
     pub seconds: f64,
     pub audio_tracks: usize,
     subtitle_codecs: Vec<String>,
@@ -43,7 +44,8 @@ pub fn run(cmd: &mut Command) -> Result<Vec<u8>> {
     Ok(out.stdout)
 }
 
-fn identity(path: &Path) -> Result<String> {
+/// Identity of a file's content, so that renaming or moving it keeps what is known about it.
+pub fn identity(path: &Path) -> Result<String> {
     const PART: u64 = 1 << 20;
     let mut f = File::open(path)?;
     let len = f.metadata()?.len();
@@ -65,11 +67,8 @@ impl Media {
         let j: serde_json::Value = serde_json::from_slice(&out)?;
         let streams = j["streams"].as_array().cloned().unwrap_or_default();
         let of = |kind: &str| streams.iter().filter(|s| s["codec_type"] == kind).map(|s| s["codec_name"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>();
-        let seconds = j["format"]["duration"].as_str().and_then(|d| d.parse().ok()).with_context(|| format!("{} has no known duration", path.display()))?;
+        let seconds = j["format"]["duration"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0.0);
         let audio_tracks = of("audio").len();
-        if audio_tracks == 0 {
-            bail!("{} has no audio track, so there is nothing to dub", path.display());
-        }
         Ok(Media { id: identity(&path)?, seconds, audio_tracks, subtitle_codecs: of("subtitle"), path })
     }
 

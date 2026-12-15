@@ -1,0 +1,331 @@
+//! The control interface (FR-FUT-004): everything the player can do, and everything there is
+//! to know about it, as plain data. The window, shortcuts, command line and whatever comes
+//! later all use exactly this, so a new way to control Anuvox never needs changes inside it.
+//!
+//! As JSON a command looks like `{"do": "skip", "by": -10}`.
+
+use serde::{Deserialize, Serialize};
+
+/// Raised when a command or state field changes meaning. Adding new ones does not count.
+pub const VERSION: u32 = 1;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Command {
+    /// Files, folders or addresses. Replaces the queue, or extends it.
+    Open {
+        items: Vec<String>,
+        #[serde(default)]
+        add: bool,
+    },
+    Play,
+    Pause,
+    TogglePause,
+    /// Saves everything and ends the player.
+    Quit,
+    /// Seconds from the start.
+    Seek {
+        to: f64,
+    },
+    Skip {
+        by: f64,
+    },
+    /// One picture forward, or back.
+    Frame {
+        #[serde(default)]
+        back: bool,
+    },
+    Speed {
+        to: f64,
+    },
+    SpeedBy {
+        by: f64,
+    },
+    /// Percent; above 100 is a boost.
+    Volume {
+        to: f64,
+    },
+    VolumeBy {
+        by: f64,
+    },
+    ToggleMute,
+    /// Track number as in the state; 0 switches off.
+    Audio {
+        track: i64,
+    },
+    NextAudio,
+    AddAudio {
+        file: String,
+    },
+    Subtitle {
+        track: i64,
+    },
+    NextSubtitle,
+    AddSubtitle {
+        file: String,
+    },
+    /// Seconds, for this item only.
+    AudioDelay {
+        to: f64,
+    },
+    SubtitleDelay {
+        to: f64,
+    },
+    /// 1.0 is normal.
+    SubtitleSize {
+        to: f64,
+    },
+    /// Percent of the height; 100 is the bottom.
+    SubtitlePosition {
+        to: f64,
+    },
+    /// Which sound: the original, or the dub in a language.
+    Sound {
+        to: Sound,
+    },
+    /// How the original is heard under the dub.
+    Mode {
+        to: Mode,
+    },
+    NextMode,
+    Chapter {
+        to: usize,
+    },
+    ChapterBy {
+        by: i64,
+    },
+    Next,
+    Previous,
+    /// Queue entries are named by their id, which stays the same when they move.
+    PlayEntry {
+        id: u64,
+    },
+    RemoveEntry {
+        id: u64,
+    },
+    MoveEntry {
+        id: u64,
+        to: usize,
+    },
+    Shuffle {
+        on: bool,
+    },
+    Repeat {
+        mode: Repeat,
+    },
+    /// An output from the state; "auto" follows the system.
+    Output {
+        name: String,
+    },
+    /// Sound later or earlier than the picture on this output, in seconds. Remembered for it.
+    OutputDelay {
+        to: f64,
+    },
+    ToggleFullscreen,
+    Screenshot {
+        #[serde(default)]
+        subtitles: bool,
+    },
+    HardwareDecoding {
+        on: bool,
+    },
+    ClearHistory,
+    /// As if this key had been pressed, for remotes that only know keys.
+    Press {
+        key: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sound {
+    Original,
+    Dub(String),
+}
+
+/// FR-PLAY-003. In every mode the original is at full level between dubbed lines.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    /// The original almost disappears while a dubbed line speaks.
+    #[default]
+    Dub,
+    /// The actors stay clearly audible under the dub.
+    Mixed,
+    /// Only the original; the dub stays ready.
+    Original,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Repeat {
+    #[default]
+    Off,
+    One,
+    All,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    /// Nothing is open.
+    #[default]
+    Idle,
+    Loading,
+    Playing,
+    Paused,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackKind {
+    Video,
+    Audio,
+    Subtitle,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Track {
+    pub kind: TrackKind,
+    pub id: i64,
+    pub title: Option<String>,
+    pub language: Option<String>,
+    pub codec: Option<String>,
+    /// For example "5.1".
+    pub channels: Option<String>,
+    pub external: bool,
+    pub selected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Chapter {
+    pub title: String,
+    pub start: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    pub id: u64,
+    pub source: String,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Output {
+    pub name: String,
+    pub description: String,
+}
+
+/// A snapshot of the player.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct State {
+    pub version: u32,
+    pub status: Status,
+    pub title: String,
+    pub position: f64,
+    /// Zero when unknown, as for live streams.
+    pub duration: f64,
+    pub buffering: bool,
+    pub speed: f64,
+    pub volume: f64,
+    pub muted: bool,
+    pub fullscreen: bool,
+    pub tracks: Vec<Track>,
+    pub chapters: Vec<Chapter>,
+    pub chapter: Option<usize>,
+    pub audio_delay: f64,
+    pub subtitle_delay: f64,
+    /// Chosen output, and the one the sound really goes to.
+    pub output: String,
+    pub heard_on: String,
+    pub output_delay: f64,
+    pub outputs: Vec<Output>,
+    /// Decoder in use, for example "vaapi"; empty means the processor.
+    pub hardware_decoder: String,
+    /// Languages with a finished dub of this item, newest first.
+    pub dubs: Vec<String>,
+    pub sound: Sound,
+    pub mode: Mode,
+    pub queue: Vec<Entry>,
+    pub current: Option<u64>,
+    pub shuffle: bool,
+    pub repeat: Repeat,
+    /// The last thing worth telling the user, with a number that rises for each new one.
+    pub notice: Option<(u64, String)>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        State {
+            version: VERSION,
+            status: Status::Idle,
+            title: String::new(),
+            position: 0.0,
+            duration: 0.0,
+            buffering: false,
+            speed: 1.0,
+            volume: 100.0,
+            muted: false,
+            fullscreen: false,
+            tracks: vec![],
+            chapters: vec![],
+            chapter: None,
+            audio_delay: 0.0,
+            subtitle_delay: 0.0,
+            output: "auto".into(),
+            heard_on: String::new(),
+            output_delay: 0.0,
+            outputs: vec![],
+            hardware_decoder: String::new(),
+            dubs: vec![],
+            sound: Sound::Original,
+            mode: Mode::Dub,
+            queue: vec![],
+            current: None,
+            shuffle: false,
+            repeat: Repeat::Off,
+            notice: None,
+        }
+    }
+}
+
+/// Keys that differ from mpv's own, because they need Anuvox's queue, dubs or memory.
+pub fn default_shortcuts() -> Vec<(String, Command)> {
+    let keys = [
+        (">", Command::Next),
+        ("<", Command::Previous),
+        ("#", Command::NextAudio),
+        ("D", Command::NextMode),
+        ("s", Command::Screenshot { subtitles: true }),
+        ("S", Command::Screenshot { subtitles: false }),
+        ("BS", Command::Speed { to: 1.0 }),
+    ];
+    keys.into_iter().map(|(k, c)| (k.into(), c)).collect()
+}
+
+impl State {
+    pub fn selected(&self, kind: TrackKind) -> i64 {
+        self.tracks.iter().find(|t| t.kind == kind && t.selected).map_or(0, |t| t.id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_are_readable_json_and_stay_compatible() {
+        let same = |c: Command, json: &str| {
+            assert_eq!(serde_json::to_string(&c).unwrap(), json);
+            assert_eq!(serde_json::from_str::<Command>(json).unwrap(), c);
+        };
+        same(Command::TogglePause, r#"{"do":"toggle_pause"}"#);
+        same(Command::Skip { by: -10.0 }, r#"{"do":"skip","by":-10.0}"#);
+        same(Command::Sound { to: Sound::Dub("bn".into()) }, r#"{"do":"sound","to":{"dub":"bn"}}"#);
+        same(Command::Mode { to: Mode::Mixed }, r#"{"do":"mode","to":"mixed"}"#);
+        same(Command::Repeat { mode: Repeat::All }, r#"{"do":"repeat","mode":"all"}"#);
+        assert_eq!(serde_json::from_str::<Command>(r#"{"do":"frame"}"#).unwrap(), Command::Frame { back: false });
+        assert!(serde_json::from_str::<Command>(r#"{"do":"explode"}"#).is_err());
+        assert!(serde_json::from_str::<Command>(r#"{"do":"seek","too":3}"#).is_err(), "typing errors are not ignored");
+    }
+}
