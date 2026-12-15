@@ -7,8 +7,8 @@ mod clock;
 mod mpv;
 mod output;
 
-use anuvox_core::{mix, prepare::Dub, wav};
-use anyhow::{Context, Result};
+use anuvox_core::{mix, prepare::Dub};
+use anyhow::Result;
 use clock::Clock;
 use mpv::{Event, Mpv};
 use output::Track;
@@ -35,9 +35,7 @@ const DUCK_LEAD: f64 = 0.12;
 
 /// Plays until mpv is closed.
 pub fn play(media: &Path, dub: &Dub, opts: &Options) -> Result<()> {
-    let clips = dub.lines.iter().filter_map(|l| Some((l.start + opts.offset, l.clip.as_ref()?)));
-    let clips = clips.map(|(start, path)| Ok((start, wav::read(path)?))).collect::<Result<Vec<_>>>().context("the dub is incomplete; run prepare again")?;
-    let track = Track::new(clips);
+    let track = Track::new(dub.clips()?.into_iter().map(|(start, a)| (start + opts.offset, a)).collect());
     let spans = mix::duck_spans(track.spans());
 
     let mut mpv = Mpv::start(media, opts.device.as_deref(), &opts.mpv_args)?;

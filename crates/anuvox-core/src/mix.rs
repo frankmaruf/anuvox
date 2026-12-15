@@ -8,6 +8,32 @@ const RELEASE: f64 = 0.35;
 /// The original stays low across pauses shorter than this, so it does not pump.
 const HOLD: f64 = 0.5;
 
+/// Loudest and quietest the dub is adjusted to match the film's own speech, in dB.
+const GAIN_DB: std::ops::RangeInclusive<f64> = -6.0..=9.0;
+
+/// Average level in dB; digital silence is far below anything audible.
+pub fn level(samples: &[f32]) -> f64 {
+    let power = samples.iter().map(|s| f64::from(s * s)).sum::<f64>() / samples.len().max(1) as f64;
+    10.0 * power.max(1e-12).log10()
+}
+
+pub fn median(mut v: Vec<f64>) -> Option<f64> {
+    v.sort_by(f64::total_cmp);
+    v.get(v.len() / 2).copied()
+}
+
+/// Factor that brings the dub to the level of the film's own speech.
+pub fn match_level(film: f64, dub: f64) -> f32 {
+    10f64.powf((film - dub).clamp(*GAIN_DB.start(), *GAIN_DB.end()) / 20.0) as f32
+}
+
+/// Applies a gain without hard clipping: peaks above 0.7 are rounded off.
+pub fn amplify(s: f32, gain: f32) -> f32 {
+    const KNEE: f32 = 0.7;
+    let x = s * gain;
+    if x.abs() <= KNEE { x } else { x.signum() * (KNEE + (1.0 - KNEE) * ((x.abs() - KNEE) / (1.0 - KNEE)).tanh()) }
+}
+
 /// A clip resampled to the mix rate, with its start in samples.
 pub struct Clip {
     pub start: u64,
@@ -144,6 +170,17 @@ mod tests {
         assert_eq!(first, 24_000 * 2);
         assert_eq!(out.iter().filter(|s| **s != 0.0).count(), 200);
         assert_eq!(m.end(), 24_100);
+    }
+
+    #[test]
+    fn the_dub_matches_the_film_within_limits_and_never_clips() {
+        assert!((level(&[0.5; 100]) + 6.02).abs() < 0.01);
+        assert_eq!(median(vec![3.0, 1.0, 2.0]), Some(2.0));
+        assert_eq!(median(vec![]), None);
+        assert!((match_level(-15.0, -18.0) - 1.4125).abs() < 1e-3);
+        assert!((match_level(0.0, -60.0) - 2.818).abs() < 1e-3, "a silent measurement cannot blow up the sound");
+        assert_eq!(amplify(0.5, 1.0), 0.5);
+        assert!(amplify(1.0, 2.8) <= 1.0 && amplify(-1.0, 2.8) >= -1.0);
     }
 
     #[test]

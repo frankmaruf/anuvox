@@ -18,7 +18,7 @@ fn main() -> anyhow::Result<()> {
         let start = f64::from(i) * 3.0;
         DubLine { line: Line { id: i, start, end: start + 0.6, text: String::new() }, translation: String::new(), clip: Some(clip.clone()), start, seconds: 0.6, rate: 1.0 }
     });
-    let dub = Dub { source: "x".into(), target: "en".into(), lines: lines.collect() };
+    let dub = Dub { source: "x".into(), target: "en".into(), gain: 1.0, lines: lines.collect() };
     let opts = anuvox_player::Options { duck_level: 0.15, offset: 0.0, device: Some(args[2].clone()), mpv_args: args[3..].to_vec() };
     anuvox_player::play(std::path::Path::new(&args[0]), &dub, &opts)
 }

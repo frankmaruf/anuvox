@@ -8,7 +8,7 @@ use anuvox_core::{
     media::Media,
     mix::{Clip, Mixer},
     prepare::{Dub, Engines, Options, prepare},
-    srt, wav,
+    srt,
 };
 use anuvox_engines::{espeak::Espeak, omnivoice::OmniVoice, whisper::Whisper};
 use anuvox_llm::claude_code::{ClaudeCode, ClaudeTranslator};
@@ -233,16 +233,11 @@ async fn prepare_file(dirs: &Dirs, config: &Config, file: &Path, target: Lang, s
         eprintln!("Note: this Claude profile has used {:.0}% of a usage window.", translator.usage * 100.0);
     }
     if mux {
-        let mixer = mixer(&dub, config)?;
+        let mixer = Mixer::new(dub.clips()?.iter().map(|(at, a)| Clip::new(*at, a)).collect(), config.dub.duck_level);
         media.write_dubbed(&copy, target, mixer)?;
         println!("{}", copy.display());
     }
     Ok(())
-}
-
-fn mixer(dub: &Dub, config: &Config) -> Result<Mixer> {
-    let clips = dub.lines.iter().filter_map(|l| Some((l.start, l.clip.as_ref()?)));
-    Ok(Mixer::new(clips.map(|(at, path)| Ok(Clip::new(at, &wav::read(path)?))).collect::<Result<_>>()?, config.dub.duck_level))
 }
 
 fn summary(media: &Media, dub: &Dub, took: f64) {

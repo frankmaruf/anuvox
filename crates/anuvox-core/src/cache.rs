@@ -10,12 +10,15 @@ use std::{
 };
 
 /// Each entry upgrades the database by one version.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
     CREATE TABLE transcript (key TEXT PRIMARY KEY, media TEXT NOT NULL, lang TEXT NOT NULL, lines TEXT NOT NULL);
     CREATE TABLE translation (transcript TEXT NOT NULL, engine TEXT NOT NULL, target TEXT NOT NULL, line INTEGER NOT NULL,
         text TEXT NOT NULL, shortened INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (transcript, engine, target, line));
     CREATE TABLE dub (media TEXT NOT NULL, target TEXT NOT NULL, made INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (media, target));
-"];
+",
+    "ALTER TABLE transcript ADD COLUMN level REAL;",
+];
 
 pub struct Cache {
     db: Connection,
@@ -69,7 +72,17 @@ impl Cache {
     }
 
     pub fn save_transcript(&self, key: &str, media: &str, lang: &str, lines: &[Line]) -> Result<()> {
-        self.db.execute("INSERT OR REPLACE INTO transcript VALUES (?, ?, ?, ?)", params![key, media, lang, serde_json::to_string(lines)?])?;
+        self.db.execute("INSERT OR REPLACE INTO transcript (key, media, lang, lines) VALUES (?, ?, ?, ?)", params![key, media, lang, serde_json::to_string(lines)?])?;
+        Ok(())
+    }
+
+    /// How loud the media's own speech is, in dB, once it has been measured.
+    pub fn speech_level(&self, key: &str) -> Result<Option<f64>> {
+        Ok(self.db.query_row("SELECT level FROM transcript WHERE key = ?", [key], |r| r.get(0)).optional()?.flatten())
+    }
+
+    pub fn save_speech_level(&self, key: &str, level: f64) -> Result<()> {
+        self.db.execute("UPDATE transcript SET level = ? WHERE key = ?", params![level, key])?;
         Ok(())
     }
 
@@ -131,6 +144,21 @@ mod tests {
         assert_eq!(t[&1], Translation { text: "short".into(), shortened: true });
         assert_eq!(t.len(), 2);
         assert!(c.translations("t", "e1", "hi").unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_older_database_is_upgraded_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.db");
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(MIGRATIONS[0]).unwrap();
+        old.execute("INSERT INTO transcript VALUES ('k', 'm', 'ja', '[]')", []).unwrap();
+        old.pragma_update(None, "user_version", 1).unwrap();
+        drop(old);
+        let c = Cache::open(&path, dir.path()).unwrap();
+        assert_eq!((c.transcript("k").unwrap().unwrap().0.as_str(), c.speech_level("k").unwrap()), ("ja", None));
+        c.save_speech_level("k", -15.5).unwrap();
+        assert_eq!(c.speech_level("k").unwrap(), Some(-15.5));
     }
 
     #[test]
