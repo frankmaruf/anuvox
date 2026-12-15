@@ -3,7 +3,7 @@
 
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::path::Path;
 
 /// Positions this close to the start are not worth returning to.
@@ -26,6 +26,14 @@ pub struct Item {
     pub subtitle_delay: f64,
     /// Chosen sound: "original", or the language of a dub. `None` means never chosen.
     pub sound: Option<String>,
+    /// Audio and subtitle files the user added to it.
+    pub added: Vec<Added>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Added {
+    pub subtitle: bool,
+    pub file: String,
 }
 
 impl Item {
@@ -58,7 +66,7 @@ pub struct Library {
     db: Connection,
 }
 
-const ITEM: &str = "key, source, title, position, duration, speed, audio, subtitle, audio_delay, subtitle_delay, sound";
+const ITEM: &str = "key, source, title, position, duration, speed, audio, subtitle, audio_delay, subtitle_delay, sound, added";
 
 fn item(r: &rusqlite::Row<'_>) -> rusqlite::Result<Item> {
     Ok(Item {
@@ -73,6 +81,7 @@ fn item(r: &rusqlite::Row<'_>) -> rusqlite::Result<Item> {
         audio_delay: r.get(8)?,
         subtitle_delay: r.get(9)?,
         sound: r.get(10)?,
+        added: serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_default(),
     })
 }
 
@@ -87,8 +96,8 @@ impl Library {
 
     pub fn save_item(&self, i: &Item) -> Result<()> {
         self.db.execute(
-            &format!("INSERT OR REPLACE INTO item ({ITEM}, seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch('subsec'))"),
-            params![i.key, i.source, i.title, i.position, i.duration, i.speed, i.audio, i.subtitle, i.audio_delay, i.subtitle_delay, i.sound],
+            &format!("INSERT OR REPLACE INTO item ({ITEM}, seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch('subsec'))"),
+            params![i.key, i.source, i.title, i.position, i.duration, i.speed, i.audio, i.subtitle, i.audio_delay, i.subtitle_delay, i.sound, serde_json::to_string(&i.added)?],
         )?;
         Ok(())
     }
@@ -149,7 +158,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.db");
         let l = Library::open(&path).unwrap();
-        let film = Item { audio: Some(2), subtitle: Some(0), sound: Some("bn".into()), ..at(100.0, 600.0) };
+        let film = Item { audio: Some(2), subtitle: Some(0), sound: Some("bn".into()), added: vec![Added { subtitle: true, file: "/a.srt".into() }], ..at(100.0, 600.0) };
         l.save_item(&film).unwrap();
         l.save_item(&Item { key: "later".into(), ..at(1.0, 2.0) }).unwrap();
         l.save_output("headset", &Output { volume: 60.0, delay: 0.18 }).unwrap();

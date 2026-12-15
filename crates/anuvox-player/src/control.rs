@@ -23,12 +23,17 @@ pub enum Command {
     TogglePause,
     /// Saves everything and ends the player.
     Quit,
-    /// Seconds from the start.
+    /// Seconds from the start. `rough` goes to the nearest key picture, which is instant also
+    /// in 4K: for dragging, followed by an exact one when the mouse is released.
     Seek {
         to: f64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        rough: bool,
     },
     Skip {
         by: f64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        rough: bool,
     },
     /// One picture forward, or back.
     Frame {
@@ -320,7 +325,8 @@ mod tests {
             assert_eq!(serde_json::from_str::<Command>(json).unwrap(), c);
         };
         same(Command::TogglePause, r#"{"do":"toggle_pause"}"#);
-        same(Command::Skip { by: -10.0 }, r#"{"do":"skip","by":-10.0}"#);
+        same(Command::Skip { by: -10.0, rough: false }, r#"{"do":"skip","by":-10.0}"#);
+        same(Command::Seek { to: 5.0, rough: true }, r#"{"do":"seek","to":5.0,"rough":true}"#);
         same(Command::Sound { to: Sound::Dub("bn".into()) }, r#"{"do":"sound","to":{"dub":"bn"}}"#);
         same(Command::Mode { to: Mode::Mixed }, r#"{"do":"mode","to":"mixed"}"#);
         same(Command::Repeat { mode: Repeat::All }, r#"{"do":"repeat","mode":"all"}"#);

@@ -121,7 +121,7 @@ Priority: **M** = must have for version 1, **S** = should have, **L** = later.
 
 | ID | Requirement | Pri |
 | --- | --- | --- |
-| FR-PLAY-010 | **Dubbing is off by default** for a newly opened item and is switched on with one button or key. The choice is remembered per item, and a global "always dub foreign-language media into X" option exists for those who want it. | M |
+| FR-PLAY-010 | **Dubbing is off by default** for a newly opened item and is switched on with one button or key. The choice is remembered per item, and a global "always dub foreign-language media into X" option exists for those who want it. **Decided for the owner (M2):** dubbing is never *made* unless asked for. A dub that was prepared on purpose plays by itself until the owner switches it off for that item, and subtitles then stay off until asked for. | M |
 | FR-PLAY-011 | The app starts and plays media with no AI provider, no engines and no models installed. First run does not require any AI setup. | M |
 | FR-PLAY-012 | **Playback speed** from 0.25x to 4x, in small steps by key and by a menu with presets, with pitch correction so voices do not sound high or low. One key resets to 1.0x. Speed is optionally remembered per item. | M |
 | FR-PLAY-013 | **Audio track menu** listing every track in the media with language, title, codec and channel layout, plus any Anuvox dub tracks. One key cycles tracks. External audio files can be added. | M |

@@ -28,6 +28,7 @@ const MIGRATIONS: &[&str] = &[
         speed REAL NOT NULL, audio INTEGER, subtitle INTEGER, audio_delay REAL NOT NULL, subtitle_delay REAL NOT NULL, sound TEXT, seen REAL NOT NULL);
      CREATE TABLE output (name TEXT PRIMARY KEY, volume REAL NOT NULL, delay REAL NOT NULL);
      CREATE TABLE player_session (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);",
+    "ALTER TABLE item ADD COLUMN added TEXT NOT NULL DEFAULT '[]';",
 ];
 
 pub struct Cache {

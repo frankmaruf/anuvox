@@ -9,7 +9,7 @@ use crate::{
 use anuvox_core::{
     cache::Cache,
     config::{DubConfig, PlayerConfig},
-    library::{self, Item, Library},
+    library::{self, Added, Item, Library},
     media,
     prepare::Dub,
 };
@@ -249,8 +249,8 @@ impl Controller {
             C::TogglePause if !open => self.load()?,
             C::TogglePause => self.toggle("pause")?,
             C::Quit => self.mpv.command(&["quit"])?,
-            C::Seek { to } => self.mpv.command(&["seek", &to.max(0.0).to_string(), "absolute", "exact"])?,
-            C::Skip { by } => self.mpv.command(&["seek", &by.to_string(), "relative", "exact"])?,
+            C::Seek { to, rough } => self.mpv.command(&["seek", &to.max(0.0).to_string(), "absolute", precision(rough)])?,
+            C::Skip { by, rough } => self.mpv.command(&["seek", &by.to_string(), "relative", precision(rough)])?,
             C::Frame { back } => self.mpv.command(&[if back { "frame-back-step" } else { "frame-step" }])?,
             C::Speed { to } => self.set_speed(to)?,
             C::SpeedBy { by } => {
@@ -269,12 +269,12 @@ impl Controller {
             }
             C::NextAudio => self.next_audio()?,
             C::AddAudio { file } => {
-                self.mpv.command(&["audio-add", &file, "select"])?;
+                self.add_file(Added { subtitle: false, file }, "select")?;
                 self.choose_sound(Sound::Original)?;
             }
             C::Subtitle { track } => self.mpv.set("sid", track_value(track))?,
             C::NextSubtitle => self.mpv.command(&["cycle", "sub"])?,
-            C::AddSubtitle { file } => self.mpv.command(&["sub-add", &file, "select"])?,
+            C::AddSubtitle { file } => self.add_file(Added { subtitle: true, file }, "select")?,
             C::AudioDelay { to } => self.mpv.set("audio-delay", json!(to + self.output.delay))?,
             C::SubtitleDelay { to } => self.mpv.set("sub-delay", json!(to))?,
             C::SubtitleSize { to } => self.mpv.set("sub-scale", json!(to.clamp(0.2, 5.0)))?,
@@ -391,8 +391,39 @@ impl Controller {
         Ok(())
     }
 
+    /// Adds a file to the open item, and to what is remembered about it.
+    fn add_file(&mut self, mut added: Added, flag: &str) -> Result<()> {
+        let item = self.item.as_mut().context("nothing is open")?;
+        if !queue::is_address(&added.file) {
+            added.file = std::path::absolute(&added.file)?.to_string_lossy().into_owned();
+        }
+        self.mpv.command(&[if added.subtitle { "sub-add" } else { "audio-add" }, &added.file, flag]).with_context(|| format!("cannot add {}", added.file))?;
+        if !item.added.contains(&added) {
+            item.added.push(added);
+        }
+        Ok(())
+    }
+
+    /// Adds the files of last time, then chooses the tracks, which may be among them.
+    fn add_files_again(&mut self) -> Result<()> {
+        let Some(item) = &self.item else { return Ok(()) };
+        let (files, audio, subtitle) = (item.added.clone(), item.audio, item.subtitle);
+        for f in &files {
+            if let Err(e) = self.add_file(f.clone(), "auto") {
+                tracing::warn!("{e:#}");
+            }
+        }
+        for (property, id) in [("aid", audio), ("sid", subtitle)] {
+            if let Some(id) = id.filter(|_| !files.is_empty()) {
+                self.mpv.set(property, track_value(id)).ok(); // not there when its file is lost
+            }
+        }
+        Ok(())
+    }
+
+    /// Changes the sound, or nothing at all when the wanted dub is not there.
     fn use_sound(&mut self, to: Sound) -> Result<()> {
-        self.voice = None;
+        let mut new = None;
         if let Sound::Dub(lang) = &to {
             let key = self.item.as_ref().context("nothing is open")?.key.clone();
             let dubs = self.cache.dubs(&key)?;
@@ -406,10 +437,14 @@ impl Controller {
                 clock.update(self.state.position, now);
                 clock.set_paused(self.state.status == Status::Paused, now);
             }
-            self.voice = Some(voice);
+            new = Some(voice);
             if self.state.mode == Mode::Original {
                 self.state.mode = Mode::Dub;
             }
+        }
+        self.voice = new;
+        if self.voice.is_none() {
+            self.set_original(1.0);
         }
         self.state.sound = to;
         self.changed = true;
@@ -438,8 +473,11 @@ impl Controller {
         let start = if p.resume { item.resume_at() } else { None };
         item.position = start.unwrap_or(0.0);
         self.mpv.set("start", json!(start.map_or("none".into(), |s| format!("{s:.3}"))))?;
-        self.mpv.set("aid", item.audio.map_or(json!("auto"), track_value))?;
-        self.mpv.set("sid", item.subtitle.map_or(json!("auto"), track_value))?;
+        // With added files the choice is made once they are there: mpv would take the number of a
+        // track that is still missing, and then see no change when it is set again.
+        let choice = |id: Option<i64>| id.filter(|_| item.added.is_empty()).map_or(json!("auto"), track_value);
+        self.mpv.set("aid", choice(item.audio))?;
+        self.mpv.set("sid", choice(item.subtitle))?;
         self.mpv.set("audio-delay", json!(item.audio_delay + self.output.delay))?;
         self.mpv.set("sub-delay", json!(item.subtitle_delay))?;
         if p.remember_speed && item.speed > 0.0 {
@@ -619,6 +657,11 @@ impl Controller {
                 let wanted = wanted.map(Sound::Dub).or(self.wanted_sound.take());
                 let sound = wanted.unwrap_or_else(|| first_sound(item.sound.as_deref(), &dubs, &self.settings.player.dub_language));
                 self.state.dubs = dubs;
+                self.add_files_again()?;
+                // A dub replaces reading: subtitles appear only when the user asks for them.
+                if matches!(sound, Sound::Dub(_)) && self.item.as_ref().is_some_and(|i| i.subtitle.is_none()) {
+                    self.mpv.set("sid", json!("no"))?;
+                }
                 self.use_sound(sound)?;
             }
             Event::Running => {
@@ -767,6 +810,10 @@ impl Controller {
         }
         Ok(())
     }
+}
+
+fn precision(rough: bool) -> &'static str {
+    if rough { "keyframes" } else { "exact" }
 }
 
 /// mpv names "no track" with a word.
