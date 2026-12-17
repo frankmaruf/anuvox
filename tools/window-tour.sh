@@ -14,6 +14,8 @@ run() { XDG_DATA_HOME="$W/data" XDG_CONFIG_HOME="$W/config" XDG_CACHE_HOME="$W/c
 for film in "$@"; do run "$film" --check /dev/null & P=$!; sleep 14; kill $P; wait $P 2>/dev/null || true; done   # a history to show
 # Only on the hidden screen: elsewhere it would replace what the user has copied.
 if [[ ${WAYLAND_DISPLAY:-} == anuvox-hidden-* ]] && command -v wl-copy >/dev/null; then printf "%s" "$(realpath "$1")" | wl-copy; export ANUVOX_COPIED=1; else echo "(pasting is not tried here)"; fi
-run "$@" --tour "$OUT" | tee "$W/said"
+echo ";FFMETADATA1" > "$W/chapters"
+for i in $(seq 12); do printf '[CHAPTER]\nTIMEBASE=1/1\nSTART=%d\nEND=%d\ntitle=Part %d\n' $((i * 50 - 50)) $((i * 50)) "$i" >> "$W/chapters"; done
+run "$@" --mpv "chapters-file=$W/chapters" --tour "$OUT" | tee "$W/said"
 for f in "$OUT"/*.ppm; do ffmpeg -nostdin -v error -y -i "$f" "${f%.ppm}.png"; rm "$f"; done
 grep -q '^0 of' "$W/said"

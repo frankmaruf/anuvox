@@ -6,6 +6,7 @@
 
 mod awake;
 mod check;
+mod clipboard;
 mod drop;
 mod keys;
 mod page;
@@ -98,6 +99,8 @@ fn main() -> Result<()> {
     let state = window::connect(&app, handle, &dirs, &page, &send, window::Signals { can_draw, freed }, check)?;
 
     let weak = app.as_weak();
+    let pictures = clipboard::start(move |problem| drop(weak.upgrade_in_event_loop(move |app| window::tell(&app, &problem))));
+    let weak = app.as_weak();
     mpv.before_close(move || {
         weak.upgrade_in_event_loop(|app| app.hide().unwrap_or_else(|e| tracing::warn!("{e}"))).ok();
         gone.recv_timeout(Duration::from_secs(5)).ok();
@@ -111,6 +114,7 @@ fn main() -> Result<()> {
         let cache = Cache::open(&database, &dirs.data.join("clips"))?;
         let mut player = Controller::new(Box::new(mpv), Library::open(&database)?, cache, settings, Box::new(anuvox_player::system_output))?;
         player.follow_settings(changes);
+        player.copy_pictures_with(Box::new(move |png| drop(pictures.send(png))));
         player.run(&commands, false, |s| state.show(s))
     })?;
     if args.check_menu {

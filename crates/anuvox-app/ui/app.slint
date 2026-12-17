@@ -35,7 +35,7 @@ export component App inherits Window {
     out property <length> stage-width: side != "" ? root.width - min(400px, root.width * 0.45) : root.width;
     out property <length> stage-height: root.height;
     out property <bool> glass: Player.open && !settings && (awake || menu != "" || flash.shown || toast.shown || figures);
-    // Open menu: "volume", "sound", "subtitles", "speed", "more". Open panel: "queue".
+    // Open menu: "volume", "sound", "subtitles", "speed", "more", "chapters". Open panel: "queue".
     in-out property <string> menu;
     in-out property <string> side;
     in-out property <bool> figures;
@@ -79,6 +79,11 @@ export component App inherits Window {
         if (root.paused-for-settings) { Player.act("play"); }
     }
 
+    function show-chapters() {
+        if (root.menu == "chapters" || Player.chapter-rows.length == 0) { root.menu = ""; return; }
+        if (root.menu != "more") { more.at-x = root.stage-width - 24px; more.at-y = 84px; }
+        root.menu = "chapters";
+    }
     function wake() { root.awake = true; rest.restart(); }
     // Letters pressed while no film is open are the start of a name.
     public function type(text: string) { start.type(text); }
@@ -104,6 +109,7 @@ export component App inherits Window {
             if (root.does == "browse") { Player.browse("open"); }
             if (root.does == "settings") { root.open-settings(); }
             if (root.does == "facts" && Player.open) { root.figures = !root.figures; }
+            if (root.does == "chapters" && Player.open) { root.show-chapters(); }
             if (root.does == "queue" && Player.open) { root.side = root.side == "queue" ? "" : "queue"; }
             root.does == "" ? reject : accept
         }
@@ -168,7 +174,7 @@ export component App inherits Window {
         }
         // A click beside an open menu closes it and does nothing else.
         if root.menu != "": TouchArea {
-            height: root.menu == "more" ? parent.height : island.y;
+            height: root.menu == "more" || root.menu == "chapters" ? parent.height : island.y;
             clicked => { root.menu = ""; }
             pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { root.menu = ""; } }
         }
@@ -231,11 +237,23 @@ export component App inherits Window {
             VerticalLayout { padding-left: 10px; padding-right: 10px; spacing: 2px;
                 Option { name: "Open a file"; icon: Icons.folder; chosen => { root.menu = ""; Player.browse("open"); } }
                 Option { name: "Queue"; icon: Icons.queue; chosen => { root.menu = ""; root.side = "queue"; } }
+                if Player.chapter-rows.length > 0: Option { name: "Chapters"; icon: "M5 4.5 v15 M9 6 h10.5 M9 12 h7 M9 18 h10.5"; chosen => { root.show-chapters(); } }
+                Option { name: "Copy this picture"; icon: "M9 8.5 h9 a1.5 1.5 0 0 1 1.5 1.5 v9 a1.5 1.5 0 0 1 -1.5 1.5 h-9 a1.5 1.5 0 0 1 -1.5 -1.5 v-9 a1.5 1.5 0 0 1 1.5 -1.5 Z M4.5 15 v-9 a1.5 1.5 0 0 1 1.5 -1.5 h9"; chosen => { root.menu = ""; Player.act("copy"); } }
                 Option { name: "Save this picture"; icon: "M4 7.5 h3.5 l1.5 -2.5 h6 l1.5 2.5 h3.5 v11.5 h-16 Z M12 10 a3.2 3.2 0 1 0 0 6.4 a3.2 3.2 0 1 0 0 -6.4"; chosen => { root.menu = ""; Player.act("picture"); } }
                 Option { name: "Full screen"; icon: Icons.fullscreen; chosen => { root.menu = ""; Player.act("toggle_fullscreen"); } }
                 Option { name: "Picture facts"; icon: "M5 19 v-7 M12 19 V5 M19 19 v-10"; on: root.figures; chosen => { root.menu = ""; root.figures = !root.figures; } }
                 Option { name: "Close the film"; icon: Icons.close; chosen => { root.menu = ""; root.side = ""; Player.act("close"); } }
             }
+        }
+
+        if root.menu == "chapters": Menu {
+            title: "Chapters";
+            // Two rows before the one that runs now.
+            from: (Player.chapter-now - 2) * 56px;
+            blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
+            most: min(root.height - 24px, 560px);
+            x: clamp(more.at-x, 12px, root.stage-width - self.width - 12px); y: clamp(more.at-y, 12px, root.height - self.height - 12px);
+            Options { rows: Player.chapter-rows; chosen(id) => { root.menu = ""; Player.choose-chapter(id); } }
         }
 
         if root.figures: Glass {

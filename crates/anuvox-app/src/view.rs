@@ -120,6 +120,17 @@ pub fn subtitles(s: &State) -> Vec<Choice> {
     rows
 }
 
+pub fn chapters(s: &State) -> Vec<Choice> {
+    let row = |(i, c): (usize, &anuvox_player::control::Chapter)| Choice { id: i as i32, name: c.title.clone(), note: clock(c.start), on: s.chapter == Some(i), voice: false };
+    s.chapters.iter().enumerate().map(row).collect()
+}
+
+/// What is at this time, for the pointer on the seek bar.
+pub fn place(s: &State, at: f64) -> String {
+    let chapter = s.chapters.iter().rfind(|c| c.start <= at).map(|c| format!("   {}", c.title));
+    clock(at) + &chapter.unwrap_or_default()
+}
+
 /// Where the sound can go; the number is the place in the player's own list.
 pub fn outputs(s: &State) -> Vec<Choice> {
     let row = |(i, o): (usize, &anuvox_player::control::Output)| Choice {
@@ -262,6 +273,14 @@ mod tests {
         assert!(subtitles(&playing()).is_empty());
         let rows = subtitles(&State { tracks: vec![track(TrackKind::Subtitle, 4, Some("en"), false)], ..playing() });
         assert_eq!(rows.iter().map(|r| (r.name.as_str(), r.on)).collect::<Vec<_>>(), [("Off", true), ("English", false)]);
+    }
+
+    #[test]
+    fn lists_chapters_and_names_them_on_the_seek_bar() {
+        let chapter = |title: &str, start| anuvox_player::control::Chapter { title: title.into(), start };
+        let s = State { chapters: vec![chapter("Opening", 5.0), chapter("The station", 90.0)], chapter: Some(1), ..playing() };
+        assert_eq!(chapters(&s).iter().map(|c| (c.id, c.note.as_str(), c.on)).collect::<Vec<_>>(), [(0, "0:05", false), (1, "1:30", true)]);
+        assert_eq!([2.0, 5.0, 100.0].map(|t| place(&s, t)), ["0:02", "0:05   Opening", "1:40   The station"]);
     }
 
     #[test]

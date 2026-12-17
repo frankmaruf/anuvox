@@ -33,11 +33,27 @@ fn key(app: &App, text: &str) {
     app.window().dispatch_event(WindowEvent::KeyReleased { text: text.into() });
 }
 
-/// Width and height of a PNG file.
 fn image_size(file: &str) -> Option<(u32, u32)> {
-    let b = std::fs::read(file).ok()?;
+    png_size(&std::fs::read(file).ok()?)
+}
+
+/// What another program gets when it asks for the copied picture.
+fn pasted_picture() -> Option<(u32, u32)> {
+    png_size(&std::process::Command::new("wl-paste").args(["--type", "image/png"]).output().ok()?.stdout)
+}
+
+/// Width and height of a PNG file.
+fn png_size(b: &[u8]) -> Option<(u32, u32)> {
     let number = |at: usize| Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?));
     Some((number(16)?, number(20)?))
+}
+
+/// How bright the island is where it lies over the film, 0 to 255.
+fn glass(app: &App) -> Option<u32> {
+    let (shot, scale) = (app.window().take_snapshot().ok()?, app.window().scale_factor());
+    let (x, y) = island(app, -250.0, 8.0);
+    let at = (y * scale) as u32 * shot.width() + (x * scale) as u32;
+    shot.as_slice().get(at as usize).map(|p| (u32::from(p.r) + u32::from(p.g) + u32::from(p.b)) / 3)
 }
 
 /// The settings file as it is now.
@@ -58,6 +74,7 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
     let playing = || -> Box<dyn Fn(&App) -> bool> { Box::new(move |_| state().status == Status::Playing) };
     let paused = || -> Box<dyn Fn(&App) -> bool> { Box::new(move |_| state().status == Status::Paused) };
     let point = |app: &App, x: f32, y: f32| at(app, |position| WindowEvent::PointerMoved { position }, x, y);
+    let (dark, bright) = (send.clone(), send.clone());
     let (open, close, typed, count) = (send.clone(), send.clone(), items.last().cloned().unwrap_or_default(), items.len());
     // Name, how long to wait before looking, what to do, what must be true then.
     #[rustfmt::skip]
@@ -93,6 +110,21 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         ("more", 500, Box::new(|app| click(app, app.get_stage_width() - 52.0, 50.0)), menu("more")),
         ("escape", 300, special(Key::Escape), menu("")),
         ("saved", 1500, letter("s"), Box::new(move |_| state().notice.is_some_and(|n| n.1.strip_prefix("Saved ").and_then(image_size) == Some((1280, 720))))),
+        ("picture-copied", 1500, Box::new(|app| {
+            app.window().dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
+            key(app, "c");
+            app.window().dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
+        }), Box::new(|_| std::env::var_os("ANUVOX_COPIED").is_none() || pasted_picture() == Some((1280, 720)))),
+        // Made by tools/window-tour.sh: twelve, fifty seconds each.
+        ("chapters", 500, letter("c"), Box::new(|app| app.get_menu() == "chapters" && app.global::<Player>().get_chapter_rows().row_count() == 12)),
+        ("chapter-chosen", 700, Box::new(|app| click(app, app.get_stage_width() - 180.0, 551.0)), Box::new(move |app| app.get_menu().is_empty() && (500.0..503.0).contains(&state().position))),
+        // Through the glass one sees the film as it is now: a dark scene, then a camera flash.
+        ("glass-dark", 900, Box::new(move |_| [Command::Pause, Command::Seek { to: 355.0, rough: false }].into_iter().for_each(|c| drop(dark.send(c)))), Box::new(|app| glass(app).is_some_and(|x| x < 40))),
+        ("glass-bright", 900, Box::new(move |_| drop(bright.send(Command::Seek { to: 358.7, rough: false }))), Box::new(|app| glass(app).is_some_and(|x| x > 50))),
+        ("glass-again", 500, Box::new(move |app| {
+            key(app, " ");
+            point(app, 600.0, 300.0); // or the controls are gone by the next step
+        }), playing()),
         ("pasted-nonsense", 700, Box::new(|app| app.global::<Player>().invoke_open_item("some words".into())), Box::new(move |_| state().status == Status::Playing && state().queue.len() == count)),
         ("queue", 700, Box::new(|app| click(app, app.get_stage_width() - 140.0, 50.0)), Box::new(|app| app.get_side() == "queue" && app.get_stage_width() < 1000.0)),
         ("facts", 700, letter("i"), Box::new(|app| app.get_figures() && app.global::<Player>().get_statistics().contains("720"))),

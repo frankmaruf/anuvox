@@ -31,6 +31,7 @@ fn actions() -> Vec<(&'static str, Action, &'static [&'static str])> {
         ("Previous in the queue", P(Command::Previous), &[]),
         ("Next chapter", P(Command::ChapterBy { by: 1 }), &["PGUP"]),
         ("Previous chapter", P(Command::ChapterBy { by: -1 }), &["PGDWN"]),
+        ("Chapters", W("chapters"), &["c"]),
         // Up and down, as in most players. mpv alone would move by a minute.
         ("Louder", P(Command::VolumeBy { by: 5.0 }), &["UP"]),
         ("Quieter", P(Command::VolumeBy { by: -5.0 }), &["DOWN"]),
@@ -46,6 +47,7 @@ fn actions() -> Vec<(&'static str, Action, &'static [&'static str])> {
         ("Full screen", P(Command::ToggleFullscreen), &["f", "F11"]),
         ("Save the picture with subtitles", P(Command::Screenshot { subtitles: true }), &[]),
         ("Save the picture without subtitles", P(Command::Screenshot { subtitles: false }), &[]),
+        ("Copy the picture", P(Command::CopyPicture { subtitles: true }), &["Ctrl+c"]),
         ("Open a file", W("browse"), &["Ctrl+o"]),
         ("Show the queue", W("queue"), &["Ctrl+l"]),
         ("Picture facts", W("facts"), &["i"]),

@@ -139,6 +139,11 @@ pub enum Command {
         #[serde(default)]
         subtitles: bool,
     },
+    /// Puts the picture into the clipboard, where the program around the player has one.
+    CopyPicture {
+        #[serde(default)]
+        subtitles: bool,
+    },
     HardwareDecoding {
         on: bool,
     },

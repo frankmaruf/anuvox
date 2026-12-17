@@ -6,7 +6,7 @@ use crate::{
     view,
 };
 use anuvox_core::{
-    config::{Config, DubConfig, PlayerConfig, Wheel},
+    config::{Config, DubConfig, PlayerConfig, Quality, Wheel},
     lang::TARGETS,
 };
 use std::path::PathBuf;
@@ -66,6 +66,9 @@ pub struct About {
 
 const WHEEL: [(Wheel, &str, &str); 3] = [(Wheel::Volume, "volume", "Volume"), (Wheel::Seek, "seek", "Jump"), (Wheel::Nothing, "nothing", "Nothing")];
 
+const QUALITY: [(Quality, &str, &str); 5] =
+    [(Quality::Best, "best", "Best"), (Quality::P1080, "1080", "1080p"), (Quality::P720, "720", "720p"), (Quality::P480, "480", "480p"), (Quality::Sound, "sound", "Sound only")];
+
 pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
     let (p, d) = (&c.player, &c.dub);
     let mut list: Vec<Setting> = Vec::new();
@@ -77,6 +80,15 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
     add(section, "remember_speed", "Every film keeps its own speed", "Otherwise the speed stays as it is when the next film starts".into(), Kind::Switch(p.remember_speed));
     let wheel = WHEEL.iter().position(|w| w.0 == p.wheel).unwrap_or(0);
     add(section, "wheel", "Mouse wheel over the film", "Volume, or five seconds back and forward".into(), Kind::Pick(WHEEL.map(|w| w.2.to_string()).into(), wheel));
+
+    let quality = QUALITY.iter().position(|q| q.0 == p.online_quality).unwrap_or(0);
+    add(
+        section,
+        "online_quality",
+        "Videos from the internet",
+        "At most this sharp, from the next one on. Less spares a slow connection".into(),
+        Kind::Pick(QUALITY.map(|q| q.2.to_string()).into(), quality),
+    );
 
     section += 1;
     add(
@@ -198,6 +210,7 @@ pub fn edit(c: &Config, id: &str, input: Input) -> Vec<Edit> {
         ("hardware_decoding", Input::On(on)) => switch(on, usual.0.hardware_decoding),
         ("subtitle_box", Input::On(on)) => switch(on, usual.0.subtitle_box),
         ("wheel", Input::Pick(n)) => WHEEL.get(n).map(|w| put("player", w.1.into(), w.0 == usual.0.wheel)).unwrap_or_default(),
+        ("online_quality", Input::Pick(n)) => QUALITY.get(n).map(|q| put("player", q.1.into(), q.0 == usual.0.online_quality)).unwrap_or_default(),
         ("dub_language", Input::Pick(n)) => {
             let code = TARGETS.iter().rev().nth(n).map(|l| l.code).filter(|l| *l != p.dub_language);
             put("player", code.unwrap_or_default().into(), code.is_none())

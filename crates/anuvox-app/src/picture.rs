@@ -29,8 +29,11 @@ unsafe extern "C" fn on_update(ctx: *mut c_void) {
     unsafe { (*(ctx as *const Box<dyn Fn() + Send + Sync>))() }
 }
 
-/// Copies of the picture, each smaller and softer. The last one lies behind the glass.
-const SIZES: [i32; 5] = [1, 4, 8, 16, 8];
+/// Copies of the picture, each smaller and softer. The last two lie behind the glass, in turn:
+/// Slint draws rounded areas once and keeps them until something about them changes, and new
+/// content of the same texture is no change to it. The glass would show the past.
+const SIZES: [i32; 6] = [1, 4, 8, 16, 8, 8];
+const GLASS: usize = SIZES.len() - 2;
 
 struct Target {
     fbo: glow::Framebuffer,
@@ -46,13 +49,16 @@ pub struct Picture {
     /// Replaced when the size changed. Slint may still show them for one more frame.
     old: Vec<Target>,
     blurred: bool,
+    /// Which of the two lies behind the glass.
+    turn: usize,
 }
 
 /// What the window has to do after [`Picture::draw`].
 #[derive(Default)]
 pub struct Drawn {
-    /// New textures to show: the picture and its blurred copy.
-    pub images: Option<(slint::Image, slint::Image)>,
+    /// New textures to show.
+    pub picture: Option<slint::Image>,
+    pub glass: Option<slint::Image>,
     pub new_picture: bool,
 }
 
@@ -83,7 +89,7 @@ impl Picture {
         let ready = Box::into_raw(Box::new(ready));
         // SAFETY: `mpv` was just created, `ready` lives forever.
         unsafe { sys::mpv_render_context_set_update_callback(mpv, Some(on_update), ready.cast()) };
-        Ok(Picture { gl, mpv, targets: vec![], old: vec![], blurred: false })
+        Ok(Picture { gl, mpv, targets: vec![], old: vec![], blurred: false, turn: 0 })
     }
 
     /// Draws the newest picture at this size, if anything about it is new.
@@ -94,13 +100,13 @@ impl Picture {
         let flags = unsafe { sys::mpv_render_context_update(self.mpv) };
         let new_picture = flags & u64::from(sys::mpv_render_update_flag_MPV_RENDER_UPDATE_FRAME) != 0;
         let (w, h) = (width.max(16) as i32, height.max(16) as i32);
-        let mut images = None;
+        let mut drawn = Drawn { new_picture, ..Default::default() };
         if self.targets.first().is_none_or(|t| (t.width, t.height) != (w, h)) {
             let made = SIZES.iter().map(|d| self.target(w / d, h / d)).collect::<Result<Vec<_>>>()?;
             self.old = std::mem::replace(&mut self.targets, made);
-            images = Some((self.targets[0].image(), self.targets[SIZES.len() - 1].image()));
+            (drawn.picture, drawn.glass) = (Some(self.targets[0].image()), Some(self.targets[GLASS + self.turn].image()));
         }
-        if new_picture || images.is_some() {
+        if new_picture || drawn.picture.is_some() {
             let mut fbo = sys::mpv_opengl_fbo { fbo: self.targets[0].fbo.0.get() as c_int, w, h, internal_format: 0 };
             let (mut flip, mut wait): (c_int, c_int) = (0, 0);
             let mut params = [
@@ -115,12 +121,16 @@ impl Picture {
             self.blurred = false;
         }
         if glass && !self.blurred {
-            self.targets.windows(2).for_each(|t| self.copy(&t[0], &t[1]));
+            self.turn = 1 - self.turn;
+            let soft = GLASS + self.turn;
+            self.targets[..GLASS].windows(2).for_each(|t| self.copy(&t[0], &t[1]));
+            self.copy(&self.targets[GLASS - 1], &self.targets[soft]);
+            drawn.glass = Some(self.targets[soft].image());
             self.blurred = true;
         }
         // SAFETY: gives Slint back the window as its target.
         unsafe { self.gl.bind_framebuffer(glow::FRAMEBUFFER, None) };
-        Ok(Drawn { images, new_picture })
+        Ok(drawn)
     }
 
     /// Tells mpv that the window's frame is on the screen, for its timing.

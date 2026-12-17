@@ -86,7 +86,7 @@ component Field inherits Rectangle {
 
 component Segments inherits Rectangle {
     in property <Setting> s;
-    property <length> part: 100px;
+    property <length> part: s.options.length > 4 ? 84px : 100px;
     width: s.options.length * part + 6px; height: 40px; border-radius: 20px; background: Theme.raised;
     Rectangle { x: 3px + s.at * root.part; y: 3px; width: root.part; height: 34px; border-radius: 17px; background: rgba(255, 255, 255, 0.16); animate x { duration: Theme.quick; easing: ease-out; } }
     for o[i] in s.options: Label {

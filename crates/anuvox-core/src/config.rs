@@ -134,6 +134,36 @@ pub enum Wheel {
     Nothing,
 }
 
+/// The most an online video may bring with it. Small pictures spare a slow connection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Quality {
+    #[default]
+    #[serde(rename = "best")]
+    Best,
+    #[serde(rename = "1080")]
+    P1080,
+    #[serde(rename = "720")]
+    P720,
+    #[serde(rename = "480")]
+    P480,
+    #[serde(rename = "sound")]
+    Sound,
+}
+
+impl Quality {
+    /// The choice in yt-dlp's words. Each ends with something that every site has.
+    pub fn formats(self) -> String {
+        let at_most = |h: u32| format!("bestvideo[height<=?{h}]+bestaudio/best[height<=?{h}]/worst");
+        match self {
+            Quality::Best => "bestvideo+bestaudio/best".into(),
+            Quality::P1080 => at_most(1080),
+            Quality::P720 => at_most(720),
+            Quality::P480 => at_most(480),
+            Quality::Sound => "bestaudio/best".into(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PlayerConfig {
@@ -162,6 +192,8 @@ pub struct PlayerConfig {
     pub subtitle_box: bool,
     /// What the mouse wheel does over the film.
     pub wheel: Wheel,
+    /// For videos from sites, from the next one on.
+    pub online_quality: Quality,
     /// Any further mpv options by name, used from the next start.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub mpv: BTreeMap<String, String>,
@@ -193,6 +225,7 @@ impl Default for PlayerConfig {
             subtitle_position: 100.0,
             subtitle_box: false,
             wheel: Wheel::default(),
+            online_quality: Quality::default(),
             mpv: BTreeMap::new(),
         }
     }

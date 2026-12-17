@@ -164,6 +164,8 @@ fn take_in(app: &App, s: State) {
     fill(&p.get_sounds(), choices(view::sounds(&s)), |m| p.set_sounds(m));
     fill(&p.get_subtitles(), choices(view::subtitles(&s)), |m| p.set_subtitles(m));
     fill(&p.get_outputs(), choices(view::outputs(&s)), |m| p.set_outputs(m));
+    fill(&p.get_chapter_rows(), choices(view::chapters(&s)), |m| p.set_chapter_rows(m));
+    p.set_chapter_now(s.chapter.unwrap_or(0) as i32);
     let marks = s.chapters.iter().map(|c| (c.start / s.duration.max(1.0)) as f32).filter(|x| *x > 0.001 && *x < 1.0);
     fill(&p.get_chapters(), marks.collect(), |m| p.set_chapters(m));
     let queue = s.queue.iter().map(|e| Queued { id: e.id as i32, title: e.title.as_str().into(), now: Some(e.id) == s.current });
@@ -232,6 +234,7 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
             "back" => Command::Skip { by: -10.0, rough: false },
             "forward" => Command::Skip { by: 10.0, rough: false },
             "picture" => Command::Screenshot { subtitles: false },
+            "copy" => Command::CopyPicture { subtitles: false },
             "shuffle-on" => Command::Shuffle { on: true },
             "shuffle-off" => Command::Shuffle { on: false },
             "repeat-off" => Command::Repeat { mode: Repeat::Off },
@@ -246,7 +249,12 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
     });
     let send = to_player.clone();
     p.on_seek(move |part, rough| send(Command::Seek { to: f64::from(part) * state().duration, rough }));
-    p.on_time_at(move |part| view::clock(f64::from(part) * state().duration).into());
+    p.on_time_at(move |part| {
+        let s = state();
+        view::place(&s, f64::from(part) * s.duration).into()
+    });
+    let send = to_player.clone();
+    p.on_choose_chapter(move |n| send(Command::Chapter { to: n as usize }));
     let send = to_player.clone();
     p.on_set_volume(move |v| send(Command::Volume { to: snap(v, 100.0, 4.0) }));
     let send = to_player.clone();
@@ -493,10 +501,9 @@ pub fn connect(app: &App, mpv: Handle, dirs: &Dirs, page: &Rc<Page>, send: &Send
                     let pixels = |length: f32| (length * scale).round() as u32;
                     match p.draw(pixels(app.get_stage_width()), pixels(app.get_stage_height()), app.get_glass()) {
                         Ok(drawn) => {
-                            if let Some((picture, blurred)) = drawn.images {
-                                app.global::<Film>().set_picture(picture);
-                                app.global::<Film>().set_blurred(blurred);
-                            }
+                            let film = app.global::<Film>();
+                            drawn.picture.into_iter().for_each(|i| film.set_picture(i));
+                            drawn.glass.into_iter().for_each(|i| film.set_blurred(i));
                             if let Some(c) = check.borrow_mut().as_mut() {
                                 c.frame(drawn.new_picture);
                             }

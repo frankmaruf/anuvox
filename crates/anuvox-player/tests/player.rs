@@ -388,6 +388,12 @@ fn takes_pictures(connect: Connect) {
     let mut files: Vec<_> = std::fs::read_dir(p.path("shots")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     files.sort();
     assert_eq!(files, ["film 00-00-00 (1).png", "film 00-00-00.png"]);
+    c.apply(C::CopyPicture { subtitles: false });
+    assert!(notice(c.state()).contains("only be copied in Anuvox's own window"), "{}", notice(c.state()));
+    let (send, copied) = std::sync::mpsc::channel();
+    c.copy_pictures_with(Box::new(move |png| send.send(png).unwrap()));
+    c.apply(C::CopyPicture { subtitles: false });
+    assert!(copied.try_recv().unwrap().starts_with(b"\x89PNG") && notice(c.state()) == "Picture copied");
     let before = c.state().position;
     c.apply(C::Frame { back: false });
     until(&mut c, 3.0, "one picture further", |s| s.position > before && s.position < before + 0.1);

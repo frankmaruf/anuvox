@@ -8,7 +8,7 @@ use crate::{
 };
 use anuvox_core::{
     cache::Cache,
-    config::{DubConfig, PlayerConfig},
+    config::{DubConfig, PlayerConfig, Quality},
     library::{self, Added, Item, Library},
     media,
     prepare::Dub,
@@ -42,6 +42,9 @@ pub struct Settings {
 /// How the player finds out which output the system uses.
 pub type OutputProbe = Box<dyn FnMut() -> Option<String> + Send>;
 
+/// Takes a picture for the clipboard, as a PNG file.
+pub type Copier = Box<dyn FnMut(Vec<u8>) + Send>;
+
 pub struct Controller {
     mpv: Box<dyn Transport>,
     library: Library,
@@ -49,6 +52,7 @@ pub struct Controller {
     settings: Settings,
     new_settings: Option<Receiver<Settings>>,
     probe: OutputProbe,
+    copier: Option<Copier>,
     queue: Queue,
     state: State,
     /// The open item as it will be saved.
@@ -125,6 +129,7 @@ impl Controller {
             settings,
             new_settings: None,
             probe,
+            copier: None,
             queue: Queue::default(),
             state: State::default(),
             item: None,
@@ -152,6 +157,11 @@ impl Controller {
     /// control may play films, but not rewrite the settings.
     pub fn follow_settings(&mut self, changes: Receiver<Settings>) {
         self.new_settings = Some(changes);
+    }
+
+    /// How pictures get into the clipboard. Without this they cannot be copied.
+    pub fn copy_pictures_with(&mut self, copier: Copier) {
+        self.copier = Some(copier);
     }
 
     fn use_settings(&mut self, new: Settings) -> Result<()> {
@@ -394,6 +404,7 @@ impl Controller {
             }
             C::ToggleFullscreen => self.toggle("fullscreen")?,
             C::Screenshot { subtitles } => self.screenshot(subtitles)?,
+            C::CopyPicture { subtitles } => self.copy_picture(subtitles)?,
             C::HardwareDecoding { on } => self.mpv.set("hwdec", json!(if on { "auto-safe" } else { "no" }))?,
             C::ClearHistory => {
                 if !open {
@@ -652,6 +663,19 @@ impl Controller {
         let path: PathBuf = (0..).map(file).find(|p| !p.exists()).context("no free file name")?;
         self.mpv.command(&["screenshot-to-file", &path.to_string_lossy(), if subtitles { "subtitles" } else { "video" }])?;
         self.notice(format!("Saved {}", path.display()));
+        Ok(())
+    }
+
+    fn copy_picture(&mut self, subtitles: bool) -> Result<()> {
+        if self.item.is_none() {
+            bail!("nothing is open");
+        }
+        let copier = self.copier.as_mut().context("pictures can only be copied in Anuvox's own window")?;
+        let folder = tempfile::tempdir()?;
+        let file = folder.path().join("picture.png");
+        self.mpv.command(&["screenshot-to-file", &file.to_string_lossy(), if subtitles { "subtitles" } else { "video" }])?;
+        copier(std::fs::read(&file)?);
+        self.notice("Picture copied");
         Ok(())
     }
 
@@ -961,6 +985,12 @@ fn tell_mpv(mpv: &mut dyn Transport, new: &PlayerConfig, old: Option<&PlayerConf
         if known.as_ref().is_none_or(|k| k[i].1 != value) {
             mpv.set(property, value)?;
         }
+    }
+    let quality = new.online_quality;
+    if old.map_or(quality != Quality::default(), |o| o.online_quality != quality)
+        && let Err(e) = mpv.set("ytdl-format", json!(quality.formats()))
+    {
+        tracing::warn!("online quality: {e:#}"); // mpv can be built without support for sites
     }
     Ok(())
 }

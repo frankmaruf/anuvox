@@ -98,6 +98,8 @@ export component Option inherits Rectangle {
 export component Menu inherits Glass {
     in property <string> title;
     in property <length> most: 480px;
+    // Where a long list starts, so that what is on can be seen.
+    in property <length> from;
     width: 332px;
     height: min(most, content.preferred-height + 20px);
     border-radius: 22px;
@@ -106,6 +108,10 @@ export component Menu inherits Glass {
     Flickable {
         y: 10px; height: parent.height - 20px;
         content-height: content.preferred-height;
+        // The size is known only after the first drawing.
+        property <length> place: -clamp(root.from, 0px, max(0px, self.content-height - self.height));
+        property <bool> placed;
+        Timer { interval: 1ms; running: !parent.placed && root.from > 0px; triggered => { parent.placed = true; parent.content-y = parent.place; } }
         content := VerticalLayout {
             alignment: start;
             if root.title != "": Rectangle { height: 34px; Label { x: 24px; height: 28px; text: root.title; font-size: Theme.small; color: Theme.text2; font-weight: 500; } }

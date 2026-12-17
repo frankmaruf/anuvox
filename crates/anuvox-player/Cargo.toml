@@ -20,7 +20,5 @@ libc = { version = "0.2", optional = true }
 libmpv2-sys = { version = "4", optional = true }
 serde.workspace = true
 serde_json.workspace = true
-tracing.workspace = true
-
-[dev-dependencies]
 tempfile.workspace = true
+tracing.workspace = true
