@@ -1,0 +1,240 @@
+//! Makes dubs while a film is watched. The work runs on a thread of its own, with its own
+//! connection to the database, and ends with everything it started when the studio closes.
+
+pub mod engines;
+
+use anuvox_core::{
+    cache::Cache,
+    config::{ClaudeProfile, Config, Dirs},
+    dubber::{Dubber, News, Wish},
+    engine::{Hopeless, TranslateItem, Translator, UsedUp},
+    lang::{self, Lang},
+    media::Media,
+    pieces::{self, Want},
+    prepare::{Engines, Options},
+};
+use anuvox_llm::claude_code::{Account, ClaudeTranslator};
+use anyhow::{Result, bail};
+use async_trait::async_trait;
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        mpsc::{Receiver, Sender, channel},
+    },
+    thread::JoinHandle,
+    time::{Duration, SystemTime},
+};
+use tokio::sync::watch;
+
+/// After a used-up plan. Asking earlier would only take from what the owner needs elsewhere.
+const USED_UP: Duration = Duration::from_secs(15 * 60);
+const LONGEST_WAIT: Duration = Duration::from_secs(30 * 60);
+
+pub struct Studio {
+    wish: Option<watch::Sender<Option<Wish>>>,
+    news: Receiver<News>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Studio {
+    /// Costs nothing until something is wished for.
+    pub fn start(dirs: &Dirs) -> Result<Studio> {
+        let ((wish, wishes), (tell, news), dirs) = (watch::channel(None), channel(), dirs.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let thread = std::thread::Builder::new().name("studio".into()).spawn(move || runtime.block_on(work(&dirs, wishes, &tell)))?;
+        Ok(Studio { wish: Some(wish), news, thread: Some(thread) })
+    }
+}
+
+impl Dubber for Studio {
+    fn wish(&mut self, wish: Option<Wish>) {
+        if let Some(w) = &self.wish {
+            w.send_if_modified(|now| {
+                let new = *now != wish;
+                *now = wish;
+                new
+            });
+        }
+    }
+
+    fn news(&mut self) -> Option<News> {
+        self.news.try_recv().ok()
+    }
+}
+
+impl Drop for Studio {
+    /// Waits until every program that was started has ended.
+    fn drop(&mut self) {
+        self.wish = None;
+        if let Some(t) = self.thread.take() {
+            t.join().ok();
+        }
+    }
+}
+
+async fn work(dirs: &Dirs, mut wishes: watch::Receiver<Option<Wish>>, tell: &Sender<News>) {
+    let mut failures = 0;
+    // A closed studio still holds its last wish, so this is what ends the loop.
+    while wishes.has_changed().is_ok() {
+        let Some(wish) = wishes.borrow_and_update().clone() else {
+            wishes.changed().await.ok();
+            failures = 0;
+            continue;
+        };
+        let (place, want) = watch::channel(wish.want);
+        // Dropping the work ends its programs; what is finished is stored.
+        let ended = tokio::select! {
+            r = make(dirs, &wish, want, tell) => Some(r),
+            () = other_wish(&mut wishes, &wish, &place) => None,
+            () = other_engines(dirs, &wish.target) => {
+                tracing::info!("the engines were changed in the settings");
+                None
+            }
+        };
+        let Some(result) = ended else {
+            failures = 0;
+            // Every start runs programs, so no mistake may ever start them in a row.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            continue;
+        };
+        let wait = match &result {
+            Ok(()) => None,
+            Err(e) if e.chain().any(|c| c.is::<Hopeless>()) => None,
+            Err(e) if e.chain().any(|c| c.is::<UsedUp>()) => Some(USED_UP),
+            Err(_) => Some((Duration::from_secs(60) * 2u32.saturating_pow(failures)).min(LONGEST_WAIT)),
+        };
+        if let Err(e) = result {
+            failures += 1;
+            tracing::warn!("dub: {e:#}");
+            tell.send(News::Failed { key: wish.key.clone(), target: wish.target.clone(), reason: format!("{e:#}"), again_in: wait }).ok();
+        }
+        let pause = async {
+            match wait {
+                Some(w) => tokio::time::sleep(w).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            () = pause => {}
+            () = other_wish(&mut wishes, &wish, &place) => failures = 0,
+            () = other_engines(dirs, &wish.target) => failures = 0,
+        }
+    }
+}
+
+/// Passes on where the film is, until something else is wanted.
+async fn other_wish(wishes: &mut watch::Receiver<Option<Wish>>, now: &Wish, place: &watch::Sender<Want>) {
+    while wishes.changed().await.is_ok() {
+        match &*wishes.borrow_and_update() {
+            Some(w) if w.same(now) => drop(place.send_replace(w.want)),
+            _ => return,
+        }
+    }
+}
+
+/// Everything in the settings that makes it another dub.
+fn chosen(dirs: &Dirs, target: &str) -> Option<String> {
+    let c = Config::load(dirs).ok()?; // a file with a mistake changes nothing
+    let t = &c.translation;
+    Some(format!("{:?} {:?} {:?} {:?} {:?} {:?}", c.asr, t.model, t.effort, c.voices.get(target), c.omnivoice, c.voice_engines))
+}
+
+async fn other_engines(dirs: &Dirs, target: &str) {
+    let written = || std::fs::metadata(Config::path(dirs)).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
+    let (mut last, before) = (written(), chosen(dirs, target));
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let now = written();
+        if now != last {
+            last = now;
+            let new = chosen(dirs, target);
+            if new.is_some() && new != before {
+                return;
+            }
+        }
+    }
+}
+
+async fn make(dirs: &Dirs, wish: &Wish, want: watch::Receiver<Want>, tell: &Sender<News>) -> Result<()> {
+    let config = Config::load(dirs)?;
+    let target = lang::target(&wish.target)?;
+    let film = wish.film.clone();
+    let media = tokio::task::spawn_blocking(move || Media::open(&film)).await??;
+    let cache = Cache::open(&dirs.data.join("anuvox.db"), &dirs.data.join("clips"))?;
+    let (asr, tts) = (engines::recognizer(dirs, &config)?, engines::voice(dirs, &config, target)?);
+    let mut translator = Claude::new(dirs, &config, target)?;
+    let opts = Options { target, source: None, max_rate: config.dub.max_rate };
+    let parts = Engines { asr: &asr, translator: &mut translator, tts: tts.as_ref() };
+    let (key, tell_one) = (wish.key.clone(), tell.clone());
+    let mut grown = |dub: &anuvox_core::prepare::Dub, step| drop(tell_one.send(News::Grown { key: key.clone(), dub: Arc::new(dub.clone()), step }));
+    let dub = pieces::make(&media, &cache, parts, &opts, want, &mut grown).await?;
+    tell.send(News::Finished { key: wish.key.clone(), dub: Arc::new(dub) }).ok();
+    Ok(())
+}
+
+/// Translates through the Claude profile that is chosen at that moment (FR-CC-009).
+struct Claude {
+    dirs: Dirs,
+    target: Lang,
+    profile: Option<ClaudeProfile>,
+    inner: ClaudeTranslator,
+}
+
+impl Claude {
+    fn new(dirs: &Dirs, config: &Config, target: Lang) -> Result<Claude> {
+        let profile = config.translation_profile()?.cloned();
+        let inner = ClaudeTranslator::new(engines::claude(config, profile.as_ref())?, target);
+        Ok(Claude { dirs: dirs.clone(), target, profile, inner })
+    }
+
+    fn follow_settings(&mut self) -> Result<()> {
+        let Ok(config) = Config::load(&self.dirs) else { return Ok(()) };
+        let same = |a: &ClaudeProfile, b: &ClaudeProfile| (&a.config_dir, &a.binary) == (&b.config_dir, &b.binary);
+        let unchanged = match (config.translation_profile()?, &self.profile) {
+            (None, None) => true,
+            (Some(a), Some(b)) => same(a, b),
+            _ => false,
+        };
+        if !unchanged {
+            let terms = self.inner.terms();
+            *self = Claude::new(&self.dirs, &config, self.target)?;
+            self.inner.learn(terms);
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Translator for Claude {
+    fn id(&self) -> String {
+        self.inner.id()
+    }
+    async fn translate(&mut self, items: &[TranslateItem]) -> Result<Vec<(u32, String)>> {
+        self.follow_settings()?;
+        let answer = self.inner.translate(items).await;
+        if answer.as_ref().is_err_and(|e| !e.is::<UsedUp>())
+            && let Ok(account) = engines::claude(&Config::load(&self.dirs)?, self.profile.as_ref())?.account().await
+            && !account.logged_in
+        {
+            let name = self.profile.as_ref().map_or("default", |p| &p.name);
+            bail!("the Claude profile '{name}' is not logged in");
+        }
+        answer
+    }
+    fn terms(&self) -> BTreeMap<String, String> {
+        self.inner.terms()
+    }
+    fn learn(&mut self, terms: BTreeMap<String, String>) {
+        self.inner.learn(terms);
+    }
+    fn warm_up(&mut self) {
+        self.inner.warm_up();
+    }
+}
+
+/// The login of a profile, for showing it in the settings. Waits, so not for the window's thread.
+pub fn account(config: &Config, profile: Option<&ClaudeProfile>) -> Result<Account> {
+    let claude = engines::claude(config, profile)?;
+    tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(claude.account())
+}

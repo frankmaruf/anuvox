@@ -14,6 +14,7 @@ anuvox-core = { path = "crates/anuvox-core" }
 anuvox-engines = { path = "crates/anuvox-engines" }
 anuvox-llm = { path = "crates/anuvox-llm" }
 anuvox-player = { path = "crates/anuvox-player" }
+anuvox-studio = { path = "crates/anuvox-studio" }
 anyhow = "1"
 async-trait = "0.1"
 blake3 = "1"

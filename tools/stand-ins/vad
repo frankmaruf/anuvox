@@ -1,0 +1,7 @@
+#!/bin/sh
+# usage as whisper-vad-speech-segments; times are in hundredths of a second
+while [ $# -gt 0 ]; do [ "$1" = -f ] && file=$2; shift; done
+end=$(( ($(stat -c %s "$file") - 44) / 320 )); n=0; at=100
+while [ $((at + 200)) -le "$end" ]; do
+  echo "Speech segment $n: start = $at.00, end = $((at + 200)).00"; n=$((n + 1)); at=$((at + 500))
+done

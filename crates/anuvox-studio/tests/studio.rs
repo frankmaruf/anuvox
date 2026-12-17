@@ -1,0 +1,168 @@
+//! The studio with stand-ins for every engine (tools/stand-ins): no model, no account, no cost.
+#![cfg(unix)]
+
+use anuvox_core::{
+    cache::Cache,
+    config::{Config, Dirs},
+    dubber::{Dubber, News, Wish},
+    engine::Audio,
+    media,
+    pieces::Want,
+    prepare::Dub,
+    wav,
+};
+use anuvox_studio::Studio;
+use std::{
+    path::PathBuf,
+    process::Command,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+struct Place {
+    dir: tempfile::TempDir,
+    dirs: Dirs,
+    film: PathBuf,
+}
+
+impl Place {
+    fn new(seconds: usize) -> Place {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |n: &str| dir.path().join(n);
+        let dirs = Dirs { config: at("config"), data: at("data"), cache: at("cache") };
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/stand-ins/settings.sh");
+        let settings = Command::new(script).arg(at("stand-ins")).output().unwrap();
+        assert!(settings.status.success());
+        std::fs::create_dir_all(&dirs.config).unwrap();
+        std::fs::write(Config::path(&dirs), settings.stdout).unwrap();
+        // Every second sounds different, so that no two windows are taken for the same.
+        let samples = (0..seconds * 16_000).map(|n| (n as f32 * (0.2 + (n / 16_000) as f32 * 0.001)).sin() * 0.3).collect();
+        let film = at("film.wav");
+        wav::write(&film, &Audio { rate: 16_000, samples }).unwrap();
+        Place { dirs, film, dir }
+    }
+    fn behave(&self, how: &str) {
+        std::fs::write(self.dir.path().join("stand-ins/profile/behave"), how).unwrap();
+    }
+    fn asked(&self, profile: &str) -> usize {
+        std::fs::read_to_string(self.dir.path().join("stand-ins").join(profile).join("log")).map_or(0, |t| t.lines().count())
+    }
+    fn wish(&self, want: Want) -> Wish {
+        Wish { film: self.film.clone(), key: media::identity(&self.film).unwrap(), target: "bn".into(), again: 0, want }
+    }
+    /// Programs that belong to this place and still run. Every stand-in has its folder somewhere
+    /// on its command line or works in one of its files.
+    fn running(&self) -> Vec<String> {
+        let here = self.dir.path().to_str().unwrap().to_string();
+        let mine = std::process::id().to_string();
+        let one = |p: std::fs::DirEntry| {
+            let text = String::from_utf8_lossy(&std::fs::read(p.path().join("cmdline")).ok()?).replace('\0', " ");
+            let environment = std::fs::read(p.path().join("environ")).unwrap_or_default();
+            let ours = text.contains(&here) || String::from_utf8_lossy(&environment).contains(&here);
+            (ours && p.file_name().to_str() != Some(&mine)).then_some(text)
+        };
+        std::fs::read_dir("/proc").unwrap().flatten().filter_map(one).collect()
+    }
+}
+
+/// Waits for news that answers the question.
+fn until<T>(s: &mut Studio, seconds: u64, what: &str, mut answer: impl FnMut(News) -> Option<T>) -> T {
+    let end = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        while let Some(n) = s.news() {
+            if let Some(t) = answer(n) {
+                return t;
+            }
+        }
+        assert!(Instant::now() < end, "not within {seconds} s: {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn finished(n: News) -> Option<Arc<Dub>> {
+    match n {
+        News::Finished { dub, .. } => Some(dub),
+        News::Failed { reason, .. } => panic!("{reason}"),
+        News::Grown { .. } => None,
+    }
+}
+
+#[test]
+fn dubs_a_film_from_where_it_is_and_then_all_of_it() {
+    let p = Place::new(400);
+    let mut s = Studio::start(&p.dirs).unwrap();
+    s.wish(Some(p.wish(Want { position: 200.0, ..Want::default() })));
+    let grown = until(&mut s, 20, "the rest of the film", |n| match n {
+        News::Grown { dub, .. } => dub.ready_until(200.0).is_some_and(|t| t >= 399.0).then_some(dub),
+        n => finished(n),
+    });
+    assert!(grown.ready_until(10.0).is_none(), "{:?}", grown.ready);
+    s.wish(Some(p.wish(Want { whole: true, ..Want::default() })));
+    let dub = until(&mut s, 20, "the whole film", finished);
+    assert!(dub.ready.is_none() && dub.lines.iter().all(|l| l.clip.is_some() && !l.translation.is_empty()));
+    let stored = Cache::open(&p.dirs.data.join("anuvox.db"), &p.dirs.data.join("clips")).unwrap().dubs(&media::identity(&p.film).unwrap()).unwrap();
+    assert_eq!((stored.len(), &stored[0].dub), (1, &*dub));
+}
+
+#[test]
+fn a_used_up_plan_is_left_alone_and_other_errors_are_tried_again() {
+    let p = Place::new(60);
+    p.behave("limit");
+    let mut s = Studio::start(&p.dirs).unwrap();
+    let failed = |n| match n {
+        News::Failed { reason, again_in, .. } => Some((reason, again_in)),
+        _ => None,
+    };
+    s.wish(Some(p.wish(Want::default())));
+    let (reason, again) = until(&mut s, 10, "the limit", failed);
+    assert!(reason.contains("hit your limit") && again == Some(Duration::from_secs(900)), "{reason}, {again:?}");
+    assert_eq!(p.asked("profile"), 1, "asked once and not again");
+
+    p.behave("broken");
+    s.wish(Some(Wish { again: 1, ..p.wish(Want::default()) }));
+    let (reason, again) = until(&mut s, 20, "the broken program", failed);
+    assert!(reason.contains("translation stopped") && again == Some(Duration::from_secs(60)), "{reason}, {again:?}");
+
+    // Whoever asks again does not have to wait.
+    p.behave("");
+    s.wish(Some(Wish { again: 2, ..p.wish(Want { whole: true, ..Want::default() }) }));
+    until(&mut s, 20, "the dub", finished);
+}
+
+#[test]
+fn another_profile_counts_from_the_next_question_on() {
+    let p = Place::new(700);
+    p.behave("0.3");
+    let mut s = Studio::start(&p.dirs).unwrap();
+    s.wish(Some(p.wish(Want { whole: true, ..Want::default() })));
+    until(&mut s, 20, "first lines", |n| matches!(n, News::Grown { dub, .. } if dub.lines.iter().any(|l| l.clip.is_some())).then_some(()));
+    Config::change(&p.dirs, &[(&["translation", "profile"], Some("other".into()))]).unwrap();
+    let dub = until(&mut s, 60, "the whole film", finished);
+    assert!(p.asked("profile") >= 1 && p.asked("other") >= 1, "{} and {}", p.asked("profile"), p.asked("other"));
+    assert!(dub.lines.iter().all(|l| l.clip.is_some()));
+}
+
+#[test]
+fn nothing_goes_on_running_when_it_is_stopped_or_closed() {
+    let p = Place::new(400);
+    p.behave("60");
+    let mut s = Studio::start(&p.dirs).unwrap();
+    s.wish(Some(p.wish(Want::default())));
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < end, "{what}: {:?}", p.running());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let claude = || p.running().iter().any(|c| c.contains("stand-ins/claude"));
+    wait("the question is asked", &|| p.asked("profile") == 1 && claude());
+    s.wish(None);
+    wait("stopped", &|| !claude());
+    s.wish(Some(p.wish(Want::default())));
+    wait("asked again", &|| p.asked("profile") == 2);
+    let began = Instant::now();
+    drop(s);
+    assert!(began.elapsed() < Duration::from_secs(2), "closing took {:?}", began.elapsed());
+    wait("closed", &|| !claude());
+}

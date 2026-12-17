@@ -10,9 +10,9 @@ workspace = true
 
 [dependencies]
 anuvox-core.workspace = true
-anuvox-engines.workspace = true
 anuvox-llm.workspace = true
 anuvox-player.workspace = true
+anuvox-studio.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 serde_json.workspace = true

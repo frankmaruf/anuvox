@@ -63,9 +63,11 @@ fn parse_regions(text: &str) -> Vec<Region> {
     text.lines().filter(|l| l.starts_with("Speech segment")).filter_map(|l| Some(Region { start: field(l, "start = ")?, end: field(l, "end = ")? })).collect()
 }
 
-fn parse_language(text: &str) -> Option<String> {
-    let code = text.split("auto-detected language: ").nth(1)?.split_whitespace().next()?;
-    Some(code.to_string())
+/// The line looks like "auto-detected language: es (p = 0.99)".
+fn parse_language(text: &str) -> Option<(String, f64)> {
+    let rest = text.split("auto-detected language: ").nth(1)?.lines().next()?;
+    let sure = rest.split("p = ").nth(1).and_then(|p| p.trim_end_matches(')').trim().parse().ok());
+    Some((rest.split_whitespace().next()?.to_string(), sure.unwrap_or(1.0)))
 }
 
 impl Whisper {
@@ -92,6 +94,10 @@ impl Asr for Whisper {
     }
 
     async fn detect_language(&self, wav: &Path) -> Result<String> {
+        Ok(self.guess_language(wav).await?.0)
+    }
+
+    async fn guess_language(&self, wav: &Path) -> Result<(String, f64)> {
         let out = output(self.command().args(["-l", "auto", "-dl", "-f"]).arg(wav), "language detection").await?;
         parse_language(&String::from_utf8_lossy(&out.stderr)).context("the spoken language could not be detected. Name it with --from")
     }
@@ -138,7 +144,8 @@ mod tests {
 
     #[test]
     fn reads_the_detected_language() {
-        assert_eq!(parse_language("x\nwhisper_full_with_state: auto-detected language: es (p = 0.99)\n").as_deref(), Some("es"));
+        assert_eq!(parse_language("x\nwhisper_full_with_state: auto-detected language: es (p = 0.993427)\nmore\n"), Some(("es".into(), 0.993427)));
+        assert_eq!(parse_language("auto-detected language: ja"), Some(("ja".into(), 1.0)), "older versions say no more");
         assert_eq!(parse_language("nothing"), None);
     }
 }

@@ -72,12 +72,15 @@ impl Media {
         Ok(Media { id: identity(&path)?, seconds, audio_tracks, subtitle_codecs: of("subtitle"), path })
     }
 
-    /// The first audio track as 16 kHz mono, aligned to the media's time zero.
-    pub fn extract_speech(&self, out: &Path) -> Result<()> {
+    /// A stretch of the first audio track as 16 kHz mono, on the media's own clock. Always as
+    /// long as asked for, with silence where the track has nothing.
+    pub fn extract_speech(&self, start: f64, end: f64, out: &Path) -> Result<()> {
+        let seconds = format!("{:.3}", end - start);
         run(Command::new("ffmpeg")
-            .args(["-nostdin", "-v", "error", "-y", "-i"])
+            .args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-t", &seconds, "-i", "anullsrc=r=16000:cl=mono", "-ss", &format!("{start:.3}"), "-t", &seconds, "-i"])
             .arg(input(&self.path))
-            .args(["-map", "0:a:0", "-af", FROM_ZERO, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"])
+            .args(["-filter_complex", &format!("[1:a:0]{FROM_ZERO},aresample=16000,aformat=channel_layouts=mono[s];[0][s]amix=duration=first:normalize=0[o]")])
+            .args(["-map", "[o]", "-c:a", "pcm_s16le"])
             .arg(out))?;
         Ok(())
     }
@@ -198,8 +201,19 @@ mod tests {
         .unwrap();
         let media = Media::open(&file).unwrap();
         let wav = dir.path().join("a.wav");
-        media.extract_speech(&wav).unwrap();
+        media.extract_speech(0.0, media.seconds, &wav).unwrap();
         assert!((first_sound(&wav, 0) - 1.5).abs() < 0.02, "recognition hears it at {}", first_sound(&wav, 0));
+
+        // A stretch out of the middle is on the same clock, and as long as asked for in any case.
+        let stretch = |from: f64, to: f64| {
+            media.extract_speech(from, to, &wav).unwrap();
+            let audio = crate::wav::read(&wav).unwrap();
+            assert!((audio.seconds() - (to - from)).abs() < 0.002, "{from} to {to} is {} s", audio.seconds());
+            audio.samples.iter().position(|s| s.abs() > 0.05).map(|n| from + n as f64 / 16_000.0)
+        };
+        assert!((stretch(1.0, 4.0).unwrap() - 1.5).abs() < 0.02);
+        assert!((stretch(2.5, 6.0).unwrap() - 2.5).abs() < 0.02);
+        assert_eq!((stretch(5.0, 6.0), stretch(0.0, 1.0)), (None, None), "silence where the track has nothing");
 
         let out = media.dubbed_path();
         media.write_dubbed(&out, crate::lang::target("en").unwrap(), Mixer::new(vec![], 0.15)).unwrap();

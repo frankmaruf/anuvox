@@ -1,0 +1,20 @@
+#!/bin/sh
+# usage as claude: "auth status", or a conversation in streamed JSON
+[ "$1" = auth ] && { echo '{"loggedIn":true,"email":"someone@example.org","subscriptionType":"max"}'; exit 0; }
+while read -r line; do
+  echo asked >> "$CLAUDE_CONFIG_DIR/log"
+  behave=$(cat "$CLAUDE_CONFIG_DIR/behave" 2>/dev/null)
+  case "$behave" in
+    broken) exit 3;;
+    limit) echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}'
+           echo '{"type":"result","is_error":true,"result":"You have hit your limit, resets 5am"}'; continue;;
+    "") ;;
+    *) sleep "$behave";;
+  esac
+  rows=""
+  for id in $(printf '%s' "$line" | grep -o '\\"id\\":[0-9]*' | grep -o '[0-9]*'); do
+    case $((id % 5)) in 0) t="কাল রাতে স্টেশনের সামনে এক পুরোনো বন্ধুর সাথে দেখা।";; 1) t="তারপর, কী কথা হলো?";; 2) t="কাজের কথা, বাড়ির কথা, নানা কিছু।";; 3) t="হ্যাঁ, দশ বছর পর।";; 4) t="বাহ, ভালো।";; esac
+    rows="$rows,{\"id\":$id,\"text\":\"$t $id\"}"
+  done
+  echo "{\"type\":\"result\",\"is_error\":false,\"structured_output\":{\"lines\":[${rows#,}],\"names\":[{\"source\":\"愛子\",\"target\":\"আইকো\"}]}}"
+done

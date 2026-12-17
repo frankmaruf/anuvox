@@ -3,12 +3,14 @@
 
 pub mod cache;
 pub mod config;
+pub mod dubber;
 pub mod engine;
 pub mod fit;
 pub mod lang;
 pub mod library;
 pub mod media;
 pub mod mix;
+pub mod pieces;
 pub mod prepare;
 pub mod srt;
 pub mod timing;

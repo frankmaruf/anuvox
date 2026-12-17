@@ -1,0 +1,1049 @@
+//! A dub is made of pieces of about a minute, so that the first lines of a film can be heard
+//! while the rest is still being made. How it works and why: M3-progress.md.
+
+use crate::{
+    Line,
+    cache::{Cache, Translation, key},
+    engine::{Asr, Hopeless, Misaligned, Region, TranslateItem, Translator, Tts},
+    fit::{self, Fit},
+    lang::Lang,
+    media::{self, Media},
+    mix,
+    prepare::{Dub, DubLine, Engines, Options},
+    timing, wav,
+};
+use anyhow::{Context, Result, bail};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tokio::sync::{Mutex, Notify, mpsc, watch};
+
+const PIECE: f64 = 60.0;
+/// A piece may end this much earlier or later, where the silence is longest.
+const REACH: f64 = 10.0;
+/// Raised when pieces or their lines are made differently, so that old transcripts are made again.
+const VERSION: &str = "pieces-1";
+/// Line numbers are the piece times this, plus the place in it.
+const NUMBERS: u32 = 1000;
+/// How much is made ahead of the film. Less, and talkative scenes catch up with the voice.
+const AHEAD: f64 = 300.0;
+const LINES_PER_BATCH: usize = 40;
+const WINDOWS_PER_RUN: usize = 48;
+/// Below this a clip is silence: voice engines sometimes fail on one-letter lines.
+const SILENT_DB: f64 = -40.0;
+/// From this on the recognizer is believed when it names the language.
+const SURE: f64 = 0.8;
+/// So many lines decide how loud the voice is. Later ones must not change what is being heard.
+const LINES_FOR_LEVEL: usize = 10;
+
+/// What is wanted at this moment.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Want {
+    /// Where the film is.
+    pub position: f64,
+    /// Goes up with every jump, as opposed to playing on.
+    pub jumps: u64,
+    /// The whole film, not only what comes next.
+    pub whole: bool,
+}
+
+/// What is being done.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Listening,
+    Translating,
+    Speaking,
+}
+
+/// Told after every change: the dub as it is now.
+pub type Tell<'a> = &'a mut (dyn FnMut(&Dub, Step) + Send);
+
+/// Joins stretches that touch, in order.
+fn join(mut all: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for (a, b) in all {
+        match out.last_mut() {
+            Some(last) if a <= last.1 + 0.01 => last.1 = last.1.max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    out
+}
+
+/// Whether one of the stretches holds all of this.
+fn covers(ready: &[(f64, f64)], from: f64, to: f64) -> bool {
+    ready.iter().any(|(a, b)| *a <= from + 0.01 && *b >= to - 0.01)
+}
+
+/// The part of the work that needs neither translation nor voice.
+pub(crate) struct Ear<'a> {
+    media: &'a Media,
+    cache: &'a Cache,
+    asr: &'a dyn Asr,
+    source: Option<&'a str>,
+    /// Speech recognition and voice share the graphics chip. At the same time both are slow.
+    chip: Mutex<()>,
+    borders: RefCell<BTreeMap<usize, f64>>,
+    language: RefCell<Option<String>>,
+}
+
+/// The sound of one piece and the speech in it.
+struct Sound {
+    dir: tempfile::TempDir,
+    wav: PathBuf,
+    regions: Vec<Region>,
+    windows: Vec<Region>,
+}
+
+impl Sound {
+    fn cut(&self, name: &str, w: &Region) -> Result<PathBuf> {
+        let path = self.dir.path().join(name);
+        wav::write(&path, &wav::read_part(&self.wav, w.start, w.end)?)?;
+        Ok(path)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Heard {
+    start: f64,
+    end: f64,
+    transcript: String,
+    pub lines: Vec<Line>,
+}
+
+impl<'a> Ear<'a> {
+    pub fn new(media: &'a Media, cache: &'a Cache, asr: &'a dyn Asr, source: Option<&'a str>) -> Result<Ear<'a>> {
+        if media.audio_tracks == 0 {
+            return Err(Hopeless(format!("{} has no sound, so there is nothing to dub", media.path.display())).into());
+        }
+        if media.seconds <= 0.0 {
+            return Err(Hopeless(format!("{} has no known length, so it cannot be prepared", media.path.display())).into());
+        }
+        let ear = Ear { media, cache, asr, source, chip: Mutex::new(()), borders: RefCell::default(), language: RefCell::default() };
+        *ear.borders.borrow_mut() = cache.recall(&ear.note("borders"))?.unwrap_or_default();
+        *ear.language.borrow_mut() = source.map(Into::into).or(cache.recall(&ear.note("language"))?);
+        Ok(ear)
+    }
+
+    /// The name under which something about this film is kept.
+    fn note(&self, what: &str) -> String {
+        format!("{what} {} {} {VERSION}", self.media.id, self.asr.id())
+    }
+
+    pub fn count(&self) -> usize {
+        // The last piece takes a rest of less than half a piece with it.
+        ((self.media.seconds / PIECE).round() as usize).max(1)
+    }
+
+    /// The spoken language, once it is known.
+    pub fn language(&self) -> Option<String> {
+        self.language.borrow().clone()
+    }
+
+    fn transcript_key(&self, k: usize) -> String {
+        key(&[&self.media.id, &self.asr.id(), VERSION, self.source.unwrap_or("auto"), &k.to_string()])
+    }
+
+    async fn extract(&self, start: f64, end: f64, to: &Path) -> Result<()> {
+        let (m, to) = (self.media.clone(), to.to_path_buf());
+        tokio::task::spawn_blocking(move || m.extract_speech(start, end, &to)).await?
+    }
+
+    /// Where a piece begins: in the middle of the longest silence near its full minute.
+    pub async fn border(&self, k: usize) -> Result<f64> {
+        if k == 0 {
+            return Ok(0.0);
+        }
+        if k >= self.count() {
+            return Ok(self.media.seconds);
+        }
+        if let Some(at) = self.borders.borrow().get(&k) {
+            return Ok(*at);
+        }
+        let from = k as f64 * PIECE - REACH;
+        let dir = tempfile::tempdir()?;
+        let wav = dir.path().join("border.wav");
+        self.extract(from, from + 2.0 * REACH, &wav).await?;
+        let speech = self.asr.detect_speech(&wav).await?;
+        let edges: Vec<f64> = [0.0].into_iter().chain(speech.iter().flat_map(|r| [r.start, r.end])).chain([2.0 * REACH]).collect();
+        let silence = edges.as_chunks::<2>().0.iter().max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0]))).context("no silence")?;
+        // Whole milliseconds, so that it is the same number after being stored.
+        let at = ((from + (silence[0] + silence[1]) / 2.0) * 1000.0).round() / 1000.0;
+        self.borders.borrow_mut().insert(k, at);
+        self.cache.keep(&self.note("borders"), &*self.borders.borrow())?;
+        Ok(at)
+    }
+
+    /// The piece that holds this time.
+    async fn at(&self, t: f64) -> Result<usize> {
+        let near = ((t / PIECE) as usize).min(self.count() - 1);
+        if t < self.border(near).await? {
+            return Ok(near - 1);
+        }
+        Ok(if near + 1 < self.count() && t >= self.border(near + 1).await? { near + 1 } else { near })
+    }
+
+    async fn sound(&self, k: usize) -> Result<Sound> {
+        let (start, end) = (self.border(k).await?, self.border(k + 1).await?);
+        let dir = tempfile::tempdir()?;
+        let wav = dir.path().join("audio.wav");
+        self.extract(start, end, &wav).await?;
+        let regions = self.asr.detect_speech(&wav).await?;
+        let windows = timing::windows(&regions, end - start);
+        Ok(Sound { dir, wav, regions, windows })
+    }
+
+    async fn guess(&self, s: &Sound) -> Result<Option<(String, f64)>> {
+        let Some(longest) = s.windows.iter().take(8).max_by(|a, b| (a.end - a.start).total_cmp(&(b.end - b.start))) else { return Ok(None) };
+        Ok(Some(self.asr.guess_language(&s.cut("language.wav", longest)?).await?))
+    }
+
+    /// Asks once per film. A song or a shout makes for a bad guess, so an unsure answer is
+    /// checked against the pieces that follow.
+    async fn find_language(&self, k: usize, s: &Sound) -> Result<String> {
+        if let Some(l) = self.language() {
+            return Ok(l);
+        }
+        let mut guesses: Vec<(String, f64)> = self.guess(s).await?.into_iter().collect();
+        let mut others = (1..self.count()).map(|n| (k + n) % self.count()).take(6);
+        while guesses.len() < 3 && guesses.iter().all(|g| g.1 < SURE) {
+            let Some(other) = others.next() else { break };
+            guesses.extend(self.guess(&self.sound(other).await?).await?);
+        }
+        let best = guesses.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).context("no speech to tell the language from")?.0;
+        self.cache.keep(&self.note("language"), &best)?;
+        *self.language.borrow_mut() = Some(best.clone());
+        Ok(best)
+    }
+
+    /// Recognizes the speech of a piece. Times are those of the film.
+    pub async fn hear(&self, k: usize) -> Result<Heard> {
+        let (start, end) = (self.border(k).await?, self.border(k + 1).await?);
+        let transcript = self.transcript_key(k);
+        if let Some((language, lines)) = self.cache.transcript(&transcript)? {
+            if self.language().is_none() && !lines.is_empty() {
+                *self.language.borrow_mut() = Some(language);
+            }
+            return Ok(Heard { start, end, transcript, lines });
+        }
+        let _turn = self.chip.lock().await;
+        let sound = self.sound(k).await?;
+        let mut lines = Vec::new();
+        let mut language = self.language().unwrap_or_default();
+        if !sound.windows.is_empty() {
+            language = self.find_language(k, &sound).await?;
+            let mut segments = Vec::with_capacity(sound.windows.len());
+            for group in sound.windows.chunks(WINDOWS_PER_RUN) {
+                let files = group.iter().enumerate().map(|(i, w)| sound.cut(&format!("w{i:03}.wav"), w)).collect::<Result<Vec<_>>>()?;
+                let got = self.asr.transcribe(&files.iter().map(PathBuf::as_path).collect::<Vec<_>>(), &language).await?;
+                if got.len() != group.len() {
+                    bail!("speech recognition returned {} results for {} windows", got.len(), group.len());
+                }
+                segments.extend(got);
+            }
+            lines = timing::lines(&sound.windows, &segments, &sound.regions);
+        }
+        let levels = lines.iter().map(|l| Ok(mix::level(&wav::read_part(&sound.wav, l.start, l.end)?.samples))).collect::<Result<Vec<_>>>()?;
+        for (i, l) in lines.iter_mut().enumerate() {
+            (l.id, l.start, l.end) = (k as u32 * NUMBERS + i as u32 + 1, l.start + start, l.end + start);
+        }
+        self.cache.save_transcript(&transcript, &self.media.id, &language, &lines)?;
+        if let Some(level) = mix::median(levels) {
+            self.cache.save_speech_level(&transcript, level)?;
+        }
+        Ok(Heard { start, end, transcript, lines })
+    }
+}
+
+/// A dub on its way. Its three stages run side by side, each with a piece of its own.
+struct Work<'a> {
+    ear: Ear<'a>,
+    cache: &'a Cache,
+    tts: &'a dyn Tts,
+    translator: Mutex<&'a mut dyn Translator>,
+    engine: String,
+    target: Lang,
+    max_rate: f64,
+    heard: RefCell<BTreeMap<usize, Heard>>,
+    /// Lines that will not change any more: spoken, or known to stay silent.
+    settled: RefCell<HashSet<u32>>,
+    /// Pieces that are in one of the stages.
+    begun: RefCell<BTreeSet<usize>>,
+    finished: Notify,
+    dub: RefCell<Dub>,
+    /// What was ready before this run.
+    before: Vec<(f64, f64)>,
+    lines: RefCell<BTreeMap<u32, DubLine>>,
+    /// Loudness of film and voice, while it still decides something.
+    levels: RefCell<(Vec<f64>, Vec<f64>)>,
+    level_fixed: Cell<bool>,
+    tell: RefCell<Tell<'a>>,
+}
+
+/// Makes a dub, or of a film that is being watched the parts that are wanted. Ends when the
+/// whole film is done, if that is wanted; otherwise only by being dropped, which loses nothing
+/// that was finished.
+pub async fn make(media: &Media, cache: &Cache, engines: Engines<'_>, opts: &Options, want: watch::Receiver<Want>, tell: Tell<'_>) -> Result<Dub> {
+    let Engines { asr, translator, tts } = engines;
+    let ear = Ear::new(media, cache, asr, opts.source.as_deref())?;
+    let engine = translator.id();
+    let made_with = format!("{engine} + {}", tts.id());
+    let mut known = cache.dubs(&media.id)?.into_iter().map(|d| d.dub).find(|d| {
+        let same = d.target == opts.target.code && d.made_with == made_with;
+        same && opts.source.as_ref().is_none_or(|s| *s == d.source)
+    });
+    let lost = |l: &DubLine| l.clip.as_ref().is_some_and(|c| !cache.clips().join(c).exists());
+    if let Some(d) = &mut known {
+        let all_there = !d.lines.iter().any(lost);
+        match &mut d.ready {
+            None if all_there => return Ok(known.expect("just seen")),
+            None => known = None,
+            Some(ready) if !all_there => {
+                // Somebody cleaned up. The stretches with a missing clip are made again.
+                let gone: Vec<f64> = d.lines.iter().filter(|l| lost(l)).map(|l| l.line.start).collect();
+                ready.retain(|(a, b)| !gone.iter().any(|t| (*a..*b).contains(t)));
+                d.lines.retain(|l| covers(ready, l.line.start, l.line.start));
+            }
+            Some(_) => {}
+        }
+    }
+    let dub = known.unwrap_or_else(|| Dub { source: String::new(), target: opts.target.code.into(), made_with, gain: 1.0, lines: vec![], ready: Some(vec![]) });
+    translator.learn(cache.recall(&format!("terms {} {}", media.id, opts.target.code))?.unwrap_or_default());
+    translator.warm_up();
+    let work = Work {
+        ear,
+        cache,
+        tts,
+        translator: Mutex::new(translator),
+        engine,
+        target: opts.target,
+        max_rate: opts.max_rate,
+        heard: RefCell::default(),
+        settled: RefCell::default(),
+        begun: RefCell::default(),
+        finished: Notify::new(),
+        before: dub.ready.clone().unwrap_or_default(),
+        level_fixed: Cell::new(dub.lines.iter().filter(|l| l.clip.is_some()).count() >= LINES_FOR_LEVEL),
+        lines: RefCell::new(dub.lines.iter().map(|l| (l.line.id, l.clone())).collect()),
+        dub: RefCell::new(dub),
+        levels: RefCell::default(),
+        tell: RefCell::new(tell),
+    };
+    loop {
+        let mut place = want.clone();
+        let jumps = place.borrow_and_update().jumps;
+        tokio::select! {
+            biased;
+            done = work.run(want.clone()) => return done.and_then(|()| work.complete()),
+            () = work.left_behind(place, jumps) => {
+                tracing::debug!("the film went somewhere else");
+                work.begun.borrow_mut().clear();
+            }
+        }
+    }
+}
+
+impl Work<'_> {
+    async fn run(&self, want: watch::Receiver<Want>) -> Result<()> {
+        let (to_words, from_ear) = mpsc::channel(2);
+        let (to_voice, from_words) = mpsc::channel(2);
+        tokio::try_join!(self.listen(want.clone(), to_words), self.translate(from_ear, to_voice), self.speak(want, from_words))?;
+        Ok(())
+    }
+
+    /// Returns when the film has gone to a place that the present work will not reach soon.
+    async fn left_behind(&self, mut want: watch::Receiver<Want>, mut jumps: u64) {
+        loop {
+            if want.changed().await.is_err() {
+                return std::future::pending().await; // nobody can jump any more
+            }
+            if want.borrow().jumps == jumps {
+                continue;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await; // dragging jumps many times
+            let now = *want.borrow_and_update();
+            jumps = now.jumps;
+            let ready = self.dub.borrow().ready.clone().unwrap_or_default();
+            if !covers(&ready, now.position, (now.position + 5.0).min(self.ear.media.seconds)) {
+                return;
+            }
+        }
+    }
+
+    /// The next piece to begin with, if there is something to do.
+    async fn next(&self, want: Want) -> Result<Option<usize>> {
+        let first = self.ear.at(want.position).await?;
+        let rest = if want.whole { 0..first } else { 0..0 };
+        for k in (first..self.ear.count()).chain(rest) {
+            let (start, end) = (self.ear.border(k).await?, self.ear.border(k + 1).await?);
+            if !want.whole && start > want.position + AHEAD {
+                break;
+            }
+            let from = if want.whole { start } else { start.max(want.position) };
+            let ready = covers(self.dub.borrow().ready.as_deref().unwrap_or_default(), from, end);
+            if !ready && !self.begun.borrow().contains(&k) {
+                return Ok(Some(k));
+            }
+        }
+        Ok(None)
+    }
+
+    async fn listen(&self, mut want: watch::Receiver<Want>, out: mpsc::Sender<usize>) -> Result<()> {
+        loop {
+            let now = *want.borrow_and_update();
+            if let Some(k) = self.next(now).await? {
+                self.begun.borrow_mut().insert(k);
+                let heard = self.ear.hear(k).await?;
+                self.check_language(&heard)?;
+                for line in &heard.lines {
+                    let new = DubLine { line: line.clone(), translation: String::new(), clip: None, start: line.start, seconds: 0.0, rate: 1.0 };
+                    self.lines.borrow_mut().entry(line.id).or_insert(new);
+                }
+                self.film_level(&heard)?;
+                let empty = heard.lines.is_empty();
+                self.heard.borrow_mut().insert(k, heard);
+                self.show(Step::Listening);
+                if empty {
+                    self.done(k)?;
+                } else if out.send(k).await.is_err() {
+                    return Ok(()); // another stage has failed and says why
+                }
+                continue;
+            }
+            if now.whole && self.begun.borrow().is_empty() {
+                return Ok(());
+            }
+            if want.has_changed().is_err() {
+                if self.begun.borrow().is_empty() {
+                    return Ok(());
+                }
+                self.finished.notified().await;
+            } else {
+                tokio::select! {
+                    _ = want.changed() => {}
+                    () = self.finished.notified() => {}
+                }
+            }
+        }
+    }
+
+    fn check_language(&self, heard: &Heard) -> Result<()> {
+        if heard.lines.is_empty() {
+            return Ok(());
+        }
+        let source = self.ear.language().context("the language is not known")?;
+        if source == self.target.code {
+            return Err(Hopeless(format!("the speech is already in {}, so there is nothing to dub", self.target.name)).into());
+        }
+        self.dub.borrow_mut().source = source;
+        Ok(())
+    }
+
+    async fn translate(&self, mut from: mpsc::Receiver<usize>, to: mpsc::Sender<usize>) -> Result<()> {
+        let mut group = Vec::new();
+        // What has piled up meanwhile goes into one question: that spares the subscription.
+        while from.recv_many(&mut group, 4).await > 0 {
+            self.find_words(&group).await?;
+            for k in group.drain(..) {
+                if to.send(k).await.is_err() {
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn piece(&self, k: usize) -> Result<Heard> {
+        self.heard.borrow().get(&k).cloned().context("a piece is missing")
+    }
+
+    /// Seconds to speak each line of a piece in.
+    fn slots(heard: &Heard) -> HashMap<u32, f64> {
+        (0..heard.lines.len()).map(|i| (heard.lines[i].id, fit::slot(&heard.lines, i, heard.end))).collect()
+    }
+
+    fn known_words(&self, heard: &Heard) -> Result<HashMap<u32, Translation>> {
+        self.cache.translations(&heard.transcript, &self.engine, self.target.code)
+    }
+
+    async fn find_words(&self, group: &[usize]) -> Result<()> {
+        let pieces = group.iter().map(|k| self.piece(*k)).collect::<Result<Vec<_>>>()?;
+        for round in 0..2 {
+            let mut missing = Vec::new();
+            for p in &pieces {
+                let (have, slots) = (self.known_words(p)?, Self::slots(p));
+                missing.extend(p.lines.iter().filter(|l| !have.contains_key(&l.id)).map(|l| TranslateItem {
+                    id: l.id,
+                    text: l.text.clone(),
+                    seconds: slots[&l.id],
+                    too_long: None,
+                }));
+            }
+            if missing.is_empty() {
+                break;
+            }
+            if round > 0 {
+                tracing::warn!("{} lines came back without a translation, asking again", missing.len());
+            }
+            for batch in missing.chunks(LINES_PER_BATCH) {
+                let rows = self.ask(batch, true).await.context("translation stopped. Finished lines are saved; run the same command to continue")?;
+                self.keep_words(&pieces, batch, rows, false)?;
+            }
+        }
+        for p in &pieces {
+            for (id, t) in self.known_words(p)? {
+                if let Some(l) = self.lines.borrow_mut().get_mut(&id) {
+                    l.translation = t.text;
+                }
+            }
+        }
+        self.show(Step::Translating);
+        Ok(())
+    }
+
+    async fn ask(&self, batch: &[TranslateItem], patient: bool) -> Result<Vec<(u32, String)>> {
+        let mut translator = self.translator.lock().await;
+        let mut wait = Duration::from_millis(500);
+        for left in (0..if patient { 3 } else { 1 }).rev() {
+            match translator.translate(batch).await {
+                Ok(rows) => {
+                    self.cache.keep(&format!("terms {} {}", self.ear.media.id, self.target.code), &translator.terms())?;
+                    return Ok(rows);
+                }
+                Err(e) if left == 0 || e.is::<crate::engine::UsedUp>() => return Err(e),
+                Err(e) => tracing::warn!("translation failed, trying again: {e:#}"),
+            }
+            tokio::time::sleep(wait).await;
+            wait *= 6;
+        }
+        bail!("no answer")
+    }
+
+    /// Stores what was asked for, and nothing else that came with it.
+    fn keep_words(&self, pieces: &[Heard], batch: &[TranslateItem], rows: Vec<(u32, String)>, shortened: bool) -> Result<()> {
+        let wanted: HashSet<u32> = batch.iter().map(|i| i.id).collect();
+        let rows: Vec<_> = rows.into_iter().filter(|(id, t)| wanted.contains(id) && !t.trim().is_empty()).collect();
+        for p in pieces {
+            let own: Vec<_> = rows.iter().filter(|(id, _)| p.lines.iter().any(|l| l.id == *id)).cloned().collect();
+            self.cache.save_translations(&p.transcript, &self.engine, self.target.code, &own, shortened)?;
+        }
+        Ok(())
+    }
+
+    async fn speak(&self, want: watch::Receiver<Want>, mut from: mpsc::Receiver<usize>) -> Result<()> {
+        while let Some(k) = from.recv().await {
+            let now = *want.borrow();
+            self.speak_piece(&self.piece(k)?, now).await?;
+            self.done(k)?;
+        }
+        Ok(())
+    }
+
+    async fn speak_piece(&self, heard: &Heard, want: Want) -> Result<()> {
+        // What the film has passed comes last, or not at all.
+        let (next, passed): (Vec<&Line>, Vec<&Line>) = heard.lines.iter().partition(|l| l.end > want.position);
+        let order: Vec<&Line> = next.into_iter().chain(passed.into_iter().filter(|_| want.whole)).collect();
+        let mut texts = self.known_words(heard)?;
+        let slots = Self::slots(heard);
+        self.say(heard, &order, &texts, &slots).await?;
+
+        // Lines too long even at the fastest rate get one shorter translation.
+        let long: Vec<TranslateItem> = order
+            .iter()
+            .filter_map(|l| {
+                let t = texts.get(&l.id).filter(|t| !t.shortened)?;
+                let seconds = self.natural_length(&t.text)?;
+                (fit::fit(seconds, slots[&l.id], self.max_rate) == Fit::TooLong).then(|| TranslateItem {
+                    id: l.id,
+                    text: l.text.clone(),
+                    seconds: slots[&l.id],
+                    too_long: Some(t.text.clone()),
+                })
+            })
+            .collect();
+        if long.is_empty() {
+            return Ok(());
+        }
+        for batch in long.chunks(LINES_PER_BATCH) {
+            // A failure here is not worth losing the run for: the longer text still works.
+            match self.ask(batch, false).await {
+                Ok(rows) => self.keep_words(std::slice::from_ref(heard), batch, rows, true)?,
+                Err(e) => tracing::warn!("shortening failed, keeping the longer lines: {e:#}"),
+            }
+        }
+        texts = self.known_words(heard)?;
+        let again: Vec<&Line> = order.into_iter().filter(|l| long.iter().any(|i| i.id == l.id)).collect();
+        self.say(heard, &again, &texts, &slots).await
+    }
+
+    fn clip_name(&self, text: &str) -> String {
+        Cache::clip_name(&key(&[&self.tts.id(), self.target.code, text]))
+    }
+
+    fn natural_length(&self, text: &str) -> Option<f64> {
+        wav::read(&self.cache.clips().join(self.clip_name(text))).ok().map(|a| a.seconds())
+    }
+
+    /// Speaks these lines, as far as they have no clip yet, and fits each in as soon as it is there.
+    async fn say(&self, heard: &Heard, order: &[&Line], texts: &HashMap<u32, Translation>, slots: &HashMap<u32, f64>) -> Result<()> {
+        let mut by_name: HashMap<String, Vec<u32>> = HashMap::new();
+        let (mut todo, mut there): (Vec<(u32, String)>, Vec<u32>) = (vec![], vec![]);
+        for l in order {
+            let Some(t) = texts.get(&l.id) else {
+                self.settled.borrow_mut().insert(l.id); // not to be translated; the original is heard
+                continue;
+            };
+            let name = self.clip_name(&t.text);
+            if let Some(l) = self.lines.borrow_mut().get_mut(&l.id) {
+                l.translation.clone_from(&t.text);
+            }
+            let same = by_name.entry(name.clone()).or_default();
+            same.push(l.id);
+            if self.cache.clips().join(&name).exists() {
+                there.push(l.id);
+            } else if same.len() == 1 {
+                todo.push((l.id, t.text.clone()));
+            }
+        }
+        let settle = |id: u32| self.settle(id, &self.clip_name(&texts[&id].text), slots[&id]);
+        there.into_iter().try_for_each(settle)?;
+        self.show(Step::Speaking);
+        if todo.is_empty() {
+            return Ok(());
+        }
+        let names: HashMap<u32, String> = todo.iter().map(|(id, t)| (*id, self.clip_name(t))).collect();
+        let folder = self.cache.clips().to_path_buf();
+        let (send, mut spoken) = mpsc::unbounded_channel::<u32>();
+        let _turn = self.ear.chip.lock().await;
+        let speaking = async {
+            let mut on_clip = move |id, audio| {
+                let path = folder.join(names.get(&id).context("the voice engine returned an unknown line")?);
+                // A silent clip is stored too, so the line is not tried forever; it is skipped later.
+                wav::write(&path, &wav::trim(&audio))?;
+                send.send(id).ok();
+                Ok(())
+            };
+            let result = self.tts.speak(&todo, self.target, &mut on_clip).await;
+            result.map_err(|e| (e, todo.iter().map(|(_, t)| self.cache.clips().join(self.clip_name(t))).collect::<Vec<_>>()))
+        };
+        let fitting = async {
+            while let Some(id) = spoken.recv().await {
+                by_name[&self.clip_name(&texts[&id].text)].iter().try_for_each(|id| settle(*id))?;
+                self.show(Step::Speaking);
+            }
+            anyhow::Ok(())
+        };
+        let (spoken, fitted) = tokio::join!(speaking, fitting);
+        if let Err((e, files)) = spoken {
+            if e.is::<Misaligned>() {
+                files.iter().filter(|f| f.exists()).try_for_each(std::fs::remove_file)?;
+            }
+            return Err(e);
+        }
+        fitted?;
+        // Whatever has no clip now never gets one: the original is heard there.
+        for l in order {
+            if self.settled.borrow_mut().insert(l.id) {
+                tracing::warn!("line {} has no voice clip; the original is heard there", l.id);
+            }
+        }
+        debug_assert!(heard.lines.len() >= order.len());
+        self.show(Step::Speaking);
+        Ok(())
+    }
+
+    /// Fits a finished clip into the time of its line.
+    fn settle(&self, id: u32, name: &str, slot: f64) -> Result<()> {
+        let folder = self.cache.clips();
+        let clip = wav::read(&folder.join(name))?;
+        let (seconds, level) = (clip.seconds(), mix::level(&clip.samples));
+        let audible = seconds > 0.05 && level > SILENT_DB;
+        let mut placed = audible.then(|| (name.to_string(), seconds, 1.0));
+        let rate = match fit::fit(seconds, slot, self.max_rate) {
+            Fit::Natural => 1.0,
+            Fit::Faster(r) => r,
+            Fit::TooLong => self.max_rate,
+        };
+        if audible && rate > 1.001 {
+            let quick = name.replace(".wav", &format!(".x{:04}.wav", (rate * 1000.0).round() as u32));
+            let file = folder.join(&quick);
+            if !file.exists() {
+                media::faster(&folder.join(name), &file, rate)?;
+            }
+            placed = Some((quick, wav::read(&file)?.seconds(), rate));
+        }
+        if let Some(l) = self.lines.borrow_mut().get_mut(&id) {
+            (l.clip, l.seconds, l.rate) = placed.map_or((None, 0.0, 1.0), |(c, s, r)| (Some(c), s, r));
+        }
+        self.settled.borrow_mut().insert(id);
+        if audible && !self.level_fixed.get() {
+            self.levels.borrow_mut().1.push(level);
+            self.choose_level();
+        }
+        Ok(())
+    }
+
+    fn film_level(&self, heard: &Heard) -> Result<()> {
+        if let Some(level) = self.cache.speech_level(&heard.transcript)? {
+            self.levels.borrow_mut().0.extend(std::iter::repeat_n(level, heard.lines.len()));
+        }
+        Ok(())
+    }
+
+    fn choose_level(&self) {
+        let (film, voice) = &*self.levels.borrow();
+        if let (Some(film), Some(level)) = (mix::median(film.clone()), mix::median(voice.clone())) {
+            self.dub.borrow_mut().gain = mix::match_level(film, level);
+        }
+        self.level_fixed.set(voice.len() >= LINES_FOR_LEVEL);
+    }
+
+    /// Which stretches are ready. In a piece on its way, that is from line to line.
+    fn ready(&self) -> Vec<(f64, f64)> {
+        let (settled, mut all) = (self.settled.borrow(), self.before.clone());
+        for h in self.heard.borrow().values() {
+            let mut from = h.start;
+            for l in h.lines.iter().filter(|l| !settled.contains(&l.id)) {
+                all.push((from, l.start));
+                from = l.end;
+            }
+            all.push((from, h.end));
+        }
+        all.retain(|(a, b)| b > a);
+        join(all)
+    }
+
+    /// Lays out all lines anew and says so.
+    fn show(&self, step: Step) {
+        let mut dub = self.dub.borrow_mut();
+        let mut lines = self.lines.borrow_mut();
+        let order: Vec<_> = lines.values().filter(|l| l.clip.is_some()).map(|l| (l.line.id, l.line.start, l.seconds)).collect();
+        for p in fit::place(&order) {
+            if let Some(l) = lines.get_mut(&p.id) {
+                l.start = p.start;
+            }
+        }
+        dub.lines = lines.values().cloned().collect();
+        dub.ready = Some(self.ready());
+        (self.tell.borrow_mut())(&dub, step);
+    }
+
+    /// A piece is through.
+    fn done(&self, k: usize) -> Result<()> {
+        self.show(Step::Speaking);
+        self.begun.borrow_mut().remove(&k);
+        self.finished.notify_one();
+        if !self.dub.borrow().lines.is_empty() {
+            self.cache.save_dub(&self.ear.media.id, &self.dub.borrow())?;
+        }
+        Ok(())
+    }
+
+    /// Everything is there: the dub covers the film, and its loudness fits all of it.
+    fn complete(&self) -> Result<Dub> {
+        let mut dub = self.dub.borrow().clone();
+        if dub.lines.is_empty() {
+            return Err(Hopeless(format!("no speech found in {}", self.ear.media.path.display())).into());
+        }
+        if covers(&self.ready(), 0.0, self.ear.media.seconds) {
+            dub.ready = None;
+            let levels = dub.lines.iter().filter_map(|l| wav::read(&self.cache.clips().join(l.clip.as_ref()?)).ok()).map(|a| mix::level(&a.samples)).collect();
+            let film: Vec<f64> = dub.lines.iter().filter_map(|l| self.levels_of(l.line.id / NUMBERS)).collect();
+            if let (Some(film), Some(voice)) = (mix::median(film), mix::median(levels)) {
+                dub.gain = mix::match_level(film, voice);
+            }
+        }
+        self.cache.save_dub(&self.ear.media.id, &dub)?;
+        Ok(dub)
+    }
+
+    fn levels_of(&self, piece: u32) -> Option<f64> {
+        self.cache.speech_level(&self.ear.transcript_key(piece as usize)).ok().flatten()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        engine::{Audio, Segment, Token, UsedUp},
+        lang,
+    };
+    use async_trait::async_trait;
+    use std::sync::{
+        Mutex as Lock,
+        atomic::{AtomicUsize, Ordering::SeqCst},
+    };
+
+    /// A film whose speech is beeps. Each has its own loudness, by which it is recognized.
+    struct Film {
+        dir: tempfile::TempDir,
+        media: Media,
+        cache: Cache,
+        beeps: Vec<f64>,
+    }
+
+    fn film(seconds: f64, beeps: &[f64]) -> Film {
+        let dir = tempfile::tempdir().unwrap();
+        let mut samples = vec![0.0; (seconds * 16_000.0) as usize];
+        for (i, at) in beeps.iter().enumerate() {
+            let from = (at * 16_000.0) as usize;
+            samples[from..from + 16_000].iter_mut().enumerate().for_each(|(n, s)| *s = (n as f32 * 0.3).sin() * (0.1 + i as f32 * 0.005));
+        }
+        let path = dir.path().join("film.wav");
+        wav::write(&path, &Audio { rate: 16_000, samples }).unwrap();
+        let cache = Cache::open(&dir.path().join("a.db"), &dir.path().join("clips")).unwrap();
+        Film { media: Media::open(&path).unwrap(), cache, beeps: beeps.to_vec(), dir }
+    }
+
+    fn beeps(wav: &Path) -> Result<Vec<(Region, usize)>> {
+        let a = wav::read(wav)?;
+        let (mut out, mut open): (Vec<(Region, f32)>, Option<usize>) = (vec![], None);
+        for (n, block) in a.samples.chunks(160).enumerate() {
+            let peak = block.iter().fold(0f32, |m, s| m.max(s.abs()));
+            if peak < 0.05 {
+                open = None;
+                continue;
+            }
+            let end = (n + 1) as f64 / 100.0;
+            match open {
+                Some(i) => (out[i].0.end, out[i].1) = (end, out[i].1.max(peak)),
+                None => {
+                    open = Some(out.len());
+                    out.push((Region { start: n as f64 / 100.0, end }, peak));
+                }
+            }
+        }
+        Ok(out.into_iter().map(|(r, peak)| (r, ((peak - 0.1) / 0.005).round() as usize)).collect())
+    }
+
+    #[derive(Default)]
+    struct Beeps {
+        heard: AtomicUsize,
+        /// How sure it is of each language it is asked for, in turn. Empty: quite sure.
+        guesses: Lock<Vec<(&'static str, f64)>>,
+    }
+    #[async_trait]
+    impl Asr for Beeps {
+        fn id(&self) -> String {
+            "beeps".into()
+        }
+        async fn detect_speech(&self, wav: &Path) -> Result<Vec<Region>> {
+            Ok(beeps(wav)?.into_iter().map(|b| b.0).collect())
+        }
+        async fn detect_language(&self, _: &Path) -> Result<String> {
+            Ok("ja".into())
+        }
+        async fn guess_language(&self, _: &Path) -> Result<(String, f64)> {
+            let mut g = self.guesses.lock().unwrap();
+            let (l, sure) = if g.is_empty() { ("ja", 0.99) } else { g.remove(0) };
+            Ok((l.into(), sure))
+        }
+        async fn transcribe(&self, windows: &[&Path], _: &str) -> Result<Vec<Vec<Segment>>> {
+            self.heard.fetch_add(1, SeqCst);
+            let segment = |(r, n): (Region, usize)| {
+                let text = format!("beep {n}");
+                Segment { start: r.start, end: r.end, text: text.clone(), tokens: vec![Token { start: r.start, end: r.end, text }] }
+            };
+            windows.iter().map(|w| Ok(beeps(w)?.into_iter().map(segment).collect())).collect()
+        }
+    }
+
+    #[derive(Default)]
+    struct Words {
+        asked: Vec<u32>,
+        used_up: bool,
+        calls: usize,
+    }
+    #[async_trait]
+    impl Translator for Words {
+        fn id(&self) -> String {
+            "words".into()
+        }
+        async fn translate(&mut self, items: &[TranslateItem]) -> Result<Vec<(u32, String)>> {
+            self.calls += 1;
+            if self.used_up {
+                return Err(UsedUp("come back at 5".into()).into());
+            }
+            self.asked.extend(items.iter().map(|i| i.id));
+            Ok(items.iter().map(|i| (i.id, i.text.replace("beep", "bn"))).collect())
+        }
+    }
+
+    #[derive(Default)]
+    struct Voice(Lock<Vec<String>>);
+    #[async_trait]
+    impl Tts for Voice {
+        fn id(&self) -> String {
+            "voice".into()
+        }
+        async fn speak(&self, items: &[(u32, String)], _: Lang, on_clip: &mut (dyn FnMut(u32, Audio) -> Result<()> + Send)) -> Result<()> {
+            for (id, text) in items {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+                self.0.lock().unwrap().push(text.clone());
+                on_clip(*id, Audio { rate: 8000, samples: (0..6400).map(|i| (i as f32).sin() * 0.5).collect() })?;
+            }
+            Ok(())
+        }
+    }
+
+    impl Film {
+        async fn make(&self, words: &mut Words, voice: &Voice, want: watch::Receiver<Want>, tell: Tell<'_>) -> Result<Dub> {
+            let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25 };
+            make(&self.media, &self.cache, Engines { asr: &Beeps::default(), translator: words, tts: voice }, &opts, want, tell).await
+        }
+        async fn whole(&self, words: &mut Words, voice: &Voice) -> Result<Dub> {
+            self.make(words, voice, watch::channel(Want { whole: true, ..Want::default() }).1, &mut |_, _| ()).await
+        }
+        /// Watches until `enough`, then drops the work as the player does.
+        async fn watch(&self, words: &mut Words, voice: &Voice, want: Want, mut each: impl FnMut(&Dub, &watch::Sender<Want>) -> bool + Send) -> Dub {
+            let (send, wish) = watch::channel(want);
+            let (stop, mut stopped) = mpsc::unbounded_channel();
+            let mut tell = |d: &Dub, _: Step| {
+                if each(d, &send) {
+                    stop.send(d.clone()).ok();
+                }
+            };
+            tokio::select! {
+                r = self.make(words, voice, wish, &mut tell) => panic!("ended by itself: {:?}", r.map(|_| ())),
+                d = stopped.recv() => d.unwrap(),
+            }
+        }
+    }
+
+    /// Nineteen beeps in 400 seconds, some across the full minutes.
+    const SPEECH: [f64; 19] = [5.0, 20.0, 41.0, 59.5, 75.0, 92.0, 101.0, 118.0, 120.5, 141.0, 170.0, 181.5, 199.0, 222.0, 238.7, 263.0, 290.0, 330.0, 385.0];
+
+    #[tokio::test]
+    async fn the_pieces_of_a_film_fit_together() {
+        let f = film(400.0, &SPEECH);
+        let (mut words, voice) = (Words::default(), Voice::default());
+        let dub = f.whole(&mut words, &voice).await.unwrap();
+        let starts: Vec<f64> = dub.lines.iter().map(|l| l.line.start).collect();
+        assert_eq!(starts.len(), SPEECH.len(), "every beep once: {starts:?}");
+        assert!(starts.iter().zip(&f.beeps).all(|(a, b)| (a - b).abs() < 0.02), "{starts:?}");
+        assert!(dub.lines.iter().enumerate().all(|(i, l)| l.line.text == format!("beep {i}") && l.translation == format!("bn {i}") && l.clip.is_some()));
+        assert!(dub.lines.is_sorted_by_key(|l| l.line.id) && dub.ready.is_none() && dub.source == "ja");
+        let asked = words.calls;
+        assert_eq!(f.whole(&mut words, &voice).await.unwrap(), dub, "the second time costs nothing");
+        assert_eq!((words.calls, voice.0.lock().unwrap().len()), (asked, SPEECH.len()));
+    }
+
+    #[tokio::test]
+    async fn watching_begins_at_the_film_and_stays_ahead_of_it() {
+        let seconds = 900.0;
+        let speech: Vec<f64> = (0..44).map(|i| 4.0 + 20.0 * f64::from(i)).collect();
+        let f = film(seconds, &speech);
+        let (mut words, voice) = (Words::default(), Voice::default());
+        let mut first = None;
+        let dub = f
+            .watch(&mut words, &voice, Want { position: 205.5, ..Want::default() }, |d, _| {
+                let until = d.ready_until(205.5);
+                first = first.or(until);
+                until.is_some_and(|t| t > 480.0)
+            })
+            .await;
+        assert_eq!(first, Some(224.0), "ready until the next line, before that is spoken");
+        assert!(dub.lines.iter().filter(|l| l.clip.is_some()).all(|l| l.line.end > 205.5), "nothing is spoken that the film has passed");
+        assert!(voice.0.lock().unwrap()[0].ends_with(" 11"), "the next line comes first");
+        // It stops by itself when it is far enough ahead.
+        let (send, want) = watch::channel(Want { position: 205.5, ..Want::default() });
+        let far = Lock::new(0.0);
+        let mut tell = |d: &Dub, _: Step| *far.lock().unwrap() = d.ready_until(206.0).unwrap_or(0.0);
+        let idle = tokio::time::timeout(Duration::from_secs(5), f.make(&mut words, &voice, want, &mut tell)).await;
+        assert!(idle.is_err(), "waits for the film");
+        let far = *far.lock().unwrap();
+        assert!((505.5..580.0).contains(&far), "made until {far}");
+        drop(send);
+
+        // Preparing goes on from there, and asks for nothing twice.
+        let dub = f.whole(&mut words, &voice).await.unwrap();
+        assert!(dub.ready.is_none() && dub.lines.len() == speech.len() && dub.lines.iter().all(|l| l.clip.is_some()));
+        let mut asked = words.asked.clone();
+        asked.sort();
+        asked.dedup();
+        assert_eq!((asked.len(), words.asked.len(), voice.0.lock().unwrap().len()), (44, 44, 44));
+    }
+
+    #[tokio::test]
+    async fn a_jump_leaves_the_old_place() {
+        let speech: Vec<f64> = (0..88).map(|i| 4.0 + 20.0 * f64::from(i)).collect();
+        let f = film(1800.0, &speech);
+        let (mut words, voice) = (Words::default(), Voice::default());
+        let dub = f
+            .watch(&mut words, &voice, Want::default(), |d, wish| {
+                if d.ready_until(0.0).is_some_and(|t| t > 30.0) {
+                    wish.send_if_modified(|w| {
+                        let first = w.jumps == 0;
+                        (w.position, w.jumps) = (1500.0, 1);
+                        first
+                    });
+                }
+                d.ready_until(1500.0).is_some_and(|t| t > 1600.0)
+            })
+            .await;
+        assert!(dub.ready_until(700.0).is_none(), "the old place is not worked on any more: {:?}", dub.ready);
+    }
+
+    #[tokio::test]
+    async fn music_counts_as_ready_and_a_film_without_speech_says_so() {
+        let f = film(300.0, &[10.0, 290.0]);
+        let (mut words, voice) = (Words::default(), Voice::default());
+        let dub = f.watch(&mut words, &voice, Want { position: 70.0, ..Want::default() }, |d, _| d.ready_until(70.0).is_some_and(|t| t > 280.0)).await;
+        assert!(dub.ready_until(100.0).is_some());
+        let e = film(200.0, &[]).whole(&mut words, &voice).await.unwrap_err();
+        assert!(e.to_string().contains("no speech found"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn a_missing_clip_is_made_again_and_nothing_else() {
+        let f = film(400.0, &SPEECH);
+        let (mut words, voice) = (Words::default(), Voice::default());
+        let dub = f.whole(&mut words, &voice).await.unwrap();
+        std::fs::remove_file(f.cache.clips().join(dub.lines[7].clip.as_ref().unwrap())).unwrap();
+        voice.0.lock().unwrap().clear();
+        let calls = words.calls;
+        let again = f.whole(&mut words, &voice).await.unwrap();
+        assert_eq!((again.lines.len(), voice.0.lock().unwrap().as_slice(), words.calls), (19, ["bn 7".to_string()].as_slice(), calls));
+        assert!(f.dir.path().exists());
+    }
+
+    #[tokio::test]
+    async fn an_unsure_language_is_checked_at_other_places() {
+        let f = film(400.0, &SPEECH);
+        let asr = Beeps { guesses: Lock::new(vec![("cy", 0.3), ("ja", 0.7), ("ko", 0.4)]), ..Default::default() };
+        let ear = Ear::new(&f.media, &f.cache, &asr, None).unwrap();
+        ear.hear(0).await.unwrap();
+        assert_eq!(ear.language().as_deref(), Some("ja"), "the surest of three");
+        // Another time it is known, whatever would be guessed then.
+        let other = Beeps { guesses: Lock::new(vec![("fr", 0.99)]), ..Default::default() };
+        let ear = Ear::new(&f.media, &f.cache, &other, None).unwrap();
+        ear.hear(1).await.unwrap();
+        assert_eq!((ear.language().as_deref(), other.guesses.lock().unwrap().len()), (Some("ja"), 1));
+    }
+
+    #[tokio::test]
+    async fn a_used_up_plan_is_asked_once() {
+        let f = film(100.0, &[10.0]);
+        let mut words = Words { used_up: true, ..Default::default() };
+        let e = f.whole(&mut words, &Voice::default()).await.unwrap_err();
+        assert!(e.chain().any(|c| c.is::<UsedUp>()) && words.calls == 1, "{e:#}, {} calls", words.calls);
+    }
+
+    #[tokio::test]
+    async fn a_dub_from_before_covers_its_whole_film_and_costs_nothing() {
+        let f = film(100.0, &[10.0]);
+        // As written by M1: no word about what is ready.
+        let old = r#"{"source":"ja","target":"bn","made_with":"words + voice","gain":1.2,"lines":[{"line":{"id":1,"start":10.0,"end":11.0,"text":"はい"},"translation":"হ্যাঁ","clip":null,"start":10.0,"seconds":0.0,"rate":1.0}]}"#;
+        let old: Dub = serde_json::from_str(old).unwrap();
+        assert_eq!((old.ready_until(99.0), old.covered(100.0)), (Some(f64::INFINITY), 100.0));
+        f.cache.save_dub(&f.media.id, &old).unwrap();
+        let mut words = Words::default();
+        assert_eq!(f.whole(&mut words, &Voice::default()).await.unwrap(), old);
+        assert_eq!(words.calls, 0);
+    }
+}

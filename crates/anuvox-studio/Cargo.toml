@@ -1,0 +1,22 @@
+[package]
+name = "anuvox-studio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Makes dubs while a film is watched, with the engines chosen in the settings."
+
+[lints]
+workspace = true
+
+[dependencies]
+anuvox-core.workspace = true
+anuvox-engines.workspace = true
+anuvox-llm.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

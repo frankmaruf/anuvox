@@ -1,0 +1,45 @@
+//! What the player asks of whoever makes dubs, and what it hears back. The player knows no
+//! engines, and tests put a stand-in here.
+
+use crate::{
+    pieces::{Step, Want},
+    prepare::Dub,
+};
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
+/// A dub that is wanted. One at a time: a new wish replaces the last.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wish {
+    pub film: PathBuf,
+    /// Identity of the film's content.
+    pub key: String,
+    /// Language code.
+    pub target: String,
+    /// Raised to try again at once, instead of when the time has come.
+    pub again: u32,
+    pub want: Want,
+}
+
+impl Wish {
+    /// Whether this is the same work, if perhaps at another place of the film.
+    pub fn same(&self, other: &Wish) -> bool {
+        (&self.key, &self.target, self.again) == (&other.key, &other.target, other.again)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum News {
+    /// The dub as it is now.
+    Grown { key: String, dub: Arc<Dub>, step: Step },
+    /// The whole film is dubbed.
+    Finished { key: String, dub: Arc<Dub> },
+    /// It stopped. It tries again by itself after this time, or never if that cannot help.
+    Failed { key: String, target: String, reason: String, again_in: Option<Duration> },
+}
+
+pub trait Dubber: Send {
+    /// `None` stops the work. What is finished stays.
+    fn wish(&mut self, wish: Option<Wish>);
+    /// The next thing to know, if there is one. Never waits.
+    fn news(&mut self) -> Option<News>;
+}

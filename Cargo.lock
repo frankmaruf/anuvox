@@ -314,9 +314,9 @@ name = "anuvox-cli"
 version = "0.1.0"
 dependencies = [
  "anuvox-core",
- "anuvox-engines",
  "anuvox-llm",
  "anuvox-player",
+ "anuvox-studio",
  "anyhow",
  "clap",
  "serde_json",
@@ -383,6 +383,20 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tracing",
+]
+
+[[package]]
+name = "anuvox-studio"
+version = "0.1.0"
+dependencies = [
+ "anuvox-core",
+ "anuvox-engines",
+ "anuvox-llm",
+ "anyhow",
+ "async-trait",
+ "tempfile",
+ "tokio",
  "tracing",
 ]
 

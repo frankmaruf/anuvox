@@ -1,26 +1,19 @@
-//! "Prepare in advance": turns a local file into a finished dub, stage by stage.
+//! "Prepare in advance": turns a local file into a finished dub. The work itself is in
+//! [`crate::pieces`].
 
 use crate::{
     Line,
-    cache::{Cache, Translation, key},
-    engine::{Asr, Audio, Misaligned, Region, TranslateItem, Translator, Tts},
-    fit::{self, Fit},
+    cache::Cache,
+    engine::{Asr, Audio, Translator, Tts},
     lang::Lang,
-    media::{self, Media},
-    mix, timing, wav,
+    media::Media,
+    mix,
+    pieces::{self, Ear, Step, Want},
+    wav,
 };
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
-    time::Duration,
-};
-
-/// Raised when line building changes, so that old transcripts are made again.
-const TIMING_VERSION: &str = "timing-2";
-const LINES_PER_BATCH: usize = 40;
-const WINDOWS_PER_RUN: usize = 48;
+use std::path::Path;
 
 /// One dubbed line, ready to play.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -46,27 +39,25 @@ pub struct Dub {
     #[serde(default = "unchanged")]
     pub gain: f32,
     pub lines: Vec<DubLine>,
+    /// The stretches of the film it covers so far. Nothing here means: all of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready: Option<Vec<(f64, f64)>>,
 }
 
 fn unchanged() -> f32 {
     1.0
 }
 
-/// Below this a clip is silence: voice engines sometimes fail on one-letter lines.
-const SILENT_DB: f64 = -40.0;
-
 impl Dub {
     /// Reads all clips at their final loudness, with the time each one starts.
     pub fn clips(&self, folder: &Path) -> Result<Vec<(f64, Audio)>> {
-        self.lines
-            .iter()
-            .filter_map(|l| Some((l.start, l.clip.as_ref()?)))
-            .map(|(start, name)| {
-                let mut a = wav::read(&folder.join(name)).context("the dub is incomplete; run prepare again")?;
-                a.samples.iter_mut().for_each(|s| *s = mix::amplify(*s, self.gain));
-                Ok((start, a))
-            })
-            .collect()
+        self.lines.iter().filter_map(|l| Some((l.start, l.clip.as_ref()?))).map(|(start, name)| Ok((start, self.clip(folder, name)?))).collect()
+    }
+    /// One clip at its final loudness.
+    pub fn clip(&self, folder: &Path, name: &str) -> Result<Audio> {
+        let mut a = wav::read(&folder.join(name)).context("the dub is incomplete; run prepare again")?;
+        a.samples.iter_mut().for_each(|s| *s = mix::amplify(*s, self.gain));
+        Ok(a)
     }
     pub fn original(&self) -> Vec<Line> {
         self.lines.iter().map(|l| l.line.clone()).collect()
@@ -77,6 +68,17 @@ impl Dub {
     /// Seconds each line starts after its original line.
     pub fn lateness(&self) -> impl Iterator<Item = f64> {
         self.lines.iter().filter(|l| l.clip.is_some()).map(|l| l.start - l.line.start)
+    }
+    /// Until when it can be heard without a gap from here on; infinity for a whole dub.
+    pub fn ready_until(&self, at: f64) -> Option<f64> {
+        match &self.ready {
+            None => Some(f64::INFINITY),
+            Some(r) => r.iter().find(|(a, b)| (*a..*b).contains(&at)).map(|(_, b)| *b),
+        }
+    }
+    /// Seconds of the film it covers.
+    pub fn covered(&self, film: f64) -> f64 {
+        self.ready.as_ref().map_or(film, |r| r.iter().map(|(a, b)| b - a).sum())
     }
 }
 
@@ -98,278 +100,34 @@ pub type Report<'a> = &'a mut (dyn FnMut(&str, usize, usize) + Send);
 
 /// Recognizes the speech of a file, without translating it.
 pub async fn transcript(media: &Media, cache: &Cache, asr: &dyn Asr, source: Option<&str>, report: Report<'_>) -> Result<(String, Vec<Line>)> {
-    let (_, lang, lines) = transcribe(media, cache, asr, source, report).await?;
-    Ok((lang, lines))
-}
-
-pub async fn prepare(media: &Media, cache: &mut Cache, engines: Engines<'_>, opts: &Options, report: Report<'_>) -> Result<Dub> {
-    let Engines { asr, translator, tts } = engines;
-    let (transcript, source, lines) = transcribe(media, cache, asr, opts.source.as_deref(), report).await?;
-    if source == opts.target.code {
-        bail!("the speech is already in {}, so there is nothing to dub", opts.target.name);
+    let ear = Ear::new(media, cache, asr, source)?;
+    let mut lines = Vec::new();
+    for k in 0..ear.count() {
+        report("Recognizing speech", k, ear.count());
+        lines.extend(ear.hear(k).await?.lines);
     }
-    let slots: HashMap<u32, f64> = (0..lines.len()).map(|i| (lines[i].id, fit::slot(&lines, i, media.seconds))).collect();
-
-    let mut texts = translate(cache, translator, &transcript, &lines, &slots, opts.target, report).await?;
-    let mut spoken = speak(cache, tts, &texts, opts.target, report).await?;
-
-    // Lines too long even at the fastest rate get one shorter translation.
-    let engine = translator.id();
-    let long: Vec<TranslateItem> = lines
-        .iter()
-        .filter_map(|l| {
-            let (t, s) = (texts.get(&l.id)?, spoken.get(&l.id)?);
-            let too_long = fit::fit(s.seconds, slots[&l.id], opts.max_rate) == Fit::TooLong && !t.shortened;
-            too_long.then(|| TranslateItem { id: l.id, text: l.text.clone(), seconds: slots[&l.id], too_long: Some(t.text.clone()) })
-        })
-        .collect();
-    for (n, batch) in long.chunks(LINES_PER_BATCH).enumerate() {
-        report("Shortening lines that are too long", n * LINES_PER_BATCH, long.len());
-        // A failure here is not worth losing the run for: the longer text still works.
-        match translator.translate(batch).await {
-            Ok(rows) => {
-                let wanted: HashSet<u32> = batch.iter().map(|i| i.id).collect();
-                let rows: Vec<_> = rows.into_iter().filter(|(id, t)| wanted.contains(id) && !t.trim().is_empty()).collect();
-                cache.save_translations(&transcript, &engine, opts.target.code, &rows, true)?;
-                texts.extend(rows.into_iter().map(|(id, text)| (id, Translation { text, shortened: true })));
-            }
-            Err(e) => tracing::warn!("shortening failed, keeping the longer lines: {e:#}"),
-        }
-    }
-    if !long.is_empty() {
-        report("Shortening lines that are too long", long.len(), long.len());
-        spoken = speak(cache, tts, &texts, opts.target, report).await?;
-    }
-
-    // Fit each clip to its time and place it.
-    let mut clips: HashMap<u32, (String, f64, f64)> = HashMap::new();
-    for (id, Spoken { name, seconds, .. }) in &spoken {
-        let rate = match fit::fit(*seconds, slots[id], opts.max_rate) {
-            Fit::Natural => 1.0,
-            Fit::Faster(r) => r,
-            Fit::TooLong => opts.max_rate,
-        };
-        let placed = if rate > 1.001 {
-            let quick = name.replace(".wav", &format!(".x{:04}.wav", (rate * 1000.0).round() as u32));
-            let file = cache.clips().join(&quick);
-            if !file.exists() {
-                media::faster(&cache.clips().join(name), &file, rate)?;
-            }
-            (quick, wav::read(&file)?.seconds(), rate)
-        } else {
-            (name.clone(), *seconds, 1.0)
-        };
-        clips.insert(*id, placed);
-    }
-    let order: Vec<_> = lines.iter().filter_map(|l| clips.get(&l.id).map(|c| (l.id, l.start, c.1))).collect();
-    let starts: HashMap<u32, f64> = fit::place(&order).into_iter().map(|p| (p.id, p.start)).collect();
-
-    let film = speech_level(media, cache, &transcript, &lines).await?;
-    let voice = mix::median(spoken.values().map(|s| s.level).collect());
-    let dub = Dub {
-        gain: voice.map_or(1.0, |v| mix::match_level(film, v)),
-        source,
-        target: opts.target.code.into(),
-        made_with: format!("{engine} + {}", tts.id()),
-        lines: lines
-            .into_iter()
-            .map(|line| {
-                let clip = clips.remove(&line.id);
-                DubLine {
-                    translation: texts.get(&line.id).map(|t| t.text.clone()).unwrap_or_default(),
-                    start: starts.get(&line.id).copied().unwrap_or(line.start),
-                    seconds: clip.as_ref().map_or(0.0, |c| c.1),
-                    rate: clip.as_ref().map_or(1.0, |c| c.2),
-                    clip: clip.map(|c| c.0),
-                    line,
-                }
-            })
-            .collect(),
-    };
-    cache.save_dub(&media.id, &dub)?;
-    Ok(dub)
-}
-
-async fn transcribe(media: &Media, cache: &Cache, asr: &dyn Asr, source: Option<&str>, report: Report<'_>) -> Result<(String, String, Vec<Line>)> {
-    if media.audio_tracks == 0 {
-        bail!("{} has no sound, so there is nothing to dub", media.path.display());
-    }
-    if media.seconds <= 0.0 {
-        bail!("{} has no known length, so it cannot be prepared", media.path.display());
-    }
-    let id = key(&[&media.id, &asr.id(), TIMING_VERSION, source.unwrap_or("auto")]);
-    if let Some((lang, lines)) = cache.transcript(&id)? {
-        report("Transcript (from cache)", lines.len(), lines.len());
-        return Ok((id, lang, lines));
-    }
-    let dir = tempfile::tempdir()?;
-    let audio = dir.path().join("audio.wav");
-    report("Reading audio", 0, 1);
-    let (m, a) = (media.clone(), audio.clone());
-    tokio::task::spawn_blocking(move || m.extract_speech(&a)).await??;
-
-    report("Finding speech", 0, 1);
-    let regions = asr.detect_speech(&audio).await?;
-    let windows = timing::windows(&regions, media.seconds);
-    let Some(longest) = windows.iter().take(8).max_by(|a, b| (a.end - a.start).total_cmp(&(b.end - b.start))) else {
-        bail!("no speech found in {}", media.path.display());
-    };
-    let cut = |name: String, w: &Region| -> Result<PathBuf> {
-        let path = dir.path().join(name);
-        wav::write(&path, &wav::read_part(&audio, w.start, w.end)?)?;
-        Ok(path)
-    };
-    let lang = match source {
-        Some(l) => l.to_string(),
-        None => asr.detect_language(&cut("language.wav".into(), longest)?).await?,
-    };
-    let mut segments = Vec::with_capacity(windows.len());
-    for (n, group) in windows.chunks(WINDOWS_PER_RUN).enumerate() {
-        report("Recognizing speech", n * WINDOWS_PER_RUN, windows.len());
-        let files = group.iter().enumerate().map(|(i, w)| cut(format!("w{i:03}.wav"), w)).collect::<Result<Vec<_>>>()?;
-        let got = asr.transcribe(&files.iter().map(PathBuf::as_path).collect::<Vec<_>>(), &lang).await?;
-        if got.len() != group.len() {
-            bail!("speech recognition returned {} results for {} windows", got.len(), group.len());
-        }
-        segments.extend(got);
-    }
-    let lines = timing::lines(&windows, &segments, &regions);
+    report("Recognizing speech", ear.count(), ear.count());
     if lines.is_empty() {
-        bail!("speech was found but no words were recognized");
+        bail!("no speech found in {}", media.path.display());
     }
-    report("Recognizing speech", windows.len(), windows.len());
-    cache.save_transcript(&id, &media.id, &lang, &lines)?;
-    Ok((id, lang, lines))
+    Ok((ear.language().unwrap_or_default(), lines))
 }
 
-/// The film's own loudness while its lines are spoken.
-async fn speech_level(media: &Media, cache: &Cache, transcript: &str, lines: &[Line]) -> Result<f64> {
-    if let Some(level) = cache.speech_level(transcript)? {
-        return Ok(level);
-    }
-    let dir = tempfile::tempdir()?;
-    let wav = dir.path().join("audio.wav");
-    let (m, w) = (media.clone(), wav.clone());
-    tokio::task::spawn_blocking(move || m.extract_speech(&w)).await??;
-    let levels = lines.iter().map(|l| Ok(mix::level(&wav::read_part(&wav, l.start, l.end)?.samples))).collect::<Result<Vec<_>>>()?;
-    let level = mix::median(levels).unwrap_or(0.0);
-    cache.save_speech_level(transcript, level)?;
-    Ok(level)
-}
-
-async fn translate(
-    cache: &mut Cache,
-    translator: &mut dyn Translator,
-    transcript: &str,
-    lines: &[Line],
-    slots: &HashMap<u32, f64>,
-    target: Lang,
-    report: Report<'_>,
-) -> Result<HashMap<u32, Translation>> {
-    let engine = translator.id();
-    let mut have = cache.translations(transcript, &engine, target.code)?;
-    for round in 0..2 {
-        let missing: Vec<_> =
-            lines.iter().filter(|l| !have.contains_key(&l.id)).map(|l| TranslateItem { id: l.id, text: l.text.clone(), seconds: slots[&l.id], too_long: None }).collect();
-        if missing.is_empty() {
-            break;
-        }
-        if round > 0 {
-            tracing::warn!("{} lines came back without a translation, asking again", missing.len());
-        }
-        for batch in missing.chunks(LINES_PER_BATCH) {
-            report("Translating", have.len(), lines.len());
-            let rows = with_retry(translator, batch)
-                .await
-                .with_context(|| format!("translation stopped after {} of {} lines. Finished lines are saved; run the same command to continue", have.len(), lines.len()))?;
-            let wanted: HashSet<u32> = batch.iter().map(|i| i.id).collect();
-            let rows: Vec<_> = rows.into_iter().filter(|(id, t)| wanted.contains(id) && !t.trim().is_empty()).collect();
-            cache.save_translations(transcript, &engine, target.code, &rows, false)?;
-            have.extend(rows.into_iter().map(|(id, text)| (id, Translation { text, shortened: false })));
-        }
-    }
-    report("Translating", have.len(), lines.len());
-    Ok(have)
-}
-
-async fn with_retry(translator: &mut dyn Translator, batch: &[TranslateItem]) -> Result<Vec<(u32, String)>> {
-    let mut wait = Duration::from_millis(500);
-    for _ in 0..2 {
-        match translator.translate(batch).await {
-            Ok(rows) => return Ok(rows),
-            Err(e) => tracing::warn!("translation failed, trying again: {e:#}"),
-        }
-        tokio::time::sleep(wait).await;
-        wait *= 6;
-    }
-    translator.translate(batch).await
-}
-
-struct Spoken {
-    name: String,
-    seconds: f64,
-    /// Loudness in dB.
-    level: f64,
-}
-
-/// Speaks every text that has no clip yet; returns the audible clips.
-async fn speak(cache: &Cache, tts: &dyn Tts, texts: &HashMap<u32, Translation>, target: Lang, report: Report<'_>) -> Result<HashMap<u32, Spoken>> {
-    let engine = tts.id();
-    let names: HashMap<u32, String> = texts.iter().map(|(id, t)| (*id, Cache::clip_name(&key(&[&engine, target.code, &t.text])))).collect();
-    let mut todo: Vec<(u32, String)> = Vec::new();
-    let mut seen = HashSet::new();
-    for (id, t) in texts {
-        if !cache.clips().join(&names[id]).exists() && seen.insert(&names[id]) {
-            todo.push((*id, t.text.clone()));
-        }
-    }
-    todo.sort();
-    let total = texts.len();
-    let mut done = total - todo.len();
-    report("Speaking", done, total);
-    if !todo.is_empty() {
-        let mut made = Vec::new();
-        let folder = cache.clips();
-        let result = tts
-            .speak(&todo, target, &mut |id, audio| {
-                let path = folder.join(names.get(&id).context("the voice engine returned an unknown line")?);
-                // A silent clip is stored too, so the line is not tried forever; it is skipped below.
-                wav::write(&path, &wav::trim(&audio))?;
-                made.push(path);
-                done += 1;
-                report("Speaking", done, total);
-                Ok(())
-            })
-            .await;
-        if let Err(e) = result {
-            if e.is::<Misaligned>() {
-                made.into_iter().try_for_each(std::fs::remove_file)?;
-            }
-            return Err(e);
-        }
-    }
-    let mut out = HashMap::new();
-    for (id, name) in names {
-        let path = cache.clips().join(&name);
-        if !path.exists() {
-            tracing::warn!("line {id} has no voice clip; the original is heard there");
-            continue;
-        }
-        let clip = wav::read(&path)?;
-        let (seconds, level) = (clip.seconds(), mix::level(&clip.samples));
-        if seconds > 0.05 && level > SILENT_DB {
-            out.insert(id, Spoken { name, seconds, level });
-        }
-    }
-    Ok(out)
+/// Makes the whole dub, from the first minute to the last. One that exists costs nothing.
+pub async fn prepare(media: &Media, cache: &mut Cache, engines: Engines<'_>, opts: &Options, report: Report<'_>) -> Result<Dub> {
+    let (_open, want) = tokio::sync::watch::channel(Want { whole: true, ..Want::default() });
+    let seconds = media.seconds;
+    let mut tell = |dub: &Dub, _: Step| report("Seconds of the film", dub.covered(seconds) as usize, seconds as usize);
+    pieces::make(media, cache, engines, opts, want, &mut tell).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
-        engine::{Segment, Token},
-        lang,
+        cache::key,
+        engine::{Misaligned, Region, Segment, Token, TranslateItem},
+        lang, media, timing,
     };
     use async_trait::async_trait;
     use std::{

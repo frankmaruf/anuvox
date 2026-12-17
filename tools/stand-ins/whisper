@@ -1,0 +1,12 @@
+#!/bin/sh
+# usage as whisper-cli: -dl names the language, otherwise every -f file gets its .json
+case " $* " in *" -dl "*) echo "auto-detected language: ja (p = 0.99)" >&2; exit 0;; esac
+while [ $# -gt 0 ]; do
+  if [ "$1" = -f ]; then
+    n=$(cksum < "$2" | cut -d' ' -f1); ms=$(( ($(stat -c %s "$2") - 44) / 32 ))
+    case $((n % 4)) in 0) t="昨日の夜、駅の前で古い友達に会いました";; 1) t="それで、何を話したの";; 2) t="仕事のこととか、家族のこととか";; 3) t="うん、十年ぶりだったよ";; esac
+    s="$t、$((n % 9973))。"
+    printf '{"transcription":[{"offsets":{"from":200,"to":%d},"text":"%s","tokens":[{"text":"%s","offsets":{"from":200,"to":%d}}]}]}' "$ms" "$s" "$s" "$ms" > "$2.json"
+  fi
+  shift
+done

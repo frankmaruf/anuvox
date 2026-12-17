@@ -4,7 +4,7 @@
 //! profile's hooks, plugins, connectors and tools, so it can do nothing but answer.
 
 use anuvox_core::{
-    engine::{TranslateItem, Translator},
+    engine::{TranslateItem, Translator, UsedUp},
     lang::Lang,
 };
 use anyhow::{Context, Result, bail};
@@ -87,6 +87,8 @@ pub struct ClaudeTranslator {
     glossary: BTreeMap<String, String>,
     /// Highest share of a usage window reported so far, 0.0 to 1.0.
     pub usage: f64,
+    /// The plan allows nothing more at the moment.
+    refused: bool,
 }
 
 struct Session {
@@ -165,7 +167,7 @@ fn batch_message(items: &[TranslateItem], target: Lang) -> String {
 
 impl ClaudeTranslator {
     pub fn new(claude: ClaudeCode, target: Lang) -> Self {
-        ClaudeTranslator { claude, target, session: None, glossary: BTreeMap::new(), usage: 0.0 }
+        ClaudeTranslator { claude, target, session: None, glossary: BTreeMap::new(), usage: 0.0, refused: false }
     }
 
     fn start(&self) -> Result<Session> {
@@ -207,11 +209,12 @@ impl ClaudeTranslator {
             let Ok(event) = serde_json::from_str::<Value>(&line) else { continue };
             match event["type"].as_str() {
                 Some("rate_limit_event") => {
+                    self.refused = event["rate_limit_info"]["status"] == "rejected";
                     let windows = event["rate_limit_info"]["unifiedWindows"].as_object();
                     self.usage = windows.into_iter().flatten().filter_map(|(_, w)| w["utilization"].as_f64()).fold(self.usage, f64::max);
                 }
                 Some("result") => {
-                    let answer = read_result(&event)?;
+                    let answer = read_result(&event, self.refused)?;
                     s.lines += lines;
                     self.session = Some(s);
                     return Ok(answer);
@@ -222,9 +225,13 @@ impl ClaudeTranslator {
     }
 }
 
-fn read_result(event: &Value) -> Result<Answer> {
+fn read_result(event: &Value, refused: bool) -> Result<Answer> {
     if event["is_error"].as_bool() != Some(false) || event["structured_output"].is_null() {
         let why = event["result"].as_str().or(event["subtype"].as_str()).unwrap_or("no reason given");
+        let lower = why.to_lowercase();
+        if refused || lower.contains("hit your") && lower.contains("limit") || lower.contains("limit reached") {
+            return Err(UsedUp(format!("Claude: {why}")).into());
+        }
         bail!("Claude Code: {why}");
     }
     serde_json::from_value(event["structured_output"].clone()).context("Claude Code answered in an unexpected form")
@@ -245,6 +252,24 @@ impl Translator for ClaudeTranslator {
             }
         }
         Ok(answer.lines.into_iter().map(|l| (l.id, l.text.trim().to_string())).collect())
+    }
+
+    fn terms(&self) -> BTreeMap<String, String> {
+        self.glossary.clone()
+    }
+
+    fn learn(&mut self, terms: BTreeMap<String, String>) {
+        if terms != self.glossary {
+            self.glossary = terms;
+            self.session = None; // it was told others
+        }
+    }
+
+    fn warm_up(&mut self) {
+        // It takes seconds to start, which would otherwise be added to the wait for the first line.
+        if self.session.is_none() {
+            self.session = self.start().map_err(|e| tracing::debug!("{e:#}")).ok();
+        }
     }
 }
 
@@ -267,10 +292,13 @@ mod tests {
     #[test]
     fn results_are_read_and_errors_keep_their_reason() {
         let ok = json!({"type": "result", "is_error": false, "new_field": 1, "structured_output": {"lines": [{"id": 3, "text": "হ্যাঁ"}], "names": []}});
-        assert_eq!(read_result(&ok).unwrap().lines[0].id, 3);
+        assert_eq!(read_result(&ok, false).unwrap().lines[0].id, 3);
         let limit = json!({"type": "result", "is_error": true, "result": "You've hit your limit"});
-        assert!(read_result(&limit).unwrap_err().to_string().contains("hit your limit"));
-        assert!(read_result(&json!({"is_error": false})).is_err());
+        let e = read_result(&limit, false).unwrap_err();
+        assert!(e.is::<UsedUp>() && e.to_string().contains("hit your limit"));
+        let other = json!({"type": "result", "is_error": true, "result": "API Error: 529 overloaded"});
+        assert!(!read_result(&other, false).unwrap_err().is::<UsedUp>() && read_result(&other, true).unwrap_err().is::<UsedUp>());
+        assert!(read_result(&json!({"is_error": false}), false).is_err());
     }
 
     /// A stand-in for Claude Code: replays a recorded kind of event stream, dies on "die".

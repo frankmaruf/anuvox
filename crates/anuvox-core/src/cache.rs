@@ -4,6 +4,7 @@
 use crate::{Line, prepare::Dub};
 use anyhow::{Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Serialize, de::DeserializeOwned};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -98,9 +99,28 @@ fn migrate(mut db: Connection) -> Result<Connection> {
     Ok(db)
 }
 
+pub(crate) fn recall<T: DeserializeOwned>(db: &Connection, name: &str) -> Result<Option<T>> {
+    let data = db.query_row("SELECT data FROM memory WHERE name = ?", [name], |r| r.get::<_, String>(0)).optional()?;
+    Ok(data.and_then(|d| serde_json::from_str(&d).ok()))
+}
+
+pub(crate) fn keep<T: Serialize>(db: &Connection, name: &str, value: &T) -> Result<()> {
+    db.execute("INSERT OR REPLACE INTO memory VALUES (?, ?)", params![name, serde_json::to_string(value)?])?;
+    Ok(())
+}
+
 impl Cache {
     pub fn open(path: &Path, clips: &Path) -> Result<Cache> {
         Ok(Cache { db: database(path)?, clips: clips.into() })
+    }
+
+    /// Small things about a film or anything else, by a name of their own.
+    pub fn recall<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
+        recall(&self.db, name)
+    }
+
+    pub fn keep<T: Serialize>(&self, name: &str, value: &T) -> Result<()> {
+        keep(&self.db, name, value)
     }
 
     pub fn transcript(&self, key: &str) -> Result<Option<(String, Vec<Line>)>> {
@@ -129,8 +149,8 @@ impl Cache {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    pub fn save_translations(&mut self, transcript: &str, engine: &str, target: &str, rows: &[(u32, String)], shortened: bool) -> Result<()> {
-        let tx = self.db.transaction()?;
+    pub fn save_translations(&self, transcript: &str, engine: &str, target: &str, rows: &[(u32, String)], shortened: bool) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
         for (line, text) in rows {
             tx.execute("INSERT OR REPLACE INTO translation VALUES (?, ?, ?, ?, ?, ?)", params![transcript, engine, target, line, text, shortened])?;
         }
@@ -186,7 +206,7 @@ mod tests {
 
     #[test]
     fn stores_and_replaces_translations_per_engine_and_language() {
-        let mut c = cache();
+        let c = cache();
         c.save_translations("t", "e1", "bn", &[(1, "long".into()), (2, "b".into())], false).unwrap();
         c.save_translations("t", "e1", "bn", &[(1, "short".into())], true).unwrap();
         c.save_translations("t", "e2", "bn", &[(1, "other".into())], false).unwrap();
@@ -232,7 +252,7 @@ mod tests {
     #[test]
     fn a_dub_with_another_voice_does_not_replace_the_first() {
         let c = cache();
-        let dub = |with: &str, gain| Dub { source: "ja".into(), target: "bn".into(), made_with: with.into(), gain, lines: vec![] };
+        let dub = |with: &str, gain| Dub { source: "ja".into(), target: "bn".into(), made_with: with.into(), gain, lines: vec![], ready: None };
         for (with, gain) in [("voice A", 1.0), ("voice B", 1.0), ("voice A", 2.0)] {
             c.save_dub("m", &dub(with, gain)).unwrap();
         }

@@ -1,0 +1,5 @@
+#!/bin/sh
+# One second of a tone per line, made by ffmpeg once.
+tone=$(mktemp); trap 'rm -f "$tone"' EXIT
+ffmpeg -nostdin -v error -y -f lavfi -i "sine=f=330:r=16000:d=1" -ac 1 -c:a pcm_s16le -bitexact -f wav "$tone" || exit 1
+while read -r line; do [ -n "$line" ] && sleep "${STANDIN_VOICE:-0}" && cat "$tone"; done

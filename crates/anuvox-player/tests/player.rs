@@ -124,7 +124,7 @@ impl Place {
             rate: 1.0,
         };
         let lines = starts.iter().enumerate().map(line).collect();
-        let dub = Dub { source: "ja".into(), target: language.into(), made_with: "test".into(), gain: 1.0, lines };
+        let dub = Dub { source: "ja".into(), target: language.into(), made_with: "test".into(), gain: 1.0, lines, ready: None };
         cache.save_dub(&media::identity(Path::new(film)).unwrap(), &dub).unwrap();
     }
 }

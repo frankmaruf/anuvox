@@ -3,7 +3,7 @@
 use crate::{Line, lang::Lang};
 use anyhow::Result;
 use async_trait::async_trait;
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 /// A stretch of speech found by voice activity detection, in seconds.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,6 +35,10 @@ pub trait Asr: Send + Sync {
     fn id(&self) -> String;
     async fn detect_speech(&self, wav: &Path) -> Result<Vec<Region>>;
     async fn detect_language(&self, wav: &Path) -> Result<String>;
+    /// The same, and how sure it is of it, 0.0 to 1.0.
+    async fn guess_language(&self, wav: &Path) -> Result<(String, f64)> {
+        Ok((self.detect_language(wav).await?, 1.0))
+    }
     /// Transcribes several windows; returns one segment list per window, in order.
     async fn transcribe(&self, windows: &[&Path], lang: &str) -> Result<Vec<Vec<Segment>>>;
 }
@@ -54,7 +58,39 @@ pub trait Translator: Send {
     fn id(&self) -> String;
     /// Translates a batch. Implementations keep names consistent across calls.
     async fn translate(&mut self, items: &[TranslateItem]) -> Result<Vec<(u32, String)>>;
+    /// Names and terms with their translation so far, to go on with them another time.
+    fn terms(&self) -> BTreeMap<String, String> {
+        BTreeMap::new()
+    }
+    /// Takes over the names and terms of an earlier time.
+    fn learn(&mut self, _terms: BTreeMap<String, String>) {}
+    /// There will be something to translate soon.
+    fn warm_up(&mut self) {}
 }
+
+/// The translator may not be used any more for now. Asking again at once is of no use.
+#[derive(Debug)]
+pub struct UsedUp(pub String);
+
+impl std::fmt::Display for UsedUp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for UsedUp {}
+
+/// There is nothing to dub, and trying again cannot change that.
+#[derive(Debug)]
+pub struct Hopeless(pub String);
+
+impl std::fmt::Display for Hopeless {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Hopeless {}
 
 /// Mono audio samples in the range -1.0 to 1.0.
 #[derive(Clone, Debug, Default, PartialEq)]
