@@ -18,11 +18,11 @@ Ten minutes of the Japanese film into Bengali, real recognizer and voice. The tr
 
 | | Result | Wanted |
 | --- | --- | --- |
-| First dubbed line after pressing the button, nothing known of the film | **19.3 s** with Claude, 20.5 s with the stand-in | 30 s |
+| First dubbed line after pressing the button, nothing known of the film | **19.3 s** with Claude, 20.5 to 21.8 s with the stand-in; 41 s while the computer was building Anuvox beside it | 30 s |
 | The film runs with the dub | 22 s with Claude | |
 | The same when the words are already written down | 7.5 s | |
 | Waiting after a jump of seven minutes into a talkative scene | **about 18 s**, once; no stop afterwards | 30 s |
-| Watching all ten minutes while they are dubbed | waited 11.5 s at the start, **never again** | no gaps in 30 minutes |
+| Watching all ten minutes while they are dubbed | waited once at the start, **never again** (twice measured, before and after the last changes) | no gaps in 30 minutes |
 | Dubbing the ten minutes, beside the watching | 373 s, 1.6 times as fast as the film | |
 | Pictures lost while recognition and voice work beside the film | 0 | 0 |
 | Starts of 160 known lines found within 300 ms | 135, as with the whole film at once | as before |
@@ -105,7 +105,7 @@ The player knows the studio only as an interface, as it knows mpv. Tests use a s
 
 ## Tests
 
-167 automated tests, among them the pieces of a film with beeps as speech, the studio with stand-ins for every program, and four new player scenarios over both connections to mpv. The tour of the window has 79 steps, 20 of them about dubs, voices and the transcript.
+170 automated tests, among them the pieces of a film with beeps as speech, the studio with stand-ins for every program, and four new player scenarios over both connections to mpv. The tour of the window has 79 steps, 20 of them about dubs, voices and the transcript.
 
 - `tools/stand-ins/`: programs that take the place of recognition, Claude and voice. No model, no account, no cost.
 - `cargo run --release -p anuvox-studio --example first_line -- FILM bn 0 600`: how long until the first line, and whether the dub stays ahead. Uses the real settings, and so the Claude plan named there.
