@@ -32,7 +32,10 @@ const NUMBERS: u32 = 1000;
 /// How much is made ahead of the film. Less, and talkative scenes catch up with the voice.
 const AHEAD: f64 = 300.0;
 const LINES_PER_BATCH: usize = 40;
-const WINDOWS_PER_RUN: usize = 48;
+/// Recognition runs this many windows at a time, so that the voice can come in between.
+const WINDOWS_PER_RUN: usize = 4;
+/// A jump makes the voice turn to the new place when that needs words within this time.
+const NEEDED_SOON: f64 = 60.0;
 const NOTE_EVERY: Duration = Duration::from_secs(5);
 /// Below this a clip is silence: voice engines sometimes fail on one-letter lines.
 const SILENT_DB: f64 = -40.0;
@@ -90,6 +93,9 @@ pub(crate) struct Ear<'a> {
     source: Option<&'a str>,
     /// Speech recognition and voice share the graphics chip. At the same time both are slow.
     chip: Mutex<()>,
+    /// The voice waits for the chip. It goes first: what it makes is heard soonest.
+    voice_waits: Cell<bool>,
+    chip_free: Notify,
     borders: RefCell<BTreeMap<usize, f64>>,
     language: RefCell<Option<String>>,
 }
@@ -126,7 +132,17 @@ impl<'a> Ear<'a> {
         if media.seconds <= 0.0 {
             return Err(Hopeless(format!("{} has no known length, so it cannot be prepared", media.path.display())).into());
         }
-        let ear = Ear { media, cache, asr, source, chip: Mutex::new(()), borders: RefCell::default(), language: RefCell::default() };
+        let ear = Ear {
+            media,
+            cache,
+            asr,
+            source,
+            chip: Mutex::new(()),
+            voice_waits: Cell::new(false),
+            chip_free: Notify::new(),
+            borders: RefCell::default(),
+            language: RefCell::default(),
+        };
         *ear.borders.borrow_mut() = cache.recall(&ear.note("borders"))?.unwrap_or_default();
         *ear.language.borrow_mut() = source.map(Into::into).or(cache.recall(&ear.note("language"))?);
         Ok(ear)
@@ -195,6 +211,27 @@ impl<'a> Ear<'a> {
         Ok(if near + 1 < self.count() && t >= self.border(near + 1).await? { near + 1 } else { near })
     }
 
+    async fn after_the_voice(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        loop {
+            let free = self.chip_free.notified();
+            tokio::pin!(free);
+            free.as_mut().enable();
+            if !self.voice_waits.get() {
+                return self.chip.lock().await;
+            }
+            free.await;
+        }
+    }
+
+    /// The voice's turn, before anything else that waits.
+    async fn voice_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.voice_waits.set(true);
+        let turn = self.chip.lock().await;
+        self.voice_waits.set(false);
+        self.chip_free.notify_waiters();
+        turn
+    }
+
     async fn sound(&self, k: usize) -> Result<Sound> {
         let (start, end) = (self.border(k).await?, self.border(k + 1).await?);
         let dir = tempfile::tempdir()?;
@@ -238,14 +275,16 @@ impl<'a> Ear<'a> {
             }
             return Ok(Heard { start, end, transcript, lines });
         }
-        let _turn = self.chip.lock().await;
+        let turn = self.after_the_voice().await;
         let sound = self.sound(k).await?;
         let mut lines = Vec::new();
         let mut language = self.language().unwrap_or_default();
         if !sound.windows.is_empty() {
             language = self.find_language(k, &sound).await?;
+            drop(turn);
             let mut segments = Vec::with_capacity(sound.windows.len());
             for group in sound.windows.chunks(WINDOWS_PER_RUN) {
+                let _turn = self.after_the_voice().await;
                 let files = group.iter().enumerate().map(|(i, w)| sound.cut(&format!("w{i:03}.wav"), w)).collect::<Result<Vec<_>>>()?;
                 let got = self.asr.transcribe(&files.iter().map(PathBuf::as_path).collect::<Vec<_>>(), &language).await?;
                 if got.len() != group.len() {
@@ -282,6 +321,7 @@ struct Work<'a> {
     /// Pieces that are in one of the stages.
     begun: RefCell<BTreeSet<usize>>,
     finished: Notify,
+
     dub: RefCell<Dub>,
     /// What was ready before this run.
     before: Vec<(f64, f64)>,
@@ -347,30 +387,20 @@ pub async fn make(media: &Media, cache: &Cache, engines: Engines<'_>, opts: &Opt
         noted: Cell::default(),
         tell: RefCell::new(tell),
     };
-    loop {
-        let mut place = want.clone();
-        let jumps = place.borrow_and_update().jumps;
-        tokio::select! {
-            biased;
-            done = work.run(want.clone()) => return done.and_then(|()| work.complete()),
-            () = work.left_behind(place, jumps) => {
-                tracing::debug!("the film went somewhere else");
-                work.begun.borrow_mut().clear();
-            }
-        }
-    }
+    work.run(want).await?;
+    work.complete()
 }
 
 impl Work<'_> {
     async fn run(&self, want: watch::Receiver<Want>) -> Result<()> {
         let (to_words, from_ear) = mpsc::channel(2);
         let (to_voice, from_words) = mpsc::channel(2);
-        tokio::try_join!(self.listen(want.clone(), to_words), self.translate(from_ear, to_voice), self.speak(want, from_words))?;
+        tokio::try_join!(self.listen(want.clone(), to_words), self.translate(want.clone(), from_ear, to_voice), self.speak(want, from_words))?;
         Ok(())
     }
 
-    /// Returns when the film has gone to a place that the present work will not reach soon.
-    async fn left_behind(&self, mut want: watch::Receiver<Want>, mut jumps: u64) {
+    /// Returns when the film has jumped, and what it needs first lies in another piece than `k`.
+    async fn left_behind(&self, mut want: watch::Receiver<Want>, mut jumps: u64, k: usize) {
         loop {
             if want.changed().await.is_err() {
                 return std::future::pending().await; // nobody can jump any more
@@ -381,11 +411,23 @@ impl Work<'_> {
             tokio::time::sleep(Duration::from_millis(250)).await; // dragging jumps many times
             let now = *want.borrow_and_update();
             jumps = now.jumps;
-            let ready = self.dub.borrow().ready.clone().unwrap_or_default();
-            if !covers(&ready, now.position, (now.position + 5.0).min(self.ear.media.seconds)) {
+            // The first moment after the new place that has no voice yet.
+            let gap = self.dub.borrow().ready_until(now.position).unwrap_or(now.position);
+            if gap < now.position + NEEDED_SOON && gap < self.ear.media.seconds - 0.5 && self.ear.at(gap).await.is_ok_and(|other| other != k) {
                 return;
             }
         }
+    }
+
+    /// Whether a piece is still of use where the film is now. Everything is, for the whole film.
+    async fn wanted(&self, k: usize, want: Want) -> Result<bool> {
+        Ok(want.whole || k >= self.ear.at(want.position).await? && self.ear.border(k).await? <= want.position + AHEAD)
+    }
+
+    /// A piece is put back; it comes again when it is wanted.
+    fn let_go(&self, k: usize) {
+        self.begun.borrow_mut().remove(&k);
+        self.finished.notify_one();
     }
 
     /// The next piece to begin with, if there is something to do.
@@ -411,7 +453,19 @@ impl Work<'_> {
             let now = *want.borrow_and_update();
             if let Some(k) = self.next(now).await? {
                 self.begun.borrow_mut().insert(k);
-                let heard = self.ear.hear(k).await?;
+                tracing::debug!("piece {k}: listening");
+                // A piece that the film has jumped away from is left half heard.
+                let mut place = want.clone();
+                let jumps = place.borrow_and_update().jumps;
+                let heard = tokio::select! {
+                    biased;
+                    heard = self.ear.hear(k) => heard?,
+                    () = self.left_behind(place, jumps, k) => {
+                        self.let_go(k);
+                        continue;
+                    }
+                };
+                tracing::debug!("piece {k}: heard {} lines", heard.lines.len());
                 self.check_language(&heard)?;
                 for line in &heard.lines {
                     let new = DubLine { line: line.clone(), translation: String::new(), clip: None, start: line.start, seconds: 0.0, rate: 1.0 };
@@ -458,11 +512,24 @@ impl Work<'_> {
         Ok(())
     }
 
-    async fn translate(&self, mut from: mpsc::Receiver<usize>, to: mpsc::Sender<usize>) -> Result<()> {
+    /// A question that has been asked is always answered and kept, also when the film has gone
+    /// elsewhere meanwhile: the plan has paid for it, and a new start of Claude costs seconds.
+    async fn translate(&self, want: watch::Receiver<Want>, mut from: mpsc::Receiver<usize>, to: mpsc::Sender<usize>) -> Result<()> {
         let mut group = Vec::new();
         // What has piled up meanwhile goes into one question: that spares the subscription.
         while from.recv_many(&mut group, 4).await > 0 {
+            let now = *want.borrow();
+            let mut still = Vec::new();
+            for k in group.drain(..) {
+                if self.wanted(k, now).await? { still.push(k) } else { self.let_go(k) }
+            }
+            group = still;
+            if group.is_empty() {
+                continue;
+            }
+            tracing::debug!("pieces {group:?}: translating");
             self.find_words(&group).await?;
+            tracing::debug!("pieces {group:?}: translated");
             for k in group.drain(..) {
                 if to.send(k).await.is_err() {
                     return Ok(());
@@ -550,21 +617,55 @@ impl Work<'_> {
     }
 
     async fn speak(&self, want: watch::Receiver<Want>, mut from: mpsc::Receiver<usize>) -> Result<()> {
-        while let Some(k) = from.recv().await {
+        let mut translated = BTreeSet::new();
+        loop {
+            while let Ok(k) = from.try_recv() {
+                translated.insert(k);
+            }
+            if translated.is_empty() {
+                match from.recv().await {
+                    Some(k) => drop(translated.insert(k)),
+                    None => return Ok(()),
+                }
+                continue;
+            }
+            // The piece nearest to the film, which may have jumped.
             let now = *want.borrow();
-            self.speak_piece(&self.piece(k)?, now).await?;
+            let first = self.ear.at(now.position).await?;
+            let Some(k) = translated.range(first..).next().or(translated.first()).copied() else { continue };
+            translated.remove(&k);
+            if !self.wanted(k, now).await? {
+                self.let_go(k);
+                continue;
+            }
+            let heard = self.piece(k)?;
+            // What the film has passed comes last, or not at all.
+            let (next, passed): (Vec<&Line>, Vec<&Line>) = heard.lines.iter().partition(|l| l.end > now.position);
+            let order: Vec<&Line> = next.into_iter().chain(passed.into_iter().filter(|_| now.whole)).collect();
+            tracing::debug!("piece {k}: speaking {} lines, film at {:.0}", order.len(), now.position);
+            let (texts, slots) = (self.known_words(&heard)?, Self::slots(&heard));
+            let mut place = want.clone();
+            let jumps = place.borrow_and_update().jumps;
+            tokio::select! {
+                biased;
+                said = self.say(&heard, &order, &texts, &slots) => said?,
+                // The voice stops in the middle; the piece comes again where it is wanted.
+                () = self.left_behind(place, jumps, k) => {
+                    tracing::debug!("the film went somewhere else");
+                    self.let_go(k);
+                    self.show(Step::Speaking);
+                    continue;
+                }
+            }
+            self.shorten(&heard, &order).await?;
+            tracing::debug!("piece {k}: spoken");
             self.done(k)?;
         }
-        Ok(())
     }
 
-    async fn speak_piece(&self, heard: &Heard, want: Want) -> Result<()> {
-        // What the film has passed comes last, or not at all.
-        let (next, passed): (Vec<&Line>, Vec<&Line>) = heard.lines.iter().partition(|l| l.end > want.position);
-        let order: Vec<&Line> = next.into_iter().chain(passed.into_iter().filter(|_| want.whole)).collect();
+    async fn shorten(&self, heard: &Heard, order: &[&Line]) -> Result<()> {
         let mut texts = self.known_words(heard)?;
         let slots = Self::slots(heard);
-        self.say(heard, &order, &texts, &slots).await?;
 
         // Lines too long even at the fastest rate get one shorter translation.
         let long: Vec<TranslateItem> = order
@@ -591,7 +692,7 @@ impl Work<'_> {
             }
         }
         texts = self.known_words(heard)?;
-        let again: Vec<&Line> = order.into_iter().filter(|l| long.iter().any(|i| i.id == l.id)).collect();
+        let again: Vec<&Line> = order.iter().copied().filter(|l| long.iter().any(|i| i.id == l.id)).collect();
         self.say(heard, &again, &texts, &slots).await
     }
 
@@ -633,7 +734,7 @@ impl Work<'_> {
         let names: HashMap<u32, String> = todo.iter().map(|(id, t)| (*id, self.clip_name(t))).collect();
         let folder = self.cache.clips().to_path_buf();
         let (send, mut spoken) = mpsc::unbounded_channel::<u32>();
-        let _turn = self.ear.chip.lock().await;
+        let _turn = self.ear.voice_turn().await;
         let speaking = async {
             let mut on_clip = move |id, audio| {
                 let path = folder.join(names.get(&id).context("the voice engine returned an unknown line")?);
@@ -1013,6 +1114,29 @@ mod tests {
             })
             .await;
         assert!(dub.ready_until(700.0).is_none(), "the old place is not worked on any more: {:?}", dub.ready);
+    }
+
+    #[tokio::test]
+    async fn a_jump_back_into_the_first_minute_is_heard_first() {
+        let speech: Vec<f64> = (0..44).map(|i| 4.0 + 20.0 * f64::from(i)).collect();
+        let f = film(900.0, &speech);
+        let (mut words, voice) = (Words::default(), Voice::default());
+        let dub = f
+            .watch(&mut words, &voice, Want { position: 205.5, ..Want::default() }, |d, wish| {
+                if d.ready_until(205.5).is_some_and(|t| t > 230.0) {
+                    wish.send_if_modified(|w| {
+                        let first = w.jumps == 0;
+                        (w.position, w.jumps) = (195.0, 1);
+                        first
+                    });
+                }
+                d.ready_until(195.0).is_some_and(|t| t > 230.0)
+            })
+            .await;
+        let spoken = voice.0.lock().unwrap().clone();
+        let back = spoken.iter().position(|t| t == "bn 10").expect("the line at 204 s is spoken");
+        assert!(back <= 4, "it comes before the rest of the minutes ahead: {spoken:?}");
+        assert!(dub.ready_until(195.0).is_some_and(|t| t > 230.0));
     }
 
     #[tokio::test]

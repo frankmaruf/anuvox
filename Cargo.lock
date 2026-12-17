@@ -395,11 +395,13 @@ dependencies = [
  "anuvox-core",
  "anuvox-engines",
  "anuvox-llm",
+ "anuvox-player",
  "anyhow",
  "async-trait",
  "tempfile",
  "tokio",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

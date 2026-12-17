@@ -277,7 +277,7 @@ flowchart LR
 Rules for the pipeline:
 
 - **FR-PIPE-001 (M):** Stages are connected by bounded queues and run concurrently. A slow stage slows the stages before it instead of exhausting memory.
-- **FR-PIPE-002 (M):** The pipeline keeps a look-ahead window in front of the playhead (default target: 90 seconds of finished dub) and idles when the window is full, so that money and CPU are not spent on media the user never watches.
+- **FR-PIPE-002 (M):** The pipeline keeps a look-ahead window in front of the playhead (default target: 90 seconds of finished dub) and idles when the window is full, so that money and CPU are not spent on media the user never watches. **Decided 2026-12-18:** five minutes. With local recognition and voice a talkative scene needs nearly the whole power of the machine, and a short window lets one such scene stop the film; what is made ahead is kept, so little is lost by a jump.
 - **FR-PIPE-003 (M):** A seek, a target language change or an engine change cancels in-flight work that is no longer needed.
 - **FR-PIPE-004 (M):** Every stage failure is handled per segment: retry with backoff, then fall back (for example, play the original audio for that line) and record the error. One failed line never stops the film.
 - **FR-PIPE-006 (M):** Translation requests are batched: many transcript lines per request, returned as structured data keyed by line ID. This is required for the Claude Code backend, where each call has startup overhead and the subscription has usage limits. Look-ahead mode uses small batches (for example the next 60 to 90 seconds of speech), prepare mode uses large ones.

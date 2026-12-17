@@ -45,7 +45,10 @@ impl Place {
         std::fs::write(self.dir.path().join("stand-ins/profile/behave"), how).unwrap();
     }
     fn asked(&self, profile: &str) -> usize {
-        std::fs::read_to_string(self.dir.path().join("stand-ins").join(profile).join("log")).map_or(0, |t| t.lines().count())
+        self.count(profile, "log")
+    }
+    fn count(&self, profile: &str, file: &str) -> usize {
+        std::fs::read_to_string(self.dir.path().join("stand-ins").join(profile).join(file)).map_or(0, |t| t.lines().count())
     }
     fn wish(&self, want: Want) -> Wish {
         Wish { film: self.film.clone(), key: media::identity(&self.film).unwrap(), target: "bn".into(), track: 0, again: 0, want }
@@ -140,6 +143,25 @@ fn another_profile_counts_from_the_next_question_on() {
     let dub = until(&mut s, 60, "the whole film", finished);
     assert!(p.asked("profile") >= 1 && p.asked("other") >= 1, "{} and {}", p.asked("profile"), p.asked("other"));
     assert!(dub.lines.iter().all(|l| l.clip.is_some()));
+}
+
+#[test]
+fn a_jump_does_not_throw_away_a_question() {
+    let p = Place::new(900);
+    p.behave("2");
+    let mut s = Studio::start(&p.dirs).unwrap();
+    s.wish(Some(p.wish(Want::default())));
+    let end = Instant::now() + Duration::from_secs(10);
+    while p.asked("profile") == 0 {
+        assert!(Instant::now() < end, "nothing asked");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    s.wish(Some(p.wish(Want { position: 600.0, jumps: 1, whole: false })));
+    until(&mut s, 30, "the new place", |n| match n {
+        News::Grown { dub, .. } => dub.ready_until(600.0).is_some_and(|t| t > 610.0).then_some(()),
+        n => finished(n).map(drop),
+    });
+    assert_eq!(p.count("profile", "started"), 1, "the same Claude answers everything");
 }
 
 #[test]

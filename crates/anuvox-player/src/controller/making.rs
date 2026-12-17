@@ -22,6 +22,8 @@ use std::{
 /// The film waits when less than this is ready, and goes on when there is enough again.
 const TOO_LITTLE: f64 = 0.25;
 const ENOUGH: f64 = 5.0;
+/// A stretch without words that is worth watching while the next line is being made.
+const LONG_SILENCE: f64 = 30.0;
 const TELL_PLACE_EVERY: Duration = Duration::from_millis(500);
 
 /// Gets the lines of the open film whenever they change.
@@ -275,8 +277,11 @@ impl Controller {
         let wanted = self.settings.dub.wait && !self.dubbing.impatient && s.mode != Mode::Original && (s.speed - 1.0).abs() < 1e-3;
         let until = dub.ready_until(s.position).unwrap_or(s.position);
         let to_the_end = until >= s.duration - 0.5 || s.position >= s.duration - 0.5;
+        // Silence counts as ready. Going on into it is of no use when the next line is not there.
+        let spoken = dub.lines.iter().any(|l| l.clip.is_some() && (s.position..until).contains(&l.start));
+        let enough = until - s.position >= ENOUGH && (spoken || until - s.position >= LONG_SILENCE);
         if self.dubbing.held {
-            if !(coming && wanted) || to_the_end || until - s.position >= ENOUGH {
+            if !(coming && wanted) || to_the_end || enough {
                 self.dubbing.held = false;
                 (self.state.waiting_for_dub, self.changed) = (false, true);
                 self.mpv.set("pause", json!(false)).ok();

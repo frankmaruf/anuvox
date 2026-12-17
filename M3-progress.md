@@ -7,7 +7,7 @@ Started before M2 has had its week of real use (see requirements, section 13, M3
 ## For the owner to try
 
 1. Open a film in another language and press the button with the wave (or Ctrl+D). The first time, choose a language. The film stands still for about 20 to 30 seconds, then runs with the new voice.
-2. Jump somewhere else in the film. It waits again, a little shorter.
+2. Jump somewhere else in the film. It waits once more, about 15 to 20 seconds.
 3. Open the transcript (Ctrl+T, or the first button at the top right), click a line, search a word.
 4. In the dub menu (right button on the dub button): "Prepare the whole film", and afterwards "Save a copy with this dub".
 5. Settings, Dubbing: "Listen" to the four voices. **Which one is good enough in Bengali is for the owner's ear to say.**
@@ -21,6 +21,7 @@ Ten minutes of the Japanese film into Bengali, real recognizer and voice. The tr
 | First dubbed line after pressing the button, nothing known of the film | **19.3 s** with Claude, 20.5 s with the stand-in | 30 s |
 | The film runs with the dub | 22 s with Claude | |
 | The same when the words are already written down | 7.5 s | |
+| Waiting after a jump of seven minutes into a talkative scene | **about 18 s**, once; no stop afterwards | 30 s |
 | Watching all ten minutes while they are dubbed | waited 11.5 s at the start, **never again** | no gaps in 30 minutes |
 | Dubbing the ten minutes, beside the watching | 373 s, 1.6 times as fast as the film | |
 | Pictures lost while recognition and voice work beside the film | 0 | 0 |
@@ -51,6 +52,7 @@ Found on the way: the glass of the window had shown a frozen picture since it wa
 - **Choosing between several dubs** of the same language (FR-DUB-014): they are stored side by side, the window plays the newest. `anuvox play --dub NUMBER` takes another.
 - The short guide at the first dub. The settings already say what is missing.
 - Correcting the spoken language or a line by hand, a list of films to prepare, the size limit for stored dubs (FR-CACHE-002).
+- **Keys in the system keyring**: in M3's list, but nothing needs one yet. It comes with the first engine that does (M5).
 - Films from the internet (M4). The button does not appear there.
 - On Windows none of this has run.
 
@@ -84,8 +86,9 @@ The player knows the studio only as an interface, as it knows mpv. Tests use a s
 
 ### Rules
 
-- **Waiting.** When the next words are not dubbed yet, the film waits and says so. After ten seconds it offers to go on with the original sound. It goes on by itself when five seconds are ready: the voice is faster than the film, so more only makes the start longer. A setting turns waiting off.
-- **A jump** to a place that is not ready drops the work at the old place and begins at the new one.
+- **Waiting.** When the next words are not dubbed yet, the film waits and says so. After ten seconds it offers to go on with the original sound. It goes on by itself when five seconds are ready and the next words are among them: the voice is faster than the film, so more only makes the start longer, and going on into silence only means stopping again at the next line. A setting turns waiting off.
+- **A jump** to a place that is not ready turns all work to the new place: the voice stops in the middle, recognition leaves a piece half heard. A question that is with Claude is always answered and kept, because the plan has paid for it.
+- **The voice goes first** on the graphics chip, and recognition works in runs of four stretches of speech, so that the voice never waits long for it.
 - **Errors** never stop a film: the original is heard, the reason is shown, and the work tries again by itself.
 - **Claude profile, model and voice** are read again before every piece, so a change in the settings counts from the next one on.
 - **The transcript's lines are not part of the player's state**, which is copied many times a second. The window reads them when they change.

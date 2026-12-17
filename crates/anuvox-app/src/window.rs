@@ -122,17 +122,25 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Changes only the rows that differ, so that the row under the pointer stays the same one.
+/// Changes only the rows that differ, so that the row under the pointer stays the same one,
+/// and a list that grows keeps its place.
 pub fn fill<T: Clone + PartialEq + 'static>(now: &ModelRc<T>, new: Vec<T>, set: impl FnOnce(ModelRc<T>)) {
     let Some(model) = now.as_any().downcast_ref::<VecModel<T>>() else { return set(ModelRc::new(VecModel::from(new))) };
-    if model.row_count() != new.len() {
+    let keep = model.row_count().min(new.len());
+    // A list that is quite another one is replaced at once; one row after the other would be slow.
+    if keep < new.len() / 2 && keep < model.row_count() / 2 {
         return model.set_vec(new);
     }
-    for (i, row) in new.into_iter().enumerate() {
+    while model.row_count() > new.len() {
+        model.remove(model.row_count() - 1);
+    }
+    let mut rows = new.into_iter();
+    for (i, row) in rows.by_ref().take(keep).enumerate() {
         if model.row_data(i).as_ref() != Some(&row) {
             model.set_row_data(i, row);
         }
     }
+    model.extend(rows);
 }
 
 fn cells(text: &str) -> Vec<SharedString> {
@@ -633,6 +641,16 @@ fn wayland(app: &App) -> Option<*mut std::ffi::c_void> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_changes_only_where_it_differs() {
+        let model = ModelRc::new(VecModel::from(vec![1, 2, 3]));
+        let set = |_| panic!("the model is kept");
+        for new in [vec![1, 2, 4, 5, 6], vec![1, 2], vec![1, 2, 3, 9, 9, 9], vec![7, 8, 9]] {
+            fill(&model, new.clone(), set);
+            assert_eq!(model.iter().collect::<Vec<_>>(), new);
+        }
+    }
 
     #[test]
     fn sticks_to_normal_and_starts_sentences_large() {

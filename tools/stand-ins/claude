@@ -1,6 +1,7 @@
 #!/bin/sh
 # usage as claude: "auth status", or a conversation in streamed JSON
 [ "$1" = auth ] && { echo '{"loggedIn":true,"email":"someone@example.org","subscriptionType":"max"}'; exit 0; }
+echo started >> "$CLAUDE_CONFIG_DIR/started"
 while read -r line; do
   echo asked >> "$CLAUDE_CONFIG_DIR/log"
   behave=$(cat "$CLAUDE_CONFIG_DIR/behave" 2>/dev/null)

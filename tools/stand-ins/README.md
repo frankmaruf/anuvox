@@ -2,5 +2,5 @@ Stand-ins for the programs that make a dub, for tests of the studio and the wind
 
 - `vad`: finds two seconds of speech in every five, whatever the sound is.
 - `whisper`: recognizes one Japanese sentence per window.
-- `claude`: "translates" into ready-made Bengali sentences. The file `behave` in its profile folder changes it: `limit` is a used-up plan, `broken` dies, a number waits so many seconds before each answer, and two numbers (`13 2`) make the first answer slower than the others. It notes every question in `log` there.
+- `claude`: "translates" into ready-made Bengali sentences. The file `behave` in its profile folder changes it: `limit` is a used-up plan, `broken` dies, a number waits so many seconds before each answer, and two numbers (`13 2`) make the first answer slower than the others. It notes every question in `log` there, and every start in `started`.
 - `voice`: says one second of a tone per line. `STANDIN_VOICE` is the waiting time per line.
