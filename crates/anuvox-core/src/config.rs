@@ -36,7 +36,8 @@ pub struct Config {
     /// Further voice engines by name: any program that speaks one line of text at a time.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub voice_engines: BTreeMap<String, VoiceEngine>,
-    /// Voice per target language code.
+    /// Voice per target language code. Languages that are not named keep their usual one.
+    #[serde(deserialize_with = "voices")]
     pub voices: BTreeMap<String, Voice>,
     pub dub: DubConfig,
     pub player: PlayerConfig,
@@ -100,6 +101,7 @@ pub struct VoiceEngine {
 #[serde(deny_unknown_fields)]
 pub struct Voice {
     /// "omnivoice", "espeak" or a name from `voice_engines`.
+    #[serde(default = "omnivoice")]
     pub engine: String,
     /// OmniVoice: a description such as "female, young adult, moderate pitch".
     #[serde(default)]
@@ -110,6 +112,20 @@ pub struct Voice {
 
 fn seed() -> u32 {
     42
+}
+
+fn omnivoice() -> String {
+    "omnivoice".into()
+}
+
+fn usual_voices() -> BTreeMap<String, Voice> {
+    let voice = Voice { engine: omnivoice(), voice: "female, young adult, moderate pitch".into(), seed: seed() };
+    crate::lang::TARGETS.iter().map(|l| (l.code.to_string(), voice.clone())).collect()
+}
+
+fn voices<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Voice>, D::Error> {
+    let own = BTreeMap::<String, Voice>::deserialize(d)?;
+    Ok(usual_voices().into_iter().chain(own).collect())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -236,8 +252,6 @@ impl Default for PlayerConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        let voice = |v: &str| Voice { engine: "omnivoice".into(), voice: v.into(), seed: seed() };
-        let female = "female, young adult, moderate pitch";
         Config {
             schema: SCHEMA,
             asr: AsrConfig::default(),
@@ -245,7 +259,7 @@ impl Default for Config {
             claude_profiles: vec![],
             omnivoice: OmniVoiceConfig::default(),
             voice_engines: BTreeMap::new(),
-            voices: crate::lang::TARGETS.iter().map(|l| (l.code.to_string(), voice(female))).collect(),
+            voices: usual_voices(),
             dub: DubConfig::default(),
             player: PlayerConfig::default(),
             shortcuts: BTreeMap::new(),
@@ -318,14 +332,60 @@ impl Config {
         Ok(c)
     }
 
-    pub fn save(&self, dirs: &Dirs) -> Result<()> {
-        write(dirs, &toml::to_string_pretty(self)?)
-    }
-
     /// Changes single settings in the file and nothing else in it: comments, order and what
     /// another program has written meanwhile all stay. `None` returns a setting to its normal
     /// value. A file that cannot be read, or would not be valid afterwards, is left alone.
     pub fn change(dirs: &Dirs, changes: &[(&[&str], Option<toml_edit::Value>)]) -> Result<Config> {
+        Self::edit(dirs, |file| changes.iter().try_for_each(|(place, value)| set(file.as_table_mut(), place, value.clone())))
+    }
+
+    /// Adds a Claude profile by its folder. The first one is also the one that is used.
+    pub fn add_profile(dirs: &Dirs, name: &str, folder: &Path) -> Result<Config> {
+        let name = name.trim();
+        let folder = folder.canonicalize().with_context(|| format!("there is no folder {}", folder.display()))?;
+        if !folder.is_dir() {
+            bail!("{} is no folder", folder.display());
+        }
+        let known = Self::load(dirs)?;
+        if name.is_empty() || name == "default" || known.claude_profiles.iter().any(|p| p.name == name) {
+            bail!("a profile named '{name}' already exists");
+        }
+        if let Some(p) = known.claude_profiles.iter().find(|p| p.config_dir == folder) {
+            bail!("this folder is already there as '{}'", p.name);
+        }
+        Self::edit(dirs, |file| {
+            let list = file.entry("claude_profiles").or_insert(toml_edit::Item::ArrayOfTables(toml_edit::ArrayOfTables::new()));
+            let list = list.as_array_of_tables_mut().context("'claude_profiles' is written in a way that cannot be added to")?;
+            let mut new = toml_edit::Table::new();
+            new.insert("name", toml_edit::value(name));
+            new.insert("config_dir", toml_edit::value(folder.to_string_lossy().into_owned()));
+            list.push(new);
+            if known.claude_profiles.is_empty() && known.translation.profile.is_empty() {
+                set(file.as_table_mut(), &["translation", "profile"], Some(name.into()))?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Takes a profile off the list. Its folder is not touched.
+    pub fn remove_profile(dirs: &Dirs, name: &str) -> Result<Config> {
+        let known = Self::load(dirs)?;
+        Self::edit(dirs, |file| {
+            let list = file.get_mut("claude_profiles").and_then(|i| i.as_array_of_tables_mut());
+            let list = list.with_context(|| format!("no profile named '{name}'"))?;
+            let at = list.iter().position(|t| t.get("name").and_then(|n| n.as_str()) == Some(name)).with_context(|| format!("no profile named '{name}'"))?;
+            list.remove(at);
+            if list.is_empty() {
+                file.remove("claude_profiles");
+            }
+            if known.translation.profile == name {
+                set(file.as_table_mut(), &["translation", "profile"], None)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn edit(dirs: &Dirs, change: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<()>) -> Result<Config> {
         let path = Self::path(dirs);
         let old = match std::fs::read_to_string(&path) {
             Ok(t) => t,
@@ -334,14 +394,14 @@ impl Config {
         };
         let edit = || -> Result<(String, Config)> {
             let mut file: toml_edit::DocumentMut = old.parse()?;
-            for (place, value) in changes {
-                set(file.as_table_mut(), place, value.clone())?;
-            }
+            change(&mut file)?;
             let new = file.to_string();
             let config = Self::parse(&new)?;
             Ok((new, config))
         };
-        let (new, config) = edit().with_context(|| format!("the settings are not changed, {} has a mistake", path.display()))?;
+        // A mistake in the file is told as such; what is wrong with the change speaks for itself.
+        Self::parse(&old).with_context(|| format!("the settings are not changed, {} has a mistake", path.display()))?;
+        let (new, config) = edit()?;
         if new != old {
             write(dirs, &new)?;
         }
@@ -464,6 +524,39 @@ mod tests {
         let c = Config::change(&dirs, &[(&["player", "wheel"], None), (&["nowhere", "x"], None)]).unwrap();
         assert_eq!(c.player.wheel, Wheel::Volume);
         assert!(std::fs::read_to_string(Config::path(&dirs)).unwrap().contains("[player]\n\n[shortcuts]"));
+    }
+
+    #[test]
+    fn profiles_come_and_go_and_the_rest_of_the_file_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |p: &str| dir.path().join(p);
+        let dirs = Dirs { config: at("c"), data: at("d"), cache: at("k") };
+        let folders = ["one", "two"].map(|n| {
+            std::fs::create_dir(at(n)).unwrap();
+            at(n).canonicalize().unwrap()
+        });
+        std::fs::create_dir(&dirs.config).unwrap();
+        let before = "# mine\nschema = 1\n\n[translation]\nmodel = \"opus\" # better\n";
+        std::fs::write(Config::path(&dirs), before).unwrap();
+        let c = Config::add_profile(&dirs, "work", &folders[0]).unwrap();
+        assert_eq!((c.translation.profile.as_str(), &c.claude_profiles[0].config_dir), ("work", &folders[0]), "the first one is used");
+        let c = Config::add_profile(&dirs, "home", &folders[1]).unwrap();
+        assert_eq!((c.translation.profile.as_str(), c.claude_profiles.len()), ("work", 2));
+        for (name, folder, why) in [("work", &at("k"), "no folder"), ("home", &at("."), "already exists"), ("again", &folders[1], "already there as 'home'")] {
+            let e = format!("{:#}", Config::add_profile(&dirs, name, folder).unwrap_err());
+            assert!(e.contains(why), "{e}");
+        }
+        assert!(Config::remove_profile(&dirs, "nobody").unwrap_err().to_string().contains("nobody"));
+        let c = Config::remove_profile(&dirs, "work").unwrap();
+        assert_eq!((c.translation.profile.as_str(), c.claude_profiles[0].name.as_str()), ("", "home"));
+        Config::remove_profile(&dirs, "home").unwrap();
+        assert_eq!(std::fs::read_to_string(Config::path(&dirs)).unwrap(), before);
+    }
+
+    #[test]
+    fn one_own_voice_leaves_the_others_as_they_are() {
+        let c = Config::parse("[voices.bn]\nvoice = \"male, middle-aged, low pitch\"\n").unwrap();
+        assert_eq!((c.voices.len(), c.voices["bn"].engine.as_str(), c.voices["hi"].voice.as_str()), (3, "omnivoice", "female, young adult, moderate pitch"));
     }
 
     #[test]

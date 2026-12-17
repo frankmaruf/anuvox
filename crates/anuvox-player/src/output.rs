@@ -171,6 +171,18 @@ pub fn open(track: &Shared, clock: &Arc<Mutex<Clock>>, gain: &Arc<Gain>, device:
     Ok(stream)
 }
 
+/// Plays a sound once, beside everything else, and returns when it has been heard.
+pub fn play_once(audio: &Audio, device: Option<&str>) -> Result<()> {
+    let track = Arc::new(Mutex::new(Arc::new(Track::new([(0.0, Sound::new(audio))]))));
+    let (clock, gain) = (Arc::new(Mutex::new(Clock::default())), Arc::new(Gain::default()));
+    gain.set(1.0);
+    let stream = open(&track, &clock, &gain, device, &Arc::default())?;
+    clock.lock().unwrap_or_else(|e| e.into_inner()).update(-0.1, Instant::now());
+    std::thread::sleep(std::time::Duration::from_secs_f64(audio.seconds() + 0.4));
+    drop(stream);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

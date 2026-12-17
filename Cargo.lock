@@ -288,6 +288,7 @@ dependencies = [
  "anyhow",
  "arboard",
  "clap",
+ "directories",
  "glow",
  "image",
  "keepawake",

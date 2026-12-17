@@ -5,7 +5,7 @@ use crate::{
     App, Cap, Choice, Player, Setting, Settings as Global,
     keys::{self, Action, Keys},
     settings::{self, About, Edit, Input, Kind},
-    window::{fill, prefer, tell},
+    window::{fill, prefer, state, tell},
 };
 use anuvox_core::{
     config::{Config, Dirs},
@@ -13,7 +13,7 @@ use anuvox_core::{
 };
 use anuvox_player::controller::Settings as ForPlayer;
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
-use std::{cell::RefCell, rc::Rc, sync::mpsc::Sender, time::Duration};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::mpsc::Sender, time::Duration};
 
 pub struct Page {
     app: slint::Weak<App>,
@@ -28,6 +28,40 @@ pub struct Page {
     waiting: RefCell<Vec<Edit>>,
     timer: Timer,
     versions: String,
+    /// Logins by profile name; "" is Claude Code as installed. Asked for when they are shown.
+    accounts: RefCell<BTreeMap<String, String>>,
+    /// The voice that is being tried.
+    speaking: RefCell<String>,
+}
+
+/// The section with everything about dubs.
+const DUBBING: usize = 4;
+
+thread_local! {
+    /// For answers of other threads, which cannot hold the page itself.
+    static HERE: RefCell<std::rc::Weak<Page>> = RefCell::default();
+}
+
+/// Does something with the page from any thread, as soon as the window comes to it.
+fn later_on_page(app: &slint::Weak<App>, act: impl FnOnce(&Rc<Page>) + Send + 'static) {
+    let found = move |_: App| {
+        if let Some(page) = HERE.with_borrow(|p| p.upgrade()) {
+            act(&page);
+        }
+    };
+    app.upgrade_in_event_loop(found).ok();
+}
+
+fn account(config: &Config, name: &str) -> String {
+    let profile = config.claude_profiles.iter().find(|p| p.name == name);
+    match anuvox_studio::account(config, profile) {
+        Ok(a) if a.logged_in => {
+            let plan = a.subscription_type.map(|p| format!(", {p} plan")).unwrap_or_default();
+            format!("{}{plan}", a.email.unwrap_or_else(|| "Logged in".into()))
+        }
+        Ok(_) => "Not logged in. Start Claude Code with this profile once".into(),
+        Err(e) => format!("{e:#}"),
+    }
 }
 
 pub fn for_player(c: &Config) -> ForPlayer {
@@ -48,7 +82,10 @@ impl Page {
             waiting: RefCell::default(),
             timer: Timer::default(),
             versions,
+            accounts: RefCell::default(),
+            speaking: RefCell::default(),
         });
+        HERE.set(Rc::downgrade(&page));
         prefer(&page.config().player.dub_language);
         page.connect(app);
         (page, mistakes)
@@ -80,6 +117,7 @@ impl Page {
         on!(on_write, |me, id, text| me.input(&id, Input::Text(text.into())));
         on!(on_typing, |me, id, text| me.later(&id, Input::Text(text.into())));
         on!(on_press, |me, id| me.press(&id));
+        on!(on_remove, |me, n| me.remove_profile(n as usize));
         on!(on_choose_in_list, |me, n| me.choose_language(n as usize));
         on!(on_remove_key, |me, key| me.set_key(&key, None));
         on!(on_take_key, |me, text, ctrl, alt, shift| me.take_key(&text, ctrl, alt, shift));
@@ -91,15 +129,104 @@ impl Page {
         let Some(app) = self.app.upgrade() else { return };
         app.global::<Global>().set_section(section as i32);
         app.global::<Global>().set_search("".into());
+        if section == DUBBING {
+            self.look_around();
+        }
+        self.refresh();
+    }
+
+    /// What is not there for dubbing into the user's language, or into any one.
+    fn missing(&self, c: &Config) -> Vec<String> {
+        let language = Some(c.player.dub_language.as_str()).filter(|l| !l.is_empty()).unwrap_or(lang::TARGETS[0].code);
+        anuvox_studio::missing(&self.dirs, c, language)
+    }
+
+    /// Asks every profile for its login. That takes a second, so the page shows them as they
+    /// come.
+    fn look_around(&self) {
+        let config = self.config.borrow().clone();
+        for name in std::iter::once(String::new()).chain(config.claude_profiles.iter().map(|p| p.name.clone())) {
+            self.accounts.borrow_mut().entry(name.clone()).or_insert("One moment".into());
+            let (config, app) = (config.clone(), self.app.clone());
+            std::thread::spawn(move || {
+                let login = account(&config, &name);
+                later_on_page(&app, move |page| {
+                    page.accounts.borrow_mut().insert(name, login);
+                    page.refresh();
+                });
+            });
+        }
+    }
+
+    fn add_profile(self: &Rc<Self>) {
+        let Some(app) = self.app.upgrade() else { return };
+        let mut dialog = rfd::AsyncFileDialog::new().set_parent(&app.window().window_handle()).set_title("The folder of a Claude profile, for example .claude-work");
+        if let Some(home) = directories::UserDirs::new() {
+            dialog = dialog.set_directory(home.home_dir());
+        }
+        let me = self.clone();
+        let opened = slint::spawn_local(async move {
+            if let Some(f) = dialog.pick_folder().await {
+                me.take_profile(f.path());
+            }
+        });
+        if let Err(e) = opened {
+            tracing::error!("no folder dialog: {e}");
+        }
+    }
+
+    /// The profile is called like its folder, without the dot that hides it.
+    pub fn take_profile(&self, folder: &std::path::Path) {
+        let name = folder.file_name().unwrap_or_default().to_string_lossy().trim_start_matches('.').to_string();
+        self.take_in(Config::add_profile(&self.dirs, &name, folder));
+        self.look_around();
+        self.refresh();
+    }
+
+    fn remove_profile(&self, row: usize) {
+        let name = row.checked_sub(1).and_then(|i| self.config.borrow().claude_profiles.get(i).map(|p| p.name.clone()));
+        if let Some(name) = name {
+            self.take_in(Config::remove_profile(&self.dirs, &name));
+            self.refresh();
+        }
+    }
+
+    /// Speaks a sentence with the voice of this language.
+    fn try_voice(&self, id: &str) {
+        if !self.speaking.borrow().is_empty() {
+            return;
+        }
+        *self.speaking.borrow_mut() = id.into();
+        let (config, dirs, app, code) = (self.config.borrow().clone(), self.dirs.clone(), self.app.clone(), id.trim_start_matches("voice:").to_string());
+        let output = state().output;
+        std::thread::spawn(move || {
+            let device = (output != "auto").then(|| output.split_once('/').map_or(output.clone(), |(_, n)| n.to_string()));
+            let result = anuvox_studio::sample(&dirs, &config, &code).and_then(|a| anuvox_player::play_once(&a, device.as_deref()));
+            later_on_page(&app, move |page| {
+                page.speaking.borrow_mut().clear();
+                if let Err(e) = result {
+                    page.say(&format!("The voice cannot be tried: {e:#}"));
+                }
+                page.refresh();
+            });
+        });
         self.refresh();
     }
 
     fn refresh(&self) {
         let Some(app) = self.app.upgrade() else { return };
         let (g, c, section) = (app.global::<Global>(), self.config.borrow(), *self.section.borrow());
-        let about = About { file: Config::path(&self.dirs), pictures: c.player.screenshot_folder().unwrap_or_default(), versions: self.versions.clone() };
-        let all = settings::all(&c, &self.keys.borrow(), &about);
         let words = g.get_search();
+        // Looks into some folders, so only where it is seen.
+        let missing = if section == DUBBING || !words.is_empty() { self.missing(&c) } else { vec![] };
+        let about = About {
+            file: Config::path(&self.dirs),
+            pictures: c.player.screenshot_folder().unwrap_or_default(),
+            versions: self.versions.clone(),
+            accounts: self.accounts.borrow().clone(),
+            missing,
+        };
+        let all = settings::all(&c, &self.keys.borrow(), &about);
         let found = if words.trim().is_empty() { all.into_iter().filter(|s| s.section == section).collect() } else { settings::find(all, &words) };
         let mut last = None;
         let rows = found.into_iter().map(|s| {
@@ -159,6 +286,16 @@ impl Page {
                 kind("button");
                 row.text = if sure { "Really?".into() } else { text.into() };
             }
+            Kind::Profiles(list, at) => {
+                kind("profiles");
+                let (names, logins) = list.into_iter().unzip();
+                (row.options, row.notes, row.at) = (words(names), words(logins), at as i32);
+            }
+            Kind::Voice(options, at) => {
+                kind("voice");
+                (row.options, row.at) = (words(options), at.map_or(-1, |n| n as i32));
+                row.text = if *self.speaking.borrow() == row.id.as_str() { "One moment".into() } else { "Listen".into() };
+            }
             Kind::Fact => kind("fact"),
         }
         row
@@ -172,7 +309,13 @@ impl Page {
         }
         let places: Vec<Vec<&str>> = edits.iter().map(|(p, _)| p.iter().map(String::as_str).collect()).collect();
         let changes: Vec<_> = places.iter().map(Vec::as_slice).zip(edits.iter().map(|(_, v)| v.clone())).collect();
-        match Config::change(&self.dirs, &changes) {
+        self.take_in(Config::change(&self.dirs, &changes));
+        self.refresh();
+    }
+
+    /// Goes on with changed settings, or says why they could not be changed.
+    fn take_in(&self, new: anyhow::Result<Config>) {
+        match new {
             Ok(c) => {
                 self.keys.replace(Keys::new(&c.shortcuts).0);
                 self.player.send(for_player(&c)).ok(); // fails only when the player has ended
@@ -181,7 +324,6 @@ impl Page {
             }
             Err(e) => self.say(&format!("{e:#}")),
         }
-        self.refresh();
     }
 
     fn say(&self, text: &str) {
@@ -229,6 +371,8 @@ impl Page {
                 self.save(edits);
             }
             "screenshots" => self.choose_folder(),
+            "profile" => self.add_profile(),
+            voice if voice.starts_with("voice:") => self.try_voice(voice),
             "file" => self.open_file(),
             "audio_languages" | "subtitle_languages" => self.open_list(id),
             _ => {}

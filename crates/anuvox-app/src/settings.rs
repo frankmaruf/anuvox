@@ -9,7 +9,7 @@ use anuvox_core::{
     config::{Config, DubConfig, PlayerConfig, Quality, Wheel},
     lang::TARGETS,
 };
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 use toml_edit::Value;
 
 pub const SECTIONS: [&str; 8] = ["Playback", "Picture", "Sound", "Subtitles", "Dubbing", "Shortcuts", "Privacy", "Advanced"];
@@ -30,6 +30,10 @@ pub enum Kind {
     /// Languages in order of preference.
     Languages(Vec<String>),
     Button(String),
+    /// Claude profiles with what is known of their login, and which one is used.
+    Profiles(Vec<(String, String)>, usize),
+    /// One of several, and a button to hear it.
+    Voice(Vec<String>, Option<usize>),
     /// Nothing to change, only to know.
     Fact,
 }
@@ -58,11 +62,24 @@ pub enum Input {
 /// A place in the settings file and its new value; `None` removes it, for the normal value.
 pub type Edit = (Vec<String>, Option<Value>);
 
+#[derive(Default)]
 pub struct About {
     pub file: PathBuf,
     pub pictures: PathBuf,
     pub versions: String,
+    /// Login by the name of the profile, as far as it has been asked for.
+    pub accounts: BTreeMap<String, String>,
+    /// What dubbing needs and does not find.
+    pub missing: Vec<String>,
 }
+
+/// How OmniVoice is told what kind of voice to make up.
+const VOICES: [(&str, &str); 4] = [
+    ("female, young adult, moderate pitch", "Young woman"),
+    ("female, middle-aged, moderate pitch", "Woman"),
+    ("male, young adult, moderate pitch", "Young man"),
+    ("male, middle-aged, low pitch", "Man"),
+];
 
 const WHEEL: [(Wheel, &str, &str); 3] = [(Wheel::Volume, "volume", "Volume"), (Wheel::Seek, "seek", "Jump"), (Wheel::Nothing, "nothing", "Nothing")];
 
@@ -129,6 +146,23 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
     add(section, "dub_language", "Your language", "A film that has a dub in it starts with that one. Click again for: the newest dub".into(), Kind::Cards(cards, at));
     add(section, "duck_level", "Original under the voice", "How loud the film stays while a dubbed line is spoken".into(), Kind::Level(d.duck_level));
     add(section, "mixed_level", "Original under the voice, mixed", "The same for \"dub with the original\", where the actors stay audible".into(), Kind::Level(d.mixed_level));
+    add(section, "wait", "Let the film wait for the voice", "When the next words are not dubbed yet. Otherwise the original is heard there".into(), Kind::Switch(d.wait));
+    for l in TARGETS.iter().rev() {
+        let Some(v) = c.voices.get(l.code) else { continue };
+        let (options, at, note) = if v.engine == "omnivoice" {
+            (VOICES.map(|v| v.1.to_string()).into(), VOICES.iter().position(|k| k.0 == v.voice), "For dubs made from now on")
+        } else {
+            (vec![], None, "Chosen in the settings file")
+        };
+        add(section, &format!("voice:{}", l.code), &format!("Voice for {}", l.name), note.into(), Kind::Voice(options, at));
+    }
+    let account = |name: &str| about.accounts.get(name).cloned().unwrap_or_default();
+    let usual = ("Claude Code as it is installed".to_string(), account(""));
+    let profiles = std::iter::once(usual).chain(c.claude_profiles.iter().map(|p| (p.name.clone(), account(&p.name)))).collect();
+    let used = c.claude_profiles.iter().position(|p| p.name == c.translation.profile).map_or(0, |i| i + 1);
+    add(section, "profile", "Claude profile", "Whose plan translates. A change counts from the next lines on".into(), Kind::Profiles(profiles, used));
+    let found = if about.missing.is_empty() { "Everything is there".into() } else { about.missing.join("\n") };
+    add(section, "needs", "Programs that dubbing needs", found, Kind::Fact);
     add(
         section,
         "offset_ms",
@@ -136,8 +170,6 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
         "Normally not needed. It moves every dubbed line against the film".into(),
         Kind::Step(view::delay(f64::from(d.offset_ms) / 1000.0)),
     );
-
-    add(section, "wait", "Let the film wait for the voice", "When the next words are not dubbed yet. Otherwise the original is heard there".into(), Kind::Switch(d.wait));
 
     section += 1;
     for (n, line) in keys.lines().into_iter().enumerate() {
@@ -210,6 +242,14 @@ pub fn edit(c: &Config, id: &str, input: Input) -> Vec<Edit> {
         ("remember_speed", Input::On(on)) => switch(on, usual.0.remember_speed),
         ("continue_folder", Input::On(on)) => switch(on, usual.0.continue_folder),
         ("hardware_decoding", Input::On(on)) => switch(on, usual.0.hardware_decoding),
+        ("profile", Input::Pick(n)) => {
+            let name = n.checked_sub(1).and_then(|i| c.claude_profiles.get(i)).map(|p| p.name.as_str());
+            vec![(vec!["translation".to_string(), "profile".into()], name.map(Into::into))]
+        }
+        (id, Input::Pick(n)) if id.starts_with("voice:") => {
+            let code = id.trim_start_matches("voice:").to_string();
+            VOICES.get(n).map(|v| (vec!["voices".to_string(), code, "voice".into()], Some(v.0.into()))).into_iter().collect()
+        }
         ("wait", Input::On(on)) => put("dub", on.into(), on == usual.1.wait),
         ("subtitle_box", Input::On(on)) => switch(on, usual.0.subtitle_box),
         ("wheel", Input::Pick(n)) => WHEEL.get(n).map(|w| put("player", w.1.into(), w.0 == usual.0.wheel)).unwrap_or_default(),
@@ -272,7 +312,7 @@ mod tests {
             std::fs::read_to_string(Config::path(&self.dirs)).unwrap_or_default()
         }
         fn kind(&self, id: &str) -> Kind {
-            let about = About { file: "/f".into(), pictures: "/p".into(), versions: "1".into() };
+            let about = About { file: "/f".into(), pictures: "/p".into(), versions: "1".into(), ..Default::default() };
             all(&self.config, &Keys::new(&self.config.shortcuts).0, &about).into_iter().find(|s| s.id == id).unwrap().kind
         }
     }
@@ -280,7 +320,7 @@ mod tests {
     #[test]
     fn every_setting_can_be_changed_and_brought_back() {
         let mut p = Place::new();
-        let about = About { file: "/f".into(), pictures: "/p".into(), versions: "1".into() };
+        let about = About { file: "/f".into(), pictures: "/p".into(), versions: "1".into(), ..Default::default() };
         let list = all(&p.config, &Keys::new(&p.config.shortcuts).0, &about);
         let mut tried = 0;
         for s in list {
@@ -292,7 +332,8 @@ mod tests {
                 Kind::Level(x) => [Input::Level(x + 0.2), Input::Level(*x)],
                 Kind::Languages(_) => [Input::Languages(vec!["ja".into(), "en".into()]), Input::Languages(vec![])],
                 Kind::Text(_) => [Input::Text("sub-font=Noto Sans; --deband=yes".into()), Input::Text(String::new())],
-                Kind::Button(_) | Kind::Fact | Kind::Keys(_) => continue,
+                Kind::Voice(_, at) => [Input::Pick(2), Input::Pick(at.unwrap())],
+                Kind::Button(_) | Kind::Fact | Kind::Keys(_) | Kind::Profiles(..) => continue,
             };
             let [there, back] = inputs;
             p.change(&s.id, there);
@@ -301,8 +342,24 @@ mod tests {
             assert_eq!(p.kind(&s.id), s.kind, "{} does not come back", s.id);
             tried += 1;
         }
-        assert!(tried >= 16, "only {tried} settings tried");
+        assert!(tried >= 20, "only {tried} settings tried");
         assert_eq!(p.config.player, PlayerConfig::default());
+    }
+
+    #[test]
+    fn the_profile_is_chosen_by_its_place_in_the_list() {
+        let mut p = Place::new();
+        for n in ["work", "home"] {
+            let folder = p.dirs.config.join(n);
+            std::fs::create_dir_all(&folder).unwrap();
+            p.config = Config::add_profile(&p.dirs, n, &folder).unwrap();
+        }
+        let used = |p: &Place| if let Kind::Profiles(list, at) = p.kind("profile") { (list.len(), at) } else { panic!() };
+        assert_eq!(used(&p), (3, 1), "the first one added is used");
+        p.change("profile", Input::Pick(2));
+        assert_eq!((used(&p), p.config.translation.profile.as_str()), ((3, 2), "home"));
+        p.change("profile", Input::Pick(0));
+        assert_eq!((used(&p), p.config.translation.profile.as_str()), ((3, 0), ""));
     }
 
     #[test]
@@ -319,7 +376,7 @@ mod tests {
     #[test]
     fn finds_by_words_in_any_order_and_by_key() {
         let p = Place::new();
-        let about = About { file: "/f".into(), pictures: "/p".into(), versions: "1".into() };
+        let about = About { file: "/f".into(), pictures: "/p".into(), versions: "1".into(), ..Default::default() };
         let found = |w: &str| find(all(&p.config, &Keys::new(&p.config.shortcuts).0, &about), w).into_iter().map(|s| s.name).collect::<Vec<_>>();
         assert_eq!(found("chip graphics"), ["Let the graphics chip decode"]);
         assert_eq!(found("page up"), ["Next chapter"]);

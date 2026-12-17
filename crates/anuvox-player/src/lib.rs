@@ -12,4 +12,4 @@ mod output;
 pub mod queue;
 pub mod transport;
 
-pub use output::system_output;
+pub use output::{play_once, system_output};

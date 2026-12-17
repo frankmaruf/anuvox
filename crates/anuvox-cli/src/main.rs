@@ -2,7 +2,7 @@
 
 use anuvox_core::{
     cache::Cache,
-    config::{ClaudeProfile, Config, Dirs},
+    config::{Config, Dirs},
     lang::{self, Lang},
     library::Library,
     media::Media,
@@ -355,7 +355,7 @@ fn summary(media: &Media, dub: &Dub, took: f64) {
     );
 }
 
-async fn profiles(dirs: &Dirs, mut config: Config, command: ProfileCmd) -> Result<()> {
+async fn profiles(dirs: &Dirs, config: Config, command: ProfileCmd) -> Result<()> {
     match command {
         ProfileCmd::List => {
             let default = std::iter::once(None).chain(config.claude_profiles.iter().map(Some));
@@ -371,27 +371,17 @@ async fn profiles(dirs: &Dirs, mut config: Config, command: ProfileCmd) -> Resul
             }
             return Ok(());
         }
-        ProfileCmd::Add { name, config_dir } => {
-            if name == "default" || config.claude_profiles.iter().any(|p| p.name == name) {
-                bail!("a profile named '{name}' already exists");
-            }
-            let config_dir = config_dir.canonicalize().with_context(|| format!("no folder at {}", config_dir.display()))?;
-            config.claude_profiles.push(ClaudeProfile { name, config_dir, binary: None });
-        }
-        ProfileCmd::Remove { name } => {
-            let before = config.claude_profiles.len();
-            config.claude_profiles.retain(|p| p.name != name);
-            if config.claude_profiles.len() == before {
-                bail!("no profile named '{name}'");
-            }
-            if config.translation.profile == name {
-                config.translation.profile.clear();
-            }
-        }
+        ProfileCmd::Add { name, config_dir } => drop(Config::add_profile(dirs, &name, &config_dir)?),
+        ProfileCmd::Remove { name } => drop(Config::remove_profile(dirs, &name)?),
         ProfileCmd::Use { name } => {
-            config.translation.profile = if name == "default" { String::new() } else { name };
-            config.translation_profile()?;
+            let name = if name == "default" { None } else { Some(name) };
+            if let Some(n) = &name
+                && !config.claude_profiles.iter().any(|p| p.name == *n)
+            {
+                bail!("no profile named '{n}'");
+            }
+            Config::change(dirs, &[(&["translation", "profile"], name.map(Into::into))])?;
         }
     }
-    config.save(dirs)
+    Ok(())
 }

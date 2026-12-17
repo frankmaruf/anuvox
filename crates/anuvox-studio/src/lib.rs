@@ -5,16 +5,16 @@ pub mod engines;
 
 use anuvox_core::{
     cache::Cache,
-    config::{ClaudeProfile, Config, Dirs},
+    config::{self, ClaudeProfile, Config, Dirs},
     dubber::{Dubber, News, Wish},
-    engine::{Hopeless, TranslateItem, Translator, UsedUp},
+    engine::{Audio, Hopeless, TranslateItem, Translator, UsedUp},
     lang::{self, Lang},
     media::Media,
     pieces::{self, Want},
     prepare::{Dub, Engines, Options},
 };
 use anuvox_llm::claude_code::{Account, ClaudeTranslator};
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use async_trait::async_trait;
 use std::{
     collections::BTreeMap,
@@ -237,8 +237,35 @@ impl Translator for Claude {
     }
 }
 
+fn now<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
+    tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(work)
+}
+
+/// Lets the chosen voice of a language speak a sentence. Waits for it.
+pub fn sample(dirs: &Dirs, config: &Config, target: &str) -> Result<Audio> {
+    let target = lang::target(target)?;
+    let tts = engines::voice(dirs, config, target)?;
+    let mut spoken = None;
+    now(tts.speak(&[(1, lang::sample(target.code).into())], target, &mut |_, audio| {
+        spoken = Some(audio);
+        Ok(())
+    }))?;
+    spoken.filter(|a| !a.samples.is_empty()).ok_or_else(|| anyhow!("the voice engine said nothing"))
+}
+
+/// What dubbing into this language needs and does not find, each as a sentence.
+pub fn missing(dirs: &Dirs, config: &Config, target: &str) -> Vec<String> {
+    let parts = [
+        engines::recognizer(dirs, config).map(drop),
+        config.translation_profile().and_then(|p| engines::claude(config, p)).map(drop),
+        lang::target(target).and_then(|t| engines::voice(dirs, config, t)).map(drop),
+        config::program("ffmpeg".as_ref()).map(drop),
+    ];
+    parts.into_iter().filter_map(Result::err).map(|e| format!("{e:#}")).collect()
+}
+
 /// The login of a profile, for showing it in the settings. Waits, so not for the window's thread.
 pub fn account(config: &Config, profile: Option<&ClaudeProfile>) -> Result<Account> {
     let claude = engines::claude(config, profile)?;
-    tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(claude.account())
+    now(claude.account())
 }

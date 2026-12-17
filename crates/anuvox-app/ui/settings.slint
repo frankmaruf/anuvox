@@ -5,7 +5,8 @@ import { Tap, Slider, Line, Option, Focus } from "parts.slint";
 export struct Cap { key: string, shown: string }
 export struct Setting {
     id: string, name: string, note: string,
-    // "switch", "pick", "cards", "step", "level", "keys", "text", "languages", "button", "fact"
+    // "switch", "pick", "cards", "step", "level", "keys", "text", "languages", "button",
+    // "profiles", "voice", "fact"
     kind: string,
     on: bool, at: int, level: float, text: string,
     options: [string], notes: [string], keys: [Cap],
@@ -35,6 +36,8 @@ export global Settings {
     // While it is being typed, so that leaving the field by any way loses nothing.
     callback typing(string, string);
     callback press(string);
+    // A profile, by its place in the list.
+    callback remove(int);
     callback choose-in-list(int);
     callback remove-key(string);
     // The keys that were pressed: text, control, alt, shift
@@ -111,12 +114,31 @@ component Caps inherits HorizontalLayout {
     if Settings.waiting != s.id: Tap { size: 32px; icon: "M6 12 h12 M12 6 v12"; label: "Another key for " + s.name; tapped => { Settings.waiting = s.id; } }
 }
 
+component VoiceChoice inherits HorizontalLayout {
+    in property <Setting> s;
+    spacing: 12px; alignment: end;
+    if s.options.length > 0: Segments { s: root.s; }
+    Pill { text: root.s.text; clicked => { Settings.press(root.s.id); } }
+}
+
+component Profiles inherits VerticalLayout {
+    in property <Setting> s;
+    spacing: 4px;
+    for o[i] in s.options: Option {
+        name: o; note: s.notes[i]; on: i == s.at;
+        chosen => { Settings.pick(s.id, i); }
+        // The first one is Claude Code itself, which cannot be taken away.
+        if i > 0: Tap { x: parent.width - 84px; y: (parent.height - self.height) / 2; size: 36px; icon: Icons.close; label: "Remove " + o; tapped => { Settings.remove(i); } }
+    }
+    HorizontalLayout { alignment: start; padding-top: 6px; Pill { text: "Add a profile"; clicked => { Settings.press(s.id); } } }
+}
+
 component Row inherits Rectangle {
     in property <Setting> s;
     in property <bool> last;
     // A switch and the like stand beside the words; wide things go below them in a narrow window.
     property <bool> narrow: self.width < 620px;
-    property <bool> wide: s.kind == "text" || (narrow && (s.kind == "keys" || s.kind == "pick"));
+    property <bool> wide: s.kind == "text" || s.kind == "profiles" || (s.kind == "voice" && self.width < 800px) || (narrow && (s.kind == "keys" || s.kind == "pick"));
     background: transparent;
 
     layout := VerticalLayout {
@@ -133,6 +155,7 @@ component Row inherits Rectangle {
                 if s.kind == "button": HorizontalLayout { alignment: end; Pill { text: s.text; clicked => { Settings.press(s.id); } } }
                 if s.kind == "languages": HorizontalLayout { alignment: end; Pill { text: s.text; clicked => { Settings.press(s.id); } } }
                 if s.kind == "pick": Segments { s: root.s; }
+                if s.kind == "voice": VoiceChoice { s: root.s; }
                 if s.kind == "keys": Caps { s: root.s; }
                 if s.kind == "level": HorizontalLayout { spacing: 12px; knob := Slider { width: 180px; value: s.level; changed-to(v) => { Settings.level(s.id, v); } } Label { width: 44px; text: round(knob.now * 100) + " %"; font-size: Theme.small; horizontal-alignment: right; } }
                 if s.kind == "step": HorizontalLayout { spacing: 2px;
@@ -142,6 +165,8 @@ component Row inherits Rectangle {
             }
         }
         if root.wide && s.kind == "text": Field { value: s.text; label: s.name; written(t) => { Settings.write(s.id, t); } typed(t) => { Settings.typing(s.id, t); } }
+        if s.kind == "profiles": Profiles { s: root.s; }
+        if root.wide && s.kind == "voice": HorizontalLayout { alignment: start; VoiceChoice { s: root.s; } }
         if root.wide && s.kind == "pick": HorizontalLayout { alignment: start; Segments { s: root.s; } }
         if root.wide && s.kind == "keys": HorizontalLayout { alignment: start; Caps { s: root.s; } }
     }

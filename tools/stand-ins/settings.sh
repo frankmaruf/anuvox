@@ -30,9 +30,6 @@ args = ["$1"]
 [voices.bn]
 engine = "tone"
 
-[voices.hi]
-engine = "tone"
-
 [voices.en]
 engine = "tone"
 END

@@ -52,6 +52,11 @@ fn png_size(b: &[u8]) -> Option<(u32, u32)> {
     Some((number(16)?, number(20)?))
 }
 
+/// What the button beside the Bengali voice says.
+fn voice_button(app: &App) -> SharedString {
+    app.global::<Settings>().get_rows().iter().find(|r| r.id == "voice:bn").map(|r| r.text).unwrap_or_default()
+}
+
 /// How bright the island is where it lies over the film, 0 to 255.
 fn glass(app: &App) -> Option<u32> {
     let (shot, scale) = (app.window().take_snapshot().ok()?, app.window().scale_factor());
@@ -185,6 +190,14 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             click(app, 752.0, 146.0);
             click(app, 1030.0, 250.0);
         }), Box::new(|_| file().contains("dub_language = \"hi\"") && file().contains("duck_level = 0.5"))),
+        ("settings-voices", 1500, Box::new(|app| at(app, |position| WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: -420.0 }, 800.0, 400.0)), Box::new(|app| {
+            let (rows, login) = (app.global::<Settings>().get_rows(), "someone@example.org, max plan");
+            rows.iter().any(|r| r.id == "profile" && r.at == 1 && r.notes.row_data(1).is_some_and(|n| n == login))
+                && rows.iter().any(|r| r.id == "needs" && r.note.contains("OmniVoice"))
+        })),
+        ("settings-profile", 1200, Box::new(|app| app.global::<Settings>().invoke_pick("profile".into(), 2)), Box::new(|_| file().contains("profile = \"other\""))),
+        ("settings-voice-tried", 250, Box::new(|app| app.global::<Settings>().invoke_press("voice:bn".into())), Box::new(move |app| voice_button(app) == "One moment")),
+        ("settings-voice-heard", 3000, Box::new(|_| ()), Box::new(move |app| voice_button(app) == "Listen" && state().notice.is_none_or(|n| !n.1.contains("voice")))),
         ("settings-key-removed", 600, Box::new(|app| { click(app, 100.0, 339.0); click(app, 1119.0, 118.0) }), Box::new(|_| file().contains("p = \"none\""))),
         ("settings-shortcuts", 600, Box::new(|app| {
             app.global::<Settings>().set_waiting("key:9".into());

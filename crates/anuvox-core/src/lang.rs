@@ -15,6 +15,15 @@ pub struct Lang {
 pub const TARGETS: &[Lang] =
     &[Lang { code: "en", iso3: "eng", name: "English" }, Lang { code: "hi", iso3: "hin", name: "Hindi" }, Lang { code: "bn", iso3: "ben", name: "Bengali" }];
 
+/// A sentence to try a voice with.
+pub fn sample(code: &str) -> &'static str {
+    match code {
+        "bn" => "নমস্কার! আপনার ছবিতে আমার গলা এমনই শোনাবে।",
+        "hi" => "नमस्ते! आपकी फ़िल्मों में मेरी आवाज़ ऐसी ही सुनाई देगी।",
+        _ => "Hello! This is how I will sound in your films.",
+    }
+}
+
 pub fn target(code: &str) -> Result<Lang> {
     match TARGETS.iter().find(|l| l.code == code) {
         Some(l) => Ok(*l),

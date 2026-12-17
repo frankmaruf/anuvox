@@ -16,6 +16,7 @@ anuvox-studio.workspace = true
 anyhow.workspace = true
 arboard = { version = "3.7", features = ["wayland-data-control"] }
 clap.workspace = true
+directories.workspace = true
 glow = "0.18"
 image = { version = "0.25", default-features = false, features = ["png"] }
 keepawake = "0.6"
