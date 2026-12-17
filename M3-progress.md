@@ -12,7 +12,12 @@
 - Text, translation and voice of every line are stored when they exist. Stopping is therefore nothing special: the work is dropped, its programs end, and the next start finds what was finished.
 - A dub says which stretches of the film it covers (`ready`). Within a piece the stretch grows line by line, so the first line can be heard before its piece is complete.
 
-Measured on the owner's computer for one minute of film (13 lines): cutting out the sound 0.2 s, finding speech 0.6 s, recognition 6 s, translation about 5 s, voice 17 s and its first line after 3 s. The sound cut out of the middle of a film is the same as in the whole film to within 1 ms.
+Measured before building, on the owner's computer, for one minute of film (13 lines): cutting out the sound 0.2 s, finding speech 0.6 s, recognition 6 s, translation about 5 s, voice 17 to 22 s, its first line after 3 s.
+
+Two assumptions were checked first:
+
+- **Speech can be found piece by piece.** On ten minutes of the film a piece finds partly other starts than a run over everything (18 of 135 differ). Against two clips with 160 known line starts both are equally good: 123 within 300 ms each way, so the differences are chance, not loss. Listening a few seconds before the cut changes nothing. The sound cut out of the middle of a film is the same as in the whole film to within 1 ms.
+- **Recognition and voice take turns on the graphics chip.** At the same time, beside a running film, voice needed 86 s for 27 s of speech. In turn it needs 22 s and recognition 6 s, almost as without a film. In every case no picture of the film was lost, 4K included.
 
 ### Who does what
 
@@ -32,3 +37,13 @@ The player knows the studio only as an interface, as it knows mpv. Tests use a s
 - **Errors** never stop a film: the original is heard, the reason is shown, and the work tries again by itself.
 - **Claude profile, model and voice** are read again before every piece, so a change in the settings counts from the next one on.
 - **The transcript's lines are not part of the player's state**, which is copied many times a second. The window reads them when they change.
+- **A dub starts where the film is**, not where the piece begins: lines before the playhead are spoken only when someone goes back or prepares the whole film.
+- **Music is ready too.** A piece without speech counts as covered.
+- **Line numbers** come from the piece and the place in it, so they do not depend on the order of the work.
+- **Borders.** The last line of a piece has time until the border. If it still runs over, the next line starts later, as everywhere; all lines of the dub are laid out together after every change.
+- **Loudness** is measured on the first ten lines and then stays for the one who is watching. When the whole film is done it is measured once more, for the next time.
+- **The spoken language** is asked for once per film and kept. If the recognizer is not sure (below 80 %), up to three pieces are asked and the surest answer counts.
+- **Names and terms** are kept per film and language, outside the translator, so a jump or a new profile keeps them.
+- **A used-up Claude plan** is not asked again for 15 minutes. Other errors wait 1, 2, 4 minutes and so on, at most 30.
+- **Waiting is a state of its own**, not a pause: keys, the settings page and the memory of places must not take it for one.
+- **Dubs made before** have no note about what they cover, which means everything. Preparing a finished film again costs nothing.
