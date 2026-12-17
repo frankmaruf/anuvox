@@ -242,6 +242,8 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         ("dub-asked-for", 1500, Box::new(|app| { app.set_menu("".into()); app.global::<Player>().invoke_choose_language(2) }), Box::new(move |app| {
             state().waiting_for_dub && state().status == Status::Playing && app.global::<Player>().get_making_here()
         })),
+        ("dub-long-wait", 10500, Box::new(|_| ()), Box::new(move |_| state().waiting_for_dub)),
+        ("dub-not-waited-for", 700, Box::new(|app| click(app, app.get_stage_width() / 2.0 + 130.0, app.get_stage_height() / 2.0)), Box::new(move |_| !state().waiting_for_dub && state().status == Status::Playing)),
         ("dub-heard", 6000, Box::new(|app| point(app, 640.0, 310.0)), Box::new(move |_| {
             let s = state();
             !s.waiting_for_dub && s.sound == Sound::Dub("en".into()) && s.making.is_some() && !s.dub_ready.is_empty()

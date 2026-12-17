@@ -2,14 +2,15 @@
 
 Listen to a video in your own language: Anuvox recognizes the speech of a film, translates it and speaks it in Bengali, Hindi or English, in time with the picture.
 
-Status: the dubbing tool (M1) and the player behind it (first part of M2) work from the command line. Anuvox's own window is new. What it should become is in [anuvox-requirements.md](anuvox-requirements.md), the measurements behind the design are in [M0-results.md](M0-results.md), [M1-results.md](M1-results.md) and [M2-progress.md](M2-progress.md).
+Status: the window plays films, dubs them while they are watched, and shows what is said. The same works from the command line. New and little used so far. What it should become is in [anuvox-requirements.md](anuvox-requirements.md), the measurements behind the design are in [M0-results.md](M0-results.md), [M1-results.md](M1-results.md), [M2-progress.md](M2-progress.md) and [M3-progress.md](M3-progress.md).
 
 ## Use
 
 ```sh
-anuvox prepare film.mkv --to bn          # make the dub (interrupt it any time, it continues)
 anuvox-app film.mkv                      # Anuvox's own window; without a name it shows the last films
+anuvox prepare film.mkv --to bn          # make the whole dub in advance (interrupt it any time, it continues)
 anuvox play film.mkv                     # watch, with the dub if there is one
+anuvox play film.mkv --to bn             # watch, and dub it meanwhile
 anuvox play season1/                     # a folder plays in order; several names make a queue
 anuvox play                              # go on with what was open last time
 anuvox history                           # what was played, and where it stopped (--clear forgets it)
@@ -20,13 +21,15 @@ anuvox dubs film.mkv                     # all dubs made for a file; choose one 
 anuvox profile list                      # Claude Code profiles, and which one translation uses
 ```
 
+In the window, the button with the wave dubs the film while you watch. The film waits a moment for the voice, about half a minute the first time. A right click on it offers the other languages and preparing the whole film.
+
 The original file is only ever read. `--from ja` overrides the detected language. Each language keeps its own dub; `play --to hi` or `--to original` chooses one, and the choice is remembered for that film.
 
 Anuvox remembers for every film: position, audio and subtitle track, delays and the chosen dub, also after a crash and when the file was renamed. It remembers for every sound output: volume and delay.
 
 ## Keys
 
-All of mpv's usual keys work (space, arrows, `f`, `m`, `9` and `0`, `[` and `]`, `j` for subtitles). In Anuvox's window, up and down change the volume, Ctrl with left and right jumps a minute, Ctrl+V opens a copied link or file, Ctrl+O chooses a file, Ctrl+C copies the picture, Ctrl+L shows the queue, `c` the chapters and `i` the picture facts. A click pauses, a double click is full screen, the wheel is the volume, the right button opens a menu. Different in Anuvox:
+All of mpv's usual keys work (space, arrows, `f`, `m`, `9` and `0`, `[` and `]`, `j` for subtitles). In Anuvox's window, up and down change the volume, Ctrl with left and right jumps a minute, Ctrl+V opens a copied link or file, Ctrl+O chooses a file, Ctrl+C copies the picture, Ctrl+L shows the queue, `c` the chapters and `i` the picture facts. Ctrl+D switches the dub on and off, Ctrl+T shows what is said. A click pauses, a double click is full screen, the wheel is the volume, the right button opens a menu. Different in Anuvox:
 
 | Key | Does |
 | --- | --- |
@@ -44,7 +47,7 @@ All keys can be changed in the window under Settings, Shortcuts. In the settings
 "b" = { do = "sound", to = { dub = "bn" } }
 "o" = { do = "output_delay", to = -0.1 }
 "m" = "none"                 # this key does nothing
-"TAB" = { window = "queue" }  # only in Anuvox's window: queue, chapters, facts, browse, settings
+"TAB" = { window = "queue" }  # only in Anuvox's window: queue, chapters, transcript, dub, facts, browse, settings
 ```
 
 ## Needs

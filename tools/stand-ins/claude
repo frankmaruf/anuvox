@@ -9,7 +9,7 @@ while read -r line; do
     limit) echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}'
            echo '{"type":"result","is_error":true,"result":"You have hit your limit, resets 5am"}'; continue;;
     "") ;;
-    *) sleep "$behave";;
+    *) if [ -z "$asked" ]; then sleep "${behave%% *}"; else sleep "${behave##* }"; fi; asked=1;;
   esac
   rows=""
   for id in $(printf '%s' "$line" | grep -o '\\"id\\":[0-9]*' | grep -o '[0-9]*'); do

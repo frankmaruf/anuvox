@@ -1,6 +1,58 @@
 # Anuvox M3: Dubbing in the app, design and progress
 
-**Started 2026-12-18**, before M2 has had its week of real use (see requirements, section 13, M3). What is built here does not depend on how that week goes: the player's core stays as it is, and a dub remains something that can be switched off.
+**State 2026-12-18:** the dub button works. A film can be dubbed while it is watched, and prepared as a whole from the window. Tested with the real recognizer and voice, once briefly with the real Claude, otherwise with stand-ins, always on an invisible screen and silently. **The owner has not heard it yet.**
+
+Started before M2 has had its week of real use (see requirements, section 13, M3). What is built here does not depend on how that week goes: films without a dub play as before, and a dub remains something that can be switched off.
+
+## For the owner to try
+
+1. Open a film in another language and press the button with the wave (or Ctrl+D). The first time, choose a language. The film stands still for about 20 to 30 seconds, then runs with the new voice.
+2. Jump somewhere else in the film. It waits again, a little shorter.
+3. Open the transcript (Ctrl+T, or the first button at the top right), click a line, search a word.
+4. In the dub menu (right button on the dub button): "Prepare the whole film", and afterwards "Save a copy with this dub".
+5. Settings, Dubbing: "Listen" to the four voices. **Which one is good enough in Bengali is for the owner's ear to say.**
+
+## Measured on the owner's computer
+
+Ten minutes of the Japanese film into Bengali, real recognizer and voice. The translator was a stand-in that takes five seconds per answer, except where Claude is named.
+
+| | Result | Wanted |
+| --- | --- | --- |
+| First dubbed line after pressing the button, nothing known of the film | **19.3 s** with Claude, 20.5 s with the stand-in | 30 s |
+| The film runs with the dub | 22 s with Claude | |
+| The same when the words are already written down | 7.5 s | |
+| Watching all ten minutes while they are dubbed | waited 11.5 s at the start, **never again** | no gaps in 30 minutes |
+| Dubbing the ten minutes, beside the watching | 373 s, 1.6 times as fast as the film | |
+| Pictures lost while recognition and voice work beside the film | 0 | 0 |
+| Starts of 160 known lines found within 300 ms | 135, as with the whole film at once | as before |
+| Programs still running one second after the window was killed hard | 0 | 0 |
+
+Not measured: thirty minutes without a gap (the test film has ten), and films with much more talk. 25 lines a minute are about what voice and recognition can do here; beyond that the film will wait now and then.
+
+## What works
+
+| Requirement | State |
+| --- | --- |
+| Look-ahead while watching (section 3, FR-PIPE-001 to 004, 006), FR-DUB-006, 007 | Done. Stays five minutes ahead, waits where needed, follows jumps, offers the original after ten seconds |
+| FR-CACHE-001, 003 prepare in advance | Done in the window too, with progress, time left and a message at the end. It goes on when another film is opened, steps aside for one that is watched, and ends with the program; it continues when asked again |
+| FR-DUB-010 a copy with the dub as another sound track | Done, also from the window. Never overwrites anything, and leaves nothing behind when it is stopped |
+| FR-TS-001 to 004 transcript | Done: follows the film, jumps by a click, search, saving as SRT, VTT, text and Markdown in either language or both |
+| FR-CC-004, 009 Claude profiles | Done: list with login and plan, add by choosing the folder, remove, switch. A change counts from the next question on |
+| FR-DUB-005 voices | Four kinds per language for OmniVoice, with "Listen". Other engines are chosen in the settings file |
+| FR-ASR-001 spoken language | Found by itself and checked at up to three places when unsure. The window cannot correct it yet, the command line can (`--from`) |
+| The sound track that is heard is the one that is dubbed | Done (`--track` on the command line) |
+
+Found on the way: the glass of the window had shown a frozen picture since it was built (see M2), closing the window in the middle of a dub would have started programs without end, subtitles that had come on by themselves counted as the user's choice.
+
+## Not done yet
+
+- **Existing subtitles as the source** (FR-ASR-005, 008). Would skip recognition and its mistakes. The most useful next step.
+- **Speakers with their own voices** (FR-ASR-007, FR-DUB-008). One voice speaks everybody. Needs another model.
+- **Choosing between several dubs** of the same language (FR-DUB-014): they are stored side by side, the window plays the newest. `anuvox play --dub NUMBER` takes another.
+- The short guide at the first dub. The settings already say what is missing.
+- Correcting the spoken language or a line by hand, a list of films to prepare, the size limit for stored dubs (FR-CACHE-002).
+- Films from the internet (M4). The button does not appear there.
+- On Windows none of this has run.
 
 ## Design: a dub is made of pieces
 
@@ -26,7 +78,7 @@ Two assumptions were checked first:
 | `anuvox-core::prepare` | Pieces, the three stages, storing. Knows no concrete engine |
 | `anuvox-studio` (new) | Builds the engines from the settings (until now in the command line), and runs the work on a thread of its own with its own database connection |
 | `anuvox-player` | Three commands more (make a dub, the whole film, stop). Passes the playhead on, takes finished lines into the running sound, waits when the film is faster than the dub |
-| `anuvox-app` | Dub button, waiting sign, transcript, Claude profiles |
+| `anuvox-app` | Dub button and menu, waiting sign, transcript, Claude profiles, voices, saving a copy |
 
 The player knows the studio only as an interface, as it knows mpv. Tests use a stand-in.
 
@@ -47,3 +99,11 @@ The player knows the studio only as an interface, as it knows mpv. Tests use a s
 - **A used-up Claude plan** is not asked again for 15 minutes. Other errors wait 1, 2, 4 minutes and so on, at most 30.
 - **Waiting is a state of its own**, not a pause: keys, the settings page and the memory of places must not take it for one.
 - **Dubs made before** have no note about what they cover, which means everything. Preparing a finished film again costs nothing.
+
+## Tests
+
+167 automated tests, among them the pieces of a film with beeps as speech, the studio with stand-ins for every program, and four new player scenarios over both connections to mpv. The tour of the window has 78 steps, 18 of them about dubs and the transcript.
+
+- `tools/stand-ins/`: programs that take the place of recognition, Claude and voice. No model, no account, no cost.
+- `cargo run --release -p anuvox-studio --example first_line -- FILM bn 0 600`: how long until the first line, and whether the dub stays ahead. Uses the real settings, and so the Claude plan named there.
+- `anuvox-app FILM --check FILE --check-dub bn`: lost pictures while a dub is being made.

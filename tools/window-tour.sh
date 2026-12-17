@@ -12,7 +12,7 @@ DATA=${XDG_DATA_HOME:-$HOME/.local/share}/anuvox; mkdir -p "$W/data/anuvox"; cp 
 MOD=$(pactl load-module module-null-sink sink_name=$SINK)
 trap 'pactl unload-module "$MOD"; rm -rf "$W"' EXIT
 rm -f "$OUT"/*.ppm "$OUT"/*.png
-mkdir -p "$W/config/anuvox"; tools/stand-ins/settings.sh "$W/stand-ins" > "$W/config/anuvox/config.toml"; echo 2 | tee "$W/stand-ins/profile/behave" > "$W/stand-ins/other/behave"   # dubs cost nothing here
+mkdir -p "$W/config/anuvox"; tools/stand-ins/settings.sh "$W/stand-ins" > "$W/config/anuvox/config.toml"; echo 13 2 | tee "$W/stand-ins/profile/behave" > "$W/stand-ins/other/behave"   # dubs cost nothing here
 run() { XDG_DATA_HOME="$W/data" XDG_CONFIG_HOME="$W/config" XDG_CACHE_HOME="$W/cache" XDG_PICTURES_DIR="$W" "$BIN" --audio-device "pulse/$SINK" "$@"; }
 for film in "$@"; do run "$film" --check /dev/null & P=$!; sleep 14; kill $P; wait $P 2>/dev/null || true; done   # a history to show
 # Only on the hidden screen: elsewhere it would replace what the user has copied.

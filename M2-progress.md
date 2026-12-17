@@ -17,17 +17,17 @@ Three threads: the window draws, the player does everything else, mpv runs by it
 | Processor while paused | 1.2 % | 1.5 % | near zero |
 | Processor on the start screen | under 1 % | | near zero |
 
-A tour clicks through 59 steps (buttons, seek bar, all menus, chapters, queue, typing and pasting a name, saving and copying a picture, glass over a dark and a bright scene, full screen, small window, all settings) and checks each. Checked besides: hard kill, ending by signal and by command, the request to keep the screen on is made and withdrawn. Found and fixed on the way: controls vanished under a resting pointer so that the next click paused the film, `q` on the start screen closed the program instead of being typed, pasted nonsense ended the running film, keys were dead or went to the wrong place after leaving a text field, "forget everything" remembered the open film again, and two parts of the program creating the database at the first start got in each other's way. **Until 2026-12-18 the glass showed a frozen picture**: Slint keeps rounded areas until a property changes. It follows the film now; the figures for glass above are new.
+A tour clicks through 78 steps (buttons, seek bar, all menus, chapters, queue, typing and pasting a name, saving and copying a picture, glass over a dark and a bright scene, full screen, small window, all settings) and checks each. Checked besides: hard kill, ending by signal and by command, the request to keep the screen on is made and withdrawn. Found and fixed on the way: controls vanished under a resting pointer so that the next click paused the film, `q` on the start screen closed the program instead of being typed, pasted nonsense ended the running film, keys were dead or went to the wrong place after leaving a text field, "forget everything" remembered the open film again, and two parts of the program creating the database at the first start got in each other's way. **Until 2026-12-18 the glass showed a frozen picture**: Slint keeps rounded areas until a property changes. It follows the film now; the figures for glass above are new.
 
 **All of this used made-up clicks and keys on an invisible screen.** Not tried yet: a real keyboard and mouse, the file dialog, and whether the owner's desktop really keeps the screen on. The window builds for Windows but has not run there.
 
 **Works:** film, start screen with the last films and their pictures, play and seek, volume and output, sound tracks and dubs, level of the original under the dub, subtitles with delay and size, speed, queue with shuffle, repeat and dragging, full screen, saving and copying a picture, a list of chapters, picture facts, messages and short answers to keys.
 
-**Differs from the mockups on purpose:** transcript, assistant and TV have no buttons until they exist (M3, M5, M6). Previous and next appear when there is a queue. Without a dub there is no dub button.
+**Differs from the mockups on purpose:** assistant and TV have no buttons until they exist (M5, M6). Previous and next appear when there is a queue.
 
 **Settings page:** eight sections, search, and every change saved at once. It changes single lines of `config.toml`; comments and everything else stay, and a file with a mistake is never overwritten. A mistake there no longer keeps the window from opening. Changes reach the running film. Every shortcut can be changed; a key that had another use says so. The sliders and sizes in the film's own menus are the same settings.
 
-It differs from mockup 7: only settings that do something are there. Voice for every speaker, the film's own subtitles, waiting for the dub, the choice of the Claude profile and voice samples come with M3; assistant, appearance and backup with M5 and M6.
+It differs from mockup 7: only settings that do something are there. Voices, waiting and the Claude profile have come with M3 ([M3-progress.md](M3-progress.md)); a voice for every speaker and the film's own subtitles are still to come, assistant, appearance and backup with M5 and M6.
 
 **Dropping files** works on Wayland with code of our own, because neither Slint nor winit reports it there. KDE tells only the first listener of a program, and that was Slint's clipboard, so a small change in a copy of that library lets ours register first (`vendor/README.md`). Tested with real drags by a simulated mouse on the invisible screen: a film, subtitles onto a running film, a film together with its subtitles, two films, a name as text, and something unusable. Only KDE was tried. Windows and X11 use winit's own reports, **not tried yet**.
 
@@ -43,7 +43,7 @@ mpv is reached in two ways behind one interface: as a separate program with its 
 
 | Requirement | State |
 | --- | --- |
-| FR-FUT-004 control interface | 45 commands, one state, versioned |
+| FR-FUT-004 control interface | 48 commands, one state, versioned |
 | FR-PLAY-001, 012 controls and speed | Done, except the seek bar and menus of the window |
 | FR-PLAY-003 Dub, Mixed, Original | Done |
 | FR-PLAY-010, 011 | Plays anything without AI, models or a dub. A prepared dub plays until it is switched off for that film (a decision, now in the requirements). Subtitles stay off while a dub plays, until asked for |
@@ -72,7 +72,7 @@ mpv is reached in two ways behind one interface: as a separate program with its 
 
 ## Tests
 
-138 automated tests, 45 of them whole-player scenarios against real mpv; repeated runs of about a thousand scenarios had no failure. Two tools measure the real sound:
+167 automated tests, 53 of them whole-player scenarios against real mpv; repeated runs of about a thousand scenarios had no failure. Two tools measure the real sound:
 
 - `tools/sync-check.sh`: dub +7 to +9 ms from the film, also after seek and pause.
 - `tools/play-through.sh`: the whole 10 minute film through `anuvox play`: 129 of 130 dubbed lines found in the recording, +7 to +11 ms from the film, no drift. The same as M1 measured with the code this replaced.
