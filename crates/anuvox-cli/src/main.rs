@@ -335,7 +335,7 @@ async fn prepare_file(dirs: &Dirs, config: &Config, file: &Path, target: Lang, s
     }
     if mux {
         let mixer = Mixer::new(dub.clips(cache.clips())?.iter().map(|(at, a)| Clip::new(*at, a)).collect(), config.dub.duck_level);
-        media.write_dubbed(&copy, target, mixer)?;
+        media.write_dubbed(&copy, target, mixer, &false.into())?;
         println!("{}", copy.display());
     }
     Ok(())

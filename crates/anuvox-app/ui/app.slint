@@ -219,12 +219,13 @@ export component App inherits Window {
             blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
             most: parent.menu-bottom - 12px; x: max(12px, island.x); y: parent.menu-bottom - self.height;
             Options { rows: Player.languages; chosen(id) => { root.menu = ""; Player.choose-language(id); } }
-            if Player.making || Player.can-dub: Gap { }
+            if Player.making || Player.can-dub || Player.whole-dub: Gap { }
             if Player.making: HorizontalLayout { padding-left: 24px; padding-right: 24px; padding-top: 4px; padding-bottom: 8px; spacing: 14px;
                 VerticalLayout { alignment: center; Wave { size: 18px; alive: Player.problem == ""; tint: Player.problem == "" ? Theme.accent : Theme.text2; } }
                 Text { text: Player.making-text; color: Theme.text; font-family: Theme.font; font-size: Theme.small; wrap: word-wrap; horizontal-stretch: 1; } }
             VerticalLayout { padding-left: 10px; padding-right: 10px; spacing: 2px;
-                if Player.can-dub && !(Player.making && Player.making-here && Player.making-whole): Option { name: "Prepare the whole film"; note: "To watch later without waiting"; icon: "M12 4 v10.5 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 h14"; chosen => { Player.prepare-dub(); } }
+                if Player.can-dub && !Player.whole-dub && !(Player.making && Player.making-here && Player.making-whole): Option { name: "Prepare the whole film"; note: "To watch later without waiting"; icon: "M12 4 v10.5 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 h14"; chosen => { Player.prepare-dub(); } }
+                if Player.whole-dub: Option { name: "Save a copy with this dub"; note: "For other players, beside the film"; icon: "M12 4 v10.5 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 h14"; chosen => { root.menu = ""; Player.save-copy(); } }
                 if Player.making: Option { name: "Stop"; icon: Icons.close; chosen => { Player.act("stop_dub"); } }
             }
         }

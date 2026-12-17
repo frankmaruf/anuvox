@@ -34,6 +34,8 @@ export global Player {
     in property <string> problem;
     // The film stands still until the next words are ready.
     in property <bool> waiting-for-dub;
+    // The dub that is heard covers the whole film.
+    in property <bool> whole-dub;
     in property <[Choice]> languages;
     in property <string> voice;
     in property <float> volume;
@@ -71,6 +73,7 @@ export global Player {
     callback dub() -> bool;
     callback choose-language(int);
     callback prepare-dub();
+    callback save-copy();
     callback choose-subtitle(int);
     callback choose-output(int);
     callback choose-chapter(int);

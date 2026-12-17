@@ -3,7 +3,9 @@
 # real data, and leaves a picture of each screen. Fails when a button does not do its work.
 # usage: window-tour.sh <out folder> <film>...
 set -eu
-OUT=$(realpath "$1"); shift; mkdir -p "$OUT"; SINK=anuvox_window_tour; W=$(mktemp -d)
+OUT=$(realpath "$1"); shift; mkdir -p "$OUT"; SINK=anuvox_window_tour; W=$(mktemp -d); mkdir "$W/films"
+# Copies, because the tour also saves a dubbed film beside the original.
+for f in "$@"; do cp -L "$f" "$W/films/"; set -- "$@" "$W/films/$(basename "$f")"; shift; done
 cd "$(dirname "$0")/.."; cargo build -q --release -p anuvox-app
 BIN=$(cargo metadata --format-version 1 --no-deps | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')/release/anuvox-app
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}/anuvox; mkdir -p "$W/data/anuvox"; cp -r "$DATA/anuvox.db" "$DATA/clips" "$W/data/anuvox/"

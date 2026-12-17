@@ -11,6 +11,7 @@ use std::{
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
 
 /// Makes every stream start at the media's time zero, also when a stream starts late.
@@ -92,7 +93,9 @@ impl Media {
 
     /// Writes a copy with the mixed dub as an additional audio track. Every existing track
     /// is copied without re-encoding, and the original file is only ever read.
-    pub fn write_dubbed(&self, out: &Path, lang: Lang, mut mixer: Mixer) -> Result<()> {
+    ///
+    /// `stop` ends it early; nothing is left behind then.
+    pub fn write_dubbed(&self, out: &Path, lang: Lang, mut mixer: Mixer, stop: &AtomicBool) -> Result<()> {
         if out.exists() && out.canonicalize()? == self.path {
             bail!("refusing to overwrite the original file");
         }
@@ -123,7 +126,11 @@ impl Media {
         enc.args([format!("-disposition:a:{n}"), "0".into()]);
         let mut encoder = enc.args(["-f", "matroska"]).arg(tmp.path()).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(errors.try_clone()?).spawn()?;
 
-        let piped = pump(decoder.stdout.take().context("no decoder output")?, encoder.stdin.take().context("no encoder input")?, &mut mixer);
+        let piped = pump(decoder.stdout.take().context("no decoder output")?, encoder.stdin.take().context("no encoder input")?, &mut mixer, stop);
+        if stop.load(Relaxed) {
+            decoder.kill().ok();
+            encoder.kill().ok();
+        }
         let (d, e) = (decoder.wait()?, encoder.wait()?);
         if piped.is_err() || !d.success() || !e.success() {
             let (mut f, mut text) = (errors, String::new());
@@ -137,11 +144,14 @@ impl Media {
 }
 
 /// Streams the original through the mixer, then pads with silence until the last clip ends.
-fn pump(mut from: impl Read, mut to: impl Write, mixer: &mut Mixer) -> std::io::Result<()> {
+fn pump(mut from: impl Read, mut to: impl Write, mixer: &mut Mixer, stop: &AtomicBool) -> std::io::Result<()> {
     const FRAMES: usize = 4096;
     let mut bytes = vec![0u8; FRAMES * 8];
     let mut block = vec![0f32; FRAMES * 2];
     loop {
+        if stop.load(Relaxed) {
+            return Err(std::io::Error::other("stopped"));
+        }
         let mut got = 0;
         while got < bytes.len() {
             match from.read(&mut bytes[got..])? {
@@ -216,7 +226,7 @@ mod tests {
         assert_eq!((stretch(5.0, 6.0), stretch(0.0, 1.0)), (None, None), "silence where the track has nothing");
 
         let out = media.dubbed_path();
-        media.write_dubbed(&out, crate::lang::target("en").unwrap(), Mixer::new(vec![], 0.15)).unwrap();
+        media.write_dubbed(&out, crate::lang::target("en").unwrap(), Mixer::new(vec![], 0.15), &AtomicBool::new(false)).unwrap();
         let (original, added) = (first_sound(&out, 0), first_sound(&out, 1));
         assert!((original - added).abs() < 0.02 && (original - 1.5).abs() < 0.02, "original {original}, added {added}");
     }
@@ -227,7 +237,7 @@ mod tests {
         let run = |clip_at: f64| {
             let mut m = Mixer::new(vec![Clip::new(clip_at, &Audio { rate: RATE, samples: vec![0.5; 480] })], 0.2);
             let mut out = Vec::new();
-            pump(&original[..], &mut out, &mut m).unwrap();
+            pump(&original[..], &mut out, &mut m, &AtomicBool::new(false)).unwrap();
             out.len() / 8
         };
         assert_eq!(run(0.1), 10_000);

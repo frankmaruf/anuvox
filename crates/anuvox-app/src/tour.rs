@@ -270,6 +270,10 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             app.set_menu("dub".into());
         }), Box::new(|app| app.global::<Player>().get_making_text().contains("the whole film"))),
         ("dub-finished", 25000, Box::new(|app| app.set_menu("".into())), Box::new(move |_| state().making.is_none() && state().partial_dubs.is_empty() && state().dubs.iter().any(|d| d == "en"))),
+        ("copy-saved", 6000, Box::new(|app| app.global::<Player>().invoke_save_copy()), Box::new(|app| {
+            let said = app.global::<Player>().get_notice();
+            said.strip_prefix("Saved ").is_some_and(|p| p.ends_with(".anuvox.mkv") && std::path::Path::new(p).exists())
+        })),
         ("dub-off", 500, Box::new(|app| {
             point(app, 640.0, 300.0);
             app.window().dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });

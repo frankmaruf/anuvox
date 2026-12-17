@@ -3,6 +3,7 @@
 use crate::{
     App, Choice, Film, Keys, Player, Queued, Recent, Script, Stretch, awake,
     check::Check,
+    copy,
     drop::{self, Drag},
     keys,
     page::Page,
@@ -190,6 +191,7 @@ fn take_in(app: &App, s: State) {
     p.set_voice(voice.map(|l| view::own_name(&l)).unwrap_or_default().into());
     let part = |t: f64| (t / s.duration.max(1.0)) as f32;
     fill(&p.get_ready(), s.dub_ready.iter().map(|(a, b)| Stretch { from: part(*a), to: part(*b) }).collect(), |m| p.set_ready(m));
+    p.set_whole_dub(matches!(&s.sound, Sound::Dub(l) if !s.partial_dubs.contains(l) && s.dubs.contains(l)) && !is_address(source));
     p.set_waiting_for_dub(s.waiting_for_dub);
     p.set_making(s.making.is_some());
     p.set_making_here(s.making.as_ref().is_some_and(|m| m.here));
@@ -345,6 +347,14 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
     p.on_prepare_dub(move || match view::to_prepare(&state(), &settings.config().player.dub_language) {
         Some(to) => send(Command::PrepareDub { to }),
         None => weak.upgrade().into_iter().for_each(|app| tell(&app, "Choose a language first")),
+    });
+    let (weak, places) = (app.as_weak(), dirs.clone());
+    p.on_save_copy(move || {
+        let s = state();
+        let (Sound::Dub(language), Some(film)) = (&s.sound, s.queue.iter().find(|e| Some(e.id) == s.current)) else { return };
+        let weak = weak.clone();
+        let say = move |text: String| drop(weak.upgrade_in_event_loop(move |app| tell(&app, &text)));
+        copy::start(&places, PathBuf::from(&film.source), language.clone(), say);
     });
     let g = app.global::<Script>();
     let weak = app.as_weak();

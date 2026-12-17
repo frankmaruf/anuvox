@@ -7,6 +7,7 @@
 mod awake;
 mod check;
 mod clipboard;
+mod copy;
 mod drop;
 mod keys;
 mod page;
@@ -140,6 +141,7 @@ fn main() -> Result<()> {
     #[cfg(target_os = "linux")]
     drop::end();
     page.write_waiting(); // a slider moved just before the end
+    copy::end();
     send.send(Command::Quit).ok(); // fails when the player has already ended
     drop((app, send));
     let played = player.join().map_err(|_| anyhow::anyhow!("the player crashed"))?;

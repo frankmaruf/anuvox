@@ -379,7 +379,7 @@ mod tests {
         let clips = dub.clips(s.cache.clips()).unwrap().iter().map(|(at, a)| crate::mix::Clip::new(*at, a)).collect();
         let out = s.media.dubbed_path();
         let bn = lang::target("bn").unwrap();
-        s.media.write_dubbed(&out, bn, crate::mix::Mixer::new(clips, 0.15)).unwrap();
+        s.media.write_dubbed(&out, bn, crate::mix::Mixer::new(clips, 0.15), &false.into()).unwrap();
         assert_eq!(std::fs::read(&s.media.path).unwrap(), before);
         let copy = Media::open(&out).unwrap();
         assert_eq!(copy.audio_tracks, 2);
@@ -387,6 +387,10 @@ mod tests {
         let tags =
             media::run(Command::new("ffprobe").args(["-v", "error", "-select_streams", "a:1", "-show_entries", "stream_tags=language,title", "-of", "csv=p=0"]).arg(&out)).unwrap();
         assert_eq!(String::from_utf8(tags).unwrap().trim(), "ben,Bengali (Anuvox dub)");
-        assert!(s.media.write_dubbed(&s.media.path, bn, crate::mix::Mixer::new(vec![], 0.15)).is_err());
+        assert!(s.media.write_dubbed(&s.media.path, bn, crate::mix::Mixer::new(vec![], 0.15), &false.into()).is_err());
+        let late = s._dir.path().join("stopped.mkv");
+        assert!(s.media.write_dubbed(&late, bn, crate::mix::Mixer::new(vec![], 0.15), &true.into()).is_err());
+        let left: Vec<_> = std::fs::read_dir(s._dir.path()).unwrap().flatten().map(|f| f.file_name()).filter(|n| n.to_string_lossy().starts_with(".anuvox")).collect();
+        assert!(!late.exists() && left.is_empty(), "nothing is left of a stopped copy: {left:?}");
     }
 }
