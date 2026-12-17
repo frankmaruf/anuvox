@@ -68,6 +68,10 @@ pub struct Controller {
     settled: bool,
     voice: Option<Voice>,
     dubbing: making::Dubbing,
+    /// The subtitle track that went away for the dub.
+    put_away: Option<i64>,
+    /// The subtitle track the player itself has just asked mpv for.
+    own_subtitle: Option<i64>,
     /// Asked for before opening, for the next item only: a sound, or a dub by its number.
     wanted_sound: Option<Sound>,
     wanted_dub: Option<i64>,
@@ -144,6 +148,8 @@ impl Controller {
             settled: false,
             voice: None,
             dubbing: making::Dubbing::default(),
+            put_away: None,
+            own_subtitle: None,
             wanted_sound: None,
             wanted_dub: None,
             original_level: 1.0,
@@ -356,7 +362,12 @@ impl Controller {
                 self.add_file(Added { subtitle: false, file }, "select")?;
                 self.choose_sound(Sound::Original)?;
             }
-            C::Subtitle { track } => self.mpv.set("sid", track_value(track))?,
+            C::Subtitle { track } => {
+                self.mpv.set("sid", track_value(track))?;
+                // Also when it is on already: from now on it is the user's choice.
+                self.item.iter_mut().for_each(|i| i.subtitle = Some(track));
+                self.put_away = None;
+            }
             C::NextSubtitle => self.mpv.command(&["cycle", "sub"])?,
             C::AddSubtitle { file } => self.add_file(Added { subtitle: true, file }, "select")?,
             C::AudioDelay { to } => self.mpv.set("audio-delay", json!(to + self.output.delay))?,
@@ -500,6 +511,7 @@ impl Controller {
 
     fn choose_sound(&mut self, to: Sound) -> Result<()> {
         self.use_sound(to.clone())?;
+        self.read_or_hear(matches!(to, Sound::Dub(_)))?;
         if let Some(i) = &mut self.item {
             i.sound = Some(match to {
                 Sound::Original => "original".into(),
@@ -507,6 +519,23 @@ impl Controller {
             });
         }
         Ok(())
+    }
+
+    /// A dub replaces reading. Subtitles that came by themselves go with it and come back with
+    /// the original; those the user has chosen stay.
+    fn read_or_hear(&mut self, hear: bool) -> Result<()> {
+        let now = self.state.selected(TrackKind::Subtitle);
+        let chosen = self.item.as_ref().is_none_or(|i| i.subtitle.is_some());
+        let to = if hear && !chosen && now != 0 {
+            self.put_away = Some(now);
+            0
+        } else if let Some(before) = self.put_away.take_if(|_| !hear) {
+            before
+        } else {
+            return Ok(());
+        };
+        self.own_subtitle = Some(to);
+        self.mpv.set("sid", track_value(to))
     }
 
     /// Adds a file to the open item, and to what is remembered about it.
@@ -553,7 +582,9 @@ impl Controller {
             let at = wanted.or_else(|| dubs.iter().position(|d| d.dub.target == *lang));
             let dub = match at.and_then(|at| dubs.into_iter().nth(at)) {
                 Some(d) => Arc::new(d.dub),
-                None if self.can_dub() => Arc::new(Dub { source: String::new(), target: lang.clone(), made_with: String::new(), gain: 1.0, lines: vec![], ready: Some(vec![]) }),
+                None if self.can_dub() => {
+                    Arc::new(Dub { source: String::new(), target: lang.clone(), made_with: String::new(), gain: 1.0, lines: vec![], ready: Some(vec![]), track: 0 })
+                }
                 None => bail!("there is no dub in '{lang}' yet"),
             };
             // One with gaps grows while it is heard, if that is possible here.
@@ -641,6 +672,7 @@ impl Controller {
         self.early.clear();
         self.voice = None;
         self.leave_dub();
+        (self.put_away, self.own_subtitle) = (None, None);
         self.set_original(1.0);
         let s = &mut self.state;
         (s.tracks, s.chapters, s.chapter, s.dubs, s.sound) = (vec![], vec![], None, vec![], Sound::Original);
@@ -852,6 +884,10 @@ impl Controller {
                 }
                 self.failures = 0;
                 if !self.settled {
+                    // What mpv has chosen so far is no choice of the user, also when the news of
+                    // it comes later.
+                    let tracks = self.mpv.get("track-list")?;
+                    self.property("track-list", &tracks)?;
                     self.settled = true;
                     self.library_note()?;
                 }
@@ -993,7 +1029,8 @@ impl Controller {
                     if before.0 != after.0 {
                         i.audio = Some(after.0);
                     }
-                    if before.1 != after.1 {
+                    // What the player does by itself is no choice of the user.
+                    if before.1 != after.1 && self.own_subtitle.take() != Some(after.1) {
                         i.subtitle = Some(after.1);
                     }
                 }

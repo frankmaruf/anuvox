@@ -25,6 +25,8 @@ pub struct Media {
     /// Zero when the file does not say.
     pub seconds: f64,
     pub audio_tracks: usize,
+    /// The audio track that is listened to, counted from zero.
+    pub track: usize,
     subtitle_codecs: Vec<String>,
 }
 
@@ -70,17 +72,23 @@ impl Media {
         let of = |kind: &str| streams.iter().filter(|s| s["codec_type"] == kind).map(|s| s["codec_name"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>();
         let seconds = j["format"]["duration"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0.0);
         let audio_tracks = of("audio").len();
-        Ok(Media { id: identity(&path)?, seconds, audio_tracks, subtitle_codecs: of("subtitle"), path })
+        Ok(Media { id: identity(&path)?, seconds, audio_tracks, track: 0, subtitle_codecs: of("subtitle"), path })
     }
 
-    /// A stretch of the first audio track as 16 kHz mono, on the media's own clock. Always as
+    /// Listens to another audio track, if there is one with this number.
+    pub fn with_track(mut self, track: usize) -> Media {
+        self.track = if track < self.audio_tracks { track } else { 0 };
+        self
+    }
+
+    /// A stretch of the audio track as 16 kHz mono, on the media's own clock. Always as
     /// long as asked for, with silence where the track has nothing.
     pub fn extract_speech(&self, start: f64, end: f64, out: &Path) -> Result<()> {
         let seconds = format!("{:.3}", end - start);
         run(Command::new("ffmpeg")
             .args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-t", &seconds, "-i", "anullsrc=r=16000:cl=mono", "-ss", &format!("{start:.3}"), "-t", &seconds, "-i"])
             .arg(input(&self.path))
-            .args(["-filter_complex", &format!("[1:a:0]{FROM_ZERO},aresample=16000,aformat=channel_layouts=mono[s];[0][s]amix=duration=first:normalize=0[o]")])
+            .args(["-filter_complex", &format!("[1:a:{}]{FROM_ZERO},aresample=16000,aformat=channel_layouts=mono[s];[0][s]amix=duration=first:normalize=0[o]", self.track)])
             .args(["-map", "[o]", "-c:a", "pcm_s16le"])
             .arg(out))?;
         Ok(())
@@ -106,7 +114,7 @@ impl Media {
         let mut decoder = Command::new("ffmpeg")
             .args(["-nostdin", "-v", "error", "-i"])
             .arg(input(&self.path))
-            .args(["-map", "0:a:0", "-af", FROM_ZERO, "-ac", "2", "-ar", &RATE.to_string(), "-f", "f32le", "pipe:1"])
+            .args(["-map", &format!("0:a:{}", self.track), "-af", FROM_ZERO, "-ac", "2", "-ar", &RATE.to_string(), "-f", "f32le", "pipe:1"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(errors.try_clone()?)

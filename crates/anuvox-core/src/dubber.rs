@@ -13,6 +13,8 @@ pub struct Wish {
     pub film: PathBuf,
     /// Identity of the film's content.
     pub key: String,
+    /// Its audio track to listen to, counted from zero.
+    pub track: usize,
     /// Language code.
     pub target: String,
     /// Raised to try again at once, instead of when the time has come.
@@ -23,7 +25,7 @@ pub struct Wish {
 impl Wish {
     /// Whether this is the same work, if perhaps at another place of the film.
     pub fn same(&self, other: &Wish) -> bool {
-        (&self.key, &self.target, self.again) == (&other.key, &other.target, other.again)
+        (&self.key, self.track, &self.target, self.again) == (&other.key, other.track, &other.target, other.again)
     }
 }
 

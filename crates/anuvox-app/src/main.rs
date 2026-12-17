@@ -24,7 +24,12 @@ use anuvox_core::{
     config::{Config, Dirs},
     library::Library,
 };
-use anuvox_player::{control::Command, controller::Controller, inside::MpvInside, transport::Transport};
+use anuvox_player::{
+    control::{Command, Sound},
+    controller::Controller,
+    inside::MpvInside,
+    transport::Transport,
+};
 use anuvox_studio::Studio;
 use anyhow::{Context, Result};
 use clap::Parser;
@@ -56,6 +61,9 @@ struct Args {
     /// Pauses after two seconds, to see that a resting window costs nothing.
     #[arg(long, hide = true, requires = "check")]
     check_paused: bool,
+    /// Dubs into this language meanwhile, to see that the work does not disturb the film.
+    #[arg(long, hide = true, requires = "check", value_name = "LANGUAGE")]
+    check_dub: Option<String>,
     /// Clicks through every screen and saves pictures into this folder.
     #[arg(long, hide = true)]
     tour: Option<PathBuf>,
@@ -131,6 +139,10 @@ fn main() -> Result<()> {
     if args.check_paused {
         let send = send.clone();
         slint::Timer::single_shot(Duration::from_secs(2), move || drop(send.send(Command::Pause)));
+    }
+    if let Some(language) = args.check_dub {
+        let send = send.clone();
+        slint::Timer::single_shot(Duration::from_secs(1), move || drop(send.send(Command::Sound { to: Sound::Dub(language) })));
     }
     if let Some(folder) = args.tour {
         tour::start(&app, folder, args.items, send.clone(), window::state);

@@ -71,6 +71,7 @@ scenarios! {
     waits_for_a_dub_and_goes_on_with_it
     never_stands_still_without_need
     a_dub_goes_with_its_film
+    subtitles_that_came_by_themselves_go_with_the_original
 }
 
 struct Place {
@@ -132,7 +133,7 @@ impl Place {
             rate: 1.0,
         };
         let lines = starts.iter().enumerate().map(line).collect();
-        Dub { source: "ja".into(), target: language.into(), made_with: "test".into(), gain: 1.0, lines, ready }
+        Dub { source: "ja".into(), target: language.into(), made_with: "test".into(), gain: 1.0, lines, ready, track: 0 }
     }
 }
 
@@ -547,6 +548,35 @@ fn a_dub_replaces_reading(connect: Connect) {
     open(&mut c, &[&film]);
     run(&mut c, 0.2);
     assert_eq!(shown(&c), 1, "and then remembered");
+}
+
+fn subtitles_that_came_by_themselves_go_with_the_original(connect: Connect) {
+    let p = Place::new(connect);
+    let film = p.film("film.mkv", 40.0, &["jpn"]);
+    std::fs::write(p.path("film.en.srt"), "1\n00:00:01,000 --> 00:00:30,000\nhello\n").unwrap();
+    let mut c = p.player();
+    open(&mut c, &[&film]);
+    let shown = |n| move |s: &State| s.selected(TrackKind::Subtitle) == n;
+    until(&mut c, 2.0, "subtitles", shown(1));
+    p.dub(&film, "bn", &[2.0]);
+    let dub = || C::Sound { to: Sound::Dub("bn".into()) };
+    for _ in 0..2 {
+        c.apply(dub());
+        until(&mut c, 2.0, "no reading with a dub", shown(0));
+        c.apply(C::Sound { to: Sound::Original });
+        until(&mut c, 2.0, "back with the original", shown(1));
+    }
+    run(&mut c, 0.2);
+    close(c);
+    let key = media::identity(Path::new(&film)).unwrap();
+    assert_eq!(Library::open(&p.database()).unwrap().item(&key).unwrap().unwrap().subtitle, None, "nothing of that was the user's choice");
+    let mut c = p.player();
+    open(&mut c, &[&film]);
+    c.apply(C::Subtitle { track: 1 });
+    until(&mut c, 2.0, "chosen by hand", shown(1));
+    c.apply(dub());
+    run(&mut c, 0.3);
+    assert!(shown(1)(c.state()), "what the user has chosen stays");
 }
 
 fn usual_keys_work(connect: Connect) {

@@ -159,11 +159,14 @@ async fn other_engines(dirs: &Dirs, target: &str) {
 async fn make(dirs: &Dirs, wish: &Wish, want: watch::Receiver<Want>, tell: &Sender<News>) -> Result<()> {
     let config = Config::load(dirs)?;
     let target = lang::target(&wish.target)?;
-    let film = wish.film.clone();
-    let media = tokio::task::spawn_blocking(move || Media::open(&film)).await??;
+    let (film, track) = (wish.film.clone(), wish.track);
+    let media = tokio::task::spawn_blocking(move || Media::open(&film)).await??.with_track(track);
     let cache = Cache::open(&dirs.data.join("anuvox.db"), &dirs.data.join("clips"))?;
-    let (asr, tts) = (engines::recognizer(dirs, &config)?, engines::voice(dirs, &config, target)?);
-    let mut translator = Claude::new(dirs, &config, target)?;
+    // A program that is not there will not come by itself. When the settings name another one,
+    // the work begins anew anyway.
+    let hopeless = |e: anyhow::Error| Hopeless(format!("{e:#}"));
+    let (asr, tts) = (engines::recognizer(dirs, &config).map_err(hopeless)?, engines::voice(dirs, &config, target).map_err(hopeless)?);
+    let mut translator = Claude::new(dirs, &config, target).map_err(hopeless)?;
     let opts = Options { target, source: None, max_rate: config.dub.max_rate };
     let parts = Engines { asr: &asr, translator: &mut translator, tts: tts.as_ref() };
     let (key, tell_one) = (wish.key.clone(), tell.clone());

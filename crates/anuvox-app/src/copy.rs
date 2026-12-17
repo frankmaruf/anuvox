@@ -56,10 +56,11 @@ pub fn end() {
 }
 
 fn write(dirs: &Dirs, film: &Path, language: &str, stop: &AtomicBool) -> Result<PathBuf> {
-    let media = Media::open(film)?;
+    let mut media = Media::open(film)?;
     let cache = Cache::open(&dirs.data.join("anuvox.db"), &dirs.data.join("clips"))?;
     let dub = cache.dubs(&media.id)?.into_iter().map(|d| d.dub).find(|d| d.target == language && d.ready.is_none()).context("this film has no whole dub")?;
     let clips = dub.clips(cache.clips())?.iter().map(|(at, a)| Clip::new(*at, a)).collect();
+    media = media.with_track(dub.track);
     let first = media.dubbed_path();
     let out = free(&first).context("no free name")?;
     let level = Config::load(dirs).unwrap_or_default().dub.duck_level;

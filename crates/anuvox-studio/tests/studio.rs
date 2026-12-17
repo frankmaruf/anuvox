@@ -48,7 +48,7 @@ impl Place {
         std::fs::read_to_string(self.dir.path().join("stand-ins").join(profile).join("log")).map_or(0, |t| t.lines().count())
     }
     fn wish(&self, want: Want) -> Wish {
-        Wish { film: self.film.clone(), key: media::identity(&self.film).unwrap(), target: "bn".into(), again: 0, want }
+        Wish { film: self.film.clone(), key: media::identity(&self.film).unwrap(), target: "bn".into(), track: 0, again: 0, want }
     }
     /// Programs that belong to this place and still run. Every stand-in has its folder somewhere
     /// on its command line or works in one of its files.

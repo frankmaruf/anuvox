@@ -18,7 +18,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::{Mutex, Notify, mpsc, watch};
 
@@ -33,6 +33,7 @@ const NUMBERS: u32 = 1000;
 const AHEAD: f64 = 300.0;
 const LINES_PER_BATCH: usize = 40;
 const WINDOWS_PER_RUN: usize = 48;
+const NOTE_EVERY: Duration = Duration::from_secs(5);
 /// Below this a clip is silence: voice engines sometimes fail on one-letter lines.
 const SILENT_DB: f64 = -40.0;
 /// From this on the recognizer is believed when it names the language.
@@ -133,7 +134,7 @@ impl<'a> Ear<'a> {
 
     /// The name under which something about this film is kept.
     fn note(&self, what: &str) -> String {
-        format!("{what} {} {} {VERSION}", self.media.id, self.asr.id())
+        format!("{what} {}{} {} {VERSION}", self.media.id, self.other_track(), self.asr.id())
     }
 
     pub fn count(&self) -> usize {
@@ -146,8 +147,13 @@ impl<'a> Ear<'a> {
         self.language.borrow().clone()
     }
 
+    /// Nothing for the first track, which most films are dubbed from.
+    fn other_track(&self) -> String {
+        if self.media.track == 0 { String::new() } else { format!("/{}", self.media.track + 1) }
+    }
+
     fn transcript_key(&self, k: usize) -> String {
-        key(&[&self.media.id, &self.asr.id(), VERSION, self.source.unwrap_or("auto"), &k.to_string()])
+        key(&[&format!("{}{}", self.media.id, self.other_track()), &self.asr.id(), VERSION, self.source.unwrap_or("auto"), &k.to_string()])
     }
 
     async fn extract(&self, start: f64, end: f64, to: &Path) -> Result<()> {
@@ -283,6 +289,8 @@ struct Work<'a> {
     /// Loudness of film and voice, while it still decides something.
     levels: RefCell<(Vec<f64>, Vec<f64>)>,
     level_fixed: Cell<bool>,
+    /// When the dub was last written down.
+    noted: Cell<Option<Instant>>,
     tell: RefCell<Tell<'a>>,
 }
 
@@ -293,7 +301,10 @@ pub async fn make(media: &Media, cache: &Cache, engines: Engines<'_>, opts: &Opt
     let Engines { asr, translator, tts } = engines;
     let ear = Ear::new(media, cache, asr, opts.source.as_deref())?;
     let engine = translator.id();
-    let made_with = format!("{engine} + {}", tts.id());
+    let mut made_with = format!("{engine} + {}", tts.id());
+    if media.track > 0 {
+        made_with += &format!(" + track {}", media.track + 1);
+    }
     let mut known = cache.dubs(&media.id)?.into_iter().map(|d| d.dub).find(|d| {
         let same = d.target == opts.target.code && d.made_with == made_with;
         same && opts.source.as_ref().is_none_or(|s| *s == d.source)
@@ -313,7 +324,7 @@ pub async fn make(media: &Media, cache: &Cache, engines: Engines<'_>, opts: &Opt
             Some(_) => {}
         }
     }
-    let dub = known.unwrap_or_else(|| Dub { source: String::new(), target: opts.target.code.into(), made_with, gain: 1.0, lines: vec![], ready: Some(vec![]) });
+    let dub = known.unwrap_or_else(|| Dub { source: String::new(), target: opts.target.code.into(), made_with, gain: 1.0, lines: vec![], ready: Some(vec![]), track: media.track });
     translator.learn(cache.recall(&format!("terms {} {}", media.id, opts.target.code))?.unwrap_or_default());
     translator.warm_up();
     let work = Work {
@@ -333,6 +344,7 @@ pub async fn make(media: &Media, cache: &Cache, engines: Engines<'_>, opts: &Opt
         lines: RefCell::new(dub.lines.iter().map(|l| (l.line.id, l.clone())).collect()),
         dub: RefCell::new(dub),
         levels: RefCell::default(),
+        noted: Cell::default(),
         tell: RefCell::new(tell),
     };
     loop {
@@ -637,6 +649,10 @@ impl Work<'_> {
             while let Some(id) = spoken.recv().await {
                 by_name[&self.clip_name(&texts[&id].text)].iter().try_for_each(|id| settle(*id))?;
                 self.show(Step::Speaking);
+                // Whoever closes the film in its first minute finds these lines again.
+                if self.noted.get().is_none_or(|t| t.elapsed() > NOTE_EVERY) {
+                    self.note()?;
+                }
             }
             anyhow::Ok(())
         };
@@ -740,6 +756,11 @@ impl Work<'_> {
         self.show(Step::Speaking);
         self.begun.borrow_mut().remove(&k);
         self.finished.notify_one();
+        self.note()
+    }
+
+    fn note(&self) -> Result<()> {
+        self.noted.set(Some(Instant::now()));
         if !self.dub.borrow().lines.is_empty() {
             self.cache.save_dub(&self.ear.media.id, &self.dub.borrow())?;
         }
@@ -951,6 +972,8 @@ mod tests {
             })
             .await;
         assert_eq!(first, Some(224.0), "ready until the next line, before that is spoken");
+        let noted = f.cache.dub(&f.media.id, Some("bn")).unwrap().unwrap();
+        assert!(noted.ready_until(205.5).is_some(), "what is there is found again after closing");
         assert!(dub.lines.iter().filter(|l| l.clip.is_some()).all(|l| l.line.end > 205.5), "nothing is spoken that the film has passed");
         assert!(voice.0.lock().unwrap()[0].ends_with(" 11"), "the next line comes first");
         // It stops by itself when it is far enough ahead.
@@ -1027,6 +1050,25 @@ mod tests {
         let ear = Ear::new(&f.media, &f.cache, &other, None).unwrap();
         ear.hear(1).await.unwrap();
         assert_eq!((ear.language().as_deref(), other.guesses.lock().unwrap().len()), (Some("ja"), 1));
+    }
+
+    #[tokio::test]
+    async fn another_sound_track_makes_another_dub() {
+        let mut f = film(100.0, &[10.0, 40.0]);
+        let (mut words, voice) = (Words::default(), Voice::default());
+        f.whole(&mut words, &voice).await.unwrap();
+        let both = f.dir.path().join("two.mkv");
+        let second = film(100.0, &[20.0, 30.0, 50.0]);
+        let args = ["-nostdin", "-v", "error", "-i"];
+        media::run(std::process::Command::new("ffmpeg").args(args).arg(&f.media.path).arg("-i").arg(&second.media.path).args(["-map", "0", "-map", "1", "-c", "copy"]).arg(&both))
+            .unwrap();
+        let film = Media::open(&both).unwrap();
+        assert_eq!((film.audio_tracks, film.clone().with_track(7).track), (2, 0));
+        f.media = film.clone();
+        assert_eq!(f.whole(&mut words, &voice).await.unwrap().lines.len(), 2);
+        f.media = film.with_track(1);
+        let dub = f.whole(&mut words, &voice).await.unwrap();
+        assert_eq!((dub.lines.len(), dub.track, f.cache.dubs(&f.media.id).unwrap().len()), (3, 1, 2));
     }
 
     #[tokio::test]

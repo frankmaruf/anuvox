@@ -17,7 +17,7 @@ fn main() -> anyhow::Result<()> {
     let [film, target, start, seconds] = args.as_slice() else { anyhow::bail!("needs a film, a language, a place and a length") };
     let (start, seconds): (f64, f64) = (start.parse()?, seconds.parse()?);
     let mut studio = Studio::start(&Dirs::system()?)?;
-    let mut wish = Wish { film: film.into(), key: media::identity(film.as_ref())?, target: target.clone(), again: 0, want: Want { position: start, ..Want::default() } };
+    let mut wish = Wish { film: film.into(), key: media::identity(film.as_ref())?, target: target.clone(), track: 0, again: 0, want: Want { position: start, ..Want::default() } };
     let began = Instant::now();
     studio.wish(Some(wish.clone()));
     // The film waits for five seconds in advance, as the player does.

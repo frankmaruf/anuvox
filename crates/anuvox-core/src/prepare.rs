@@ -42,6 +42,13 @@ pub struct Dub {
     /// The stretches of the film it covers so far. Nothing here means: all of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ready: Option<Vec<(f64, f64)>>,
+    /// The audio track it was made from, counted from zero.
+    #[serde(default, skip_serializing_if = "is_first")]
+    pub track: usize,
+}
+
+fn is_first(track: &usize) -> bool {
+    *track == 0
 }
 
 fn unchanged() -> f32 {

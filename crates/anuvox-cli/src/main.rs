@@ -48,6 +48,9 @@ enum Cmd {
         /// Spoken language of the file (detected when not given)
         #[arg(long)]
         from: Option<String>,
+        /// Sound track to dub from, counted from 1
+        #[arg(long, default_value_t = 1)]
+        track: usize,
         /// Also write a copy of the file with the dub as a second audio track
         #[arg(long)]
         mux: bool,
@@ -136,7 +139,13 @@ async fn run(command: Cmd) -> Result<()> {
     let dirs = Dirs::system()?;
     let config = Config::load(&dirs)?;
     match command {
-        Cmd::Prepare { file, to, from, mux, output } => prepare_file(&dirs, &config, &file, lang::target(&to)?, from, mux, output).await,
+        Cmd::Prepare { file, to, from, track, mux, output } => {
+            let media = Media::open(&file)?;
+            if !(1..=media.audio_tracks).contains(&track) {
+                bail!("{} has {} sound tracks", file.display(), media.audio_tracks);
+            }
+            prepare_file(&dirs, &config, media.with_track(track - 1), lang::target(&to)?, from, mux, output).await
+        }
         Cmd::Transcribe { file, from } => {
             let mut progress = Progress::new();
             let (lang, lines) = transcript(&Media::open(&file)?, &open_cache(&dirs)?, &recognizer(&dirs, &config)?, from.as_deref(), &mut |s, d, t| progress.show(s, d, t)).await?;
@@ -302,8 +311,7 @@ impl Progress {
     }
 }
 
-async fn prepare_file(dirs: &Dirs, config: &Config, file: &Path, target: Lang, source: Option<String>, mux: bool, output: Option<PathBuf>) -> Result<()> {
-    let media = Media::open(file)?;
+async fn prepare_file(dirs: &Dirs, config: &Config, media: Media, target: Lang, source: Option<String>, mux: bool, output: Option<PathBuf>) -> Result<()> {
     let copy = output.unwrap_or_else(|| media.dubbed_path());
     if mux && copy.exists() {
         bail!("{} already exists. Choose another name with --output", copy.display());

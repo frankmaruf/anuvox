@@ -3,7 +3,7 @@
 
 use super::Controller;
 use crate::{
-    control::{Making, Mode, Sound, Status},
+    control::{Making, Mode, Sound, Status, TrackKind},
     queue,
 };
 use anuvox_core::{
@@ -98,7 +98,9 @@ impl Controller {
         anuvox_core::lang::target(language)?;
         self.dubbing.again += u32::from(self.state.making.as_ref().is_some_and(|m| m.problem.is_some()));
         let want = Want { position: self.state.position, jumps: 0, whole };
-        let wish = Wish { film: PathBuf::from(&item.source), key: item.key.clone(), target: language.into(), again: self.dubbing.again, want };
+        // mpv counts the tracks of the file itself from one, and those from other files after them.
+        let heard = self.state.tracks.iter().find(|t| t.kind == TrackKind::Audio && t.selected && !t.external).map_or(0, |t| t.id as usize - 1);
+        let wish = Wish { film: PathBuf::from(&item.source), key: item.key.clone(), track: heard, target: language.into(), again: self.dubbing.again, want };
         maker.wish(Some(wish.clone()));
         if let Some(other) = self.dubbing.wish.take_if(|w| w.want.whole && w.key != wish.key) {
             self.dubbing.later = Some((other, std::mem::take(&mut self.dubbing.title)));
