@@ -111,6 +111,9 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         ("escape", 300, special(Key::Escape), menu("")),
         ("saved", 1500, letter("s"), Box::new(move |_| state().notice.is_some_and(|n| n.1.strip_prefix("Saved ").and_then(image_size) == Some((1280, 720))))),
         ("picture-copied", 1500, Box::new(|app| {
+            if std::env::var_os("ANUVOX_COPIED").is_none() {
+                return; // on a real desktop this would replace what the user has copied
+            }
             app.window().dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
             key(app, "c");
             app.window().dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });

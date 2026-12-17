@@ -599,6 +599,8 @@ Design system and approved mockups first (section 10.1). Then the GUI app as a n
 
 ### M3: Dubbing in the app
 
+**Decided 2026-12-18:** started before the owner's week with M2. Nothing in M3 changes the player for films without a dub, so a finding from that week costs work in M2 only.
+
 The Dub button, look-ahead processing while watching (section 3), prepare mode with progress from the GUI, the second-audio-track output (FR-DUB-010), transcript panel, Claude profiles in settings (FR-CC-004, FR-CC-009), keyring storage, the dubbing setup guide.
 
 **Done when:** pressing Dub on an unprepared local file reaches the first dubbed line within the NFR-PERF-001 target (revised after M0 for the default local chain), a 30 minute viewing has no dub gaps at 1.0x speed, seeking forward 10 minutes recovers within target, a prepared film's dub track is selectable in the normal audio track menu, and switching Claude profile in settings takes effect on the next translation batch.
