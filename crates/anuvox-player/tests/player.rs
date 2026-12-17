@@ -5,9 +5,11 @@ use anuvox_core::{
     Line,
     cache::{Cache, key},
     config::{DubConfig, PlayerConfig},
+    dubber::{Dubber, News, Wish},
     engine::Audio,
     library::Library,
     media,
+    pieces::Step,
     prepare::{Dub, DubLine},
     wav,
 };
@@ -66,6 +68,9 @@ scenarios! {
     new_settings_reach_the_running_film
     forgets_also_the_open_film
     takes_subtitles_that_come_with_their_film
+    waits_for_a_dub_and_goes_on_with_it
+    never_stands_still_without_need
+    a_dub_goes_with_its_film
 }
 
 struct Place {
@@ -112,6 +117,9 @@ impl Place {
     }
     /// Stores a dub with lines of one second at the given times.
     fn dub(&self, film: &str, language: &str, starts: &[f64]) {
+        self.cache().save_dub(&media::identity(Path::new(film)).unwrap(), &self.lines(language, starts, None)).unwrap();
+    }
+    fn lines(&self, language: &str, starts: &[f64], ready: Option<Vec<(f64, f64)>>) -> Dub {
         let cache = self.cache();
         let clip = Cache::clip_name(&key(&[language]));
         wav::write(&cache.clips().join(&clip), &Audio { rate: 8000, samples: vec![0.3; 8000] }).unwrap();
@@ -124,8 +132,7 @@ impl Place {
             rate: 1.0,
         };
         let lines = starts.iter().enumerate().map(line).collect();
-        let dub = Dub { source: "ja".into(), target: language.into(), made_with: "test".into(), gain: 1.0, lines, ready: None };
-        cache.save_dub(&media::identity(Path::new(film)).unwrap(), &dub).unwrap();
+        Dub { source: "ja".into(), target: language.into(), made_with: "test".into(), gain: 1.0, lines, ready }
     }
 }
 
@@ -665,4 +672,160 @@ fn takes_subtitles_that_come_with_their_film(connect: Connect) {
     c.apply(C::AddSubtitle { file: srt.to_str().unwrap().into() });
     until(&mut c, 5.0, "film with subtitles", |s| s.status == Status::Playing && s.tracks.iter().any(|t| t.kind == TrackKind::Subtitle && t.external && t.selected));
     assert!(c.state().notice.is_none(), "{:?}", c.state().notice);
+}
+
+/// Makes dubs by saying so.
+#[derive(Clone, Default)]
+struct Maker {
+    wishes: Arc<Mutex<Vec<Option<Wish>>>>,
+    news: Arc<Mutex<Vec<News>>>,
+}
+
+impl Dubber for Maker {
+    fn wish(&mut self, wish: Option<Wish>) {
+        self.wishes.lock().unwrap().push(wish);
+    }
+    fn news(&mut self) -> Option<News> {
+        let mut n = self.news.lock().unwrap();
+        (!n.is_empty()).then(|| n.remove(0))
+    }
+}
+
+impl Maker {
+    fn last(&self) -> Option<Wish> {
+        self.wishes.lock().unwrap().last().cloned().flatten()
+    }
+    fn say(&self, news: News) {
+        self.news.lock().unwrap().push(news);
+    }
+    fn grow(&self, p: &Place, film: &str, starts: &[f64], ready: (f64, f64)) {
+        let dub = Arc::new(p.lines("bn", starts, Some(vec![ready])));
+        self.say(News::Grown { key: media::identity(Path::new(film)).unwrap(), dub, step: Step::Speaking, done: 0.5 });
+    }
+}
+
+fn waits_for_a_dub_and_goes_on_with_it(connect: Connect) {
+    let p = Place::new(connect);
+    let film = p.film("film.mkv", 60.0, &["jpn"]);
+    let mut c = p.player();
+    let (maker, script) = (Maker::default(), Arc::new(Mutex::new(vec![])));
+    c.use_dubber(Box::new(maker.clone()));
+    let seen = script.clone();
+    c.show_script_with(Box::new(move |d| seen.lock().unwrap().push(d.map_or(0, |d| d.lines.len()))));
+    open(&mut c, &[&film]);
+    assert!(c.state().dubs.is_empty() && c.state().can_dub && maker.last().is_none(), "nothing is made unasked");
+    c.apply(C::Seek { to: 10.0, rough: false });
+    run(&mut c, 0.3);
+    c.apply(C::Sound { to: Sound::Dub("bn".into()) });
+    let wish = maker.last().unwrap();
+    assert!((10.0..11.0).contains(&wish.want.position) && !wish.want.whole && wish.target == "bn", "{wish:?}");
+    until(&mut c, 2.0, "the film waits", |s| s.waiting_for_dub && s.status == Status::Playing);
+    run(&mut c, 0.2);
+    let at = c.state().position;
+    // Some seconds are not enough to go on: it would stand still again at once.
+    maker.grow(&p, &film, &[12.0], (9.0, 15.0));
+    run(&mut c, 0.4);
+    assert!(c.state().waiting_for_dub && (c.state().position - at).abs() < 0.05, "stands still at {at}");
+    assert_eq!(c.state().dubs, ["bn"]);
+    maker.grow(&p, &film, &[12.0, 18.0], (9.0, 22.0));
+    until(&mut c, 2.0, "it goes on", |s| !s.waiting_for_dub && s.position > at + 0.1 && s.status == Status::Playing);
+    c.apply(C::Seek { to: 18.2, rough: false });
+    run(&mut c, 0.4);
+    assert!(c.original_level() < 0.2, "the line that came later is heard: {}", c.original_level());
+    assert!(!c.state().waiting_for_dub, "what is ready plays to its end");
+    until(&mut c, 2.0, "the jump is passed on", |_| maker.last().is_some_and(|w| w.want.jumps == 1 && w.want.position > 18.0));
+    c.apply(C::Seek { to: 21.0, rough: false });
+    until(&mut c, 3.0, "waits again at the end of what is ready", |s| s.waiting_for_dub && (21.5..22.1).contains(&s.position));
+    let dub = Arc::new(p.lines("bn", &[12.0, 18.0, 30.0], None));
+    maker.say(News::Finished { key: wish.key.clone(), dub });
+    until(&mut c, 2.0, "all of it", |s| s.making.is_none() && !s.waiting_for_dub && s.position > 22.2);
+    assert_eq!((c.state().status, *script.lock().unwrap().last().unwrap()), (Status::Playing, 3));
+    assert!(c.state().notice.is_none(), "{:?}", c.state().notice);
+}
+
+fn never_stands_still_without_need(connect: Connect) {
+    let p = Place::new(connect);
+    let film = p.film("film.mkv", 60.0, &["jpn"]);
+    let mut c = p.player();
+    let maker = Maker::default();
+    c.use_dubber(Box::new(maker.clone()));
+    open(&mut c, &[&film]);
+    let dub = || C::Sound { to: Sound::Dub("bn".into()) };
+    let held = |c: &mut Controller| until(c, 2.0, "it waits", |s| s.waiting_for_dub);
+    let runs = |c: &mut Controller, why: &str| {
+        let at = c.state().position;
+        until(c, 2.0, why, |s| !s.waiting_for_dub && s.position > at + 0.3);
+    };
+    c.apply(dub());
+    held(&mut c);
+    // Pausing while it waits is a pause, also when the dub is ready meanwhile.
+    c.apply(C::TogglePause);
+    assert_eq!((c.state().status, c.state().waiting_for_dub), (Status::Paused, false));
+    maker.grow(&p, &film, &[2.0], (0.0, 20.0));
+    run(&mut c, 0.4);
+    assert_eq!(c.state().status, Status::Paused);
+    c.apply(C::TogglePause);
+    runs(&mut c, "playing on");
+    c.apply(C::Seek { to: 30.0, rough: false });
+    held(&mut c);
+    c.apply(C::Mode { to: Mode::Original });
+    runs(&mut c, "the original needs no dub");
+    c.apply(C::Mode { to: Mode::Dub });
+    held(&mut c);
+    c.apply(C::Speed { to: 1.5 });
+    runs(&mut c, "no dub at this speed");
+    c.apply(C::Speed { to: 1.0 });
+    held(&mut c);
+    let key = maker.last().unwrap().key;
+    let again_in = Some(Duration::from_secs(900));
+    maker.say(News::Failed { key, target: "bn".into(), reason: "Claude: limit".into(), again_in });
+    runs(&mut c, "a problem does not stop the film");
+    assert!(notice(c.state()).contains("limit. Trying again in 15 minutes"), "{}", notice(c.state()));
+    assert_eq!(c.state().making.as_ref().unwrap().problem.as_deref(), Some("Claude: limit"));
+    // Asking again counts as new, so it is tried at once.
+    c.apply(dub());
+    assert_eq!(maker.last().unwrap().again, 1);
+    held(&mut c);
+    c.apply(C::GoOn);
+    runs(&mut c, "the user does not want to wait");
+    c.apply(C::Sound { to: Sound::Original });
+    assert!(maker.last().is_none() && c.state().making.is_none(), "nobody listens, so nothing is made");
+}
+
+fn a_dub_goes_with_its_film(connect: Connect) {
+    let p = Place::new(connect);
+    let films = [p.film("a/1.mkv", 40.0, &["jpn"]), p.film("b/2.mkv", 41.0, &["jpn"])];
+    let maker = Maker::default();
+    let player = || {
+        let mut c = p.player();
+        c.use_dubber(Box::new(maker.clone()));
+        c
+    };
+    let mut c = player();
+    open(&mut c, &[&films[0], &films[1]]);
+    c.apply(C::Sound { to: Sound::Dub("bn".into()) });
+    let part = p.lines("bn", &[2.0], Some(vec![(0.0, 20.0)]));
+    p.cache().save_dub(&maker.last().unwrap().key, &part).unwrap();
+    c.apply(C::Next);
+    assert!(maker.last().is_none(), "nothing is made for a film that was left");
+    until(&mut c, 5.0, "the next film", |s| s.title == "2" && s.status == Status::Playing);
+    assert!(c.state().making.is_none() && c.state().sound == Sound::Original);
+
+    // The whole film goes on being made while another one is watched.
+    c.apply(C::PrepareDub { to: "bn".into() });
+    assert_eq!(c.state().sound, Sound::Original, "preparing does not change what is heard");
+    let wish = maker.last().unwrap();
+    assert!(wish.want.whole && wish.key == media::identity(Path::new(&films[1])).unwrap());
+    c.apply(C::Previous);
+    until(&mut c, 5.0, "the first film", |s| s.title == "1" && s.status != Status::Loading);
+    // This one was heard with its dub, which has gaps: it goes on where it was left, and the
+    // other one steps aside for it.
+    assert_eq!(c.state().sound, Sound::Dub("bn".into()));
+    assert!(c.state().making.as_ref().is_some_and(|m| m.here && !m.whole && m.title == "1") && !maker.last().unwrap().want.whole);
+    c.apply(C::StopDub);
+    assert!(c.state().making.as_ref().is_some_and(|m| !m.here && m.whole && m.title == "2"), "{:?}", c.state().making);
+    assert_eq!(maker.last().unwrap().key, wish.key);
+    maker.say(News::Finished { key: wish.key, dub: Arc::new(p.lines("bn", &[2.0], None)) });
+    until(&mut c, 2.0, "told by its title", |s| s.notice.as_ref().is_some_and(|n| n.1 == "The Bengali dub of 2 is ready") && s.making.is_none());
+    assert_eq!((c.state().title.as_str(), maker.last()), ("1", None));
 }

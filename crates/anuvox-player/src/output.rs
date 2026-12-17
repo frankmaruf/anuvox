@@ -15,15 +15,30 @@ use std::{
 /// Short enough that a seek sounds immediate, long enough to survive a busy machine.
 const BUFFERS_PER_SECOND: u32 = 25;
 
-struct Clip {
-    start: f64,
+/// The sound of a clip, shared by every track that has it.
+pub struct Sound {
     rate: f64,
     samples: Vec<i16>,
 }
 
+impl Sound {
+    pub fn new(a: &Audio) -> Arc<Sound> {
+        Arc::new(Sound { rate: f64::from(a.rate.max(1)), samples: a.samples.iter().map(|s| (s.clamp(-1.0, 1.0) * 32767.0) as i16).collect() })
+    }
+}
+
+#[derive(Clone)]
+struct Clip {
+    start: f64,
+    sound: Arc<Sound>,
+}
+
 impl Clip {
     fn end(&self) -> f64 {
-        self.start + self.samples.len() as f64 / self.rate
+        self.start + self.sound.samples.len() as f64 / self.sound.rate
+    }
+    fn same(&self, other: &Clip) -> bool {
+        self.start == other.start && Arc::ptr_eq(&self.sound, &other.sound)
     }
 }
 
@@ -33,11 +48,8 @@ pub struct Track {
 }
 
 impl Track {
-    pub fn new(clips: Vec<(f64, Audio)>) -> Self {
-        let mut clips: Vec<Clip> = clips
-            .into_iter()
-            .map(|(start, a)| Clip { start, rate: f64::from(a.rate.max(1)), samples: a.samples.iter().map(|s| (s.clamp(-1.0, 1.0) * 32767.0) as i16).collect() })
-            .collect();
+    pub fn new(clips: impl IntoIterator<Item = (f64, Arc<Sound>)>) -> Self {
+        let mut clips: Vec<Clip> = clips.into_iter().map(|(start, sound)| Clip { start, sound }).collect();
         clips.sort_by(|a, b| a.start.total_cmp(&b.start));
         Track { clips }
     }
@@ -51,10 +63,15 @@ impl Track {
         self.clips[..i].last().filter(|c| t < c.end())
     }
 
+    /// Whether another track can take over here without a jump inside a word.
+    pub fn changes_at(&self, t: f64, new: &Track) -> bool {
+        self.clip_at(t).is_some_and(|c| !new.clip_at(t).is_some_and(|n| n.same(c)))
+    }
+
     pub fn sample(&self, t: f64) -> f32 {
         let Some(c) = self.clip_at(t) else { return 0.0 };
-        let x = (t - c.start) * c.rate;
-        let at = |i: usize| f32::from(c.samples.get(i).copied().unwrap_or(0)) / 32768.0;
+        let x = (t - c.start) * c.sound.rate;
+        let at = |i: usize| f32::from(c.sound.samples.get(i).copied().unwrap_or(0)) / 32768.0;
         let k = x as usize;
         at(k) + (at(k + 1) - at(k)) * x.fract() as f32
     }
@@ -101,7 +118,10 @@ pub fn system_output() -> Option<String> {
     cpal::default_host().default_output_device()?.id().ok().map(|i| i.to_string())
 }
 
-pub fn open(track: &Arc<Track>, clock: &Arc<Mutex<Clock>>, gain: &Arc<Gain>, device: Option<&str>, failed: &Arc<AtomicBool>) -> Result<cpal::Stream> {
+/// A track that may be exchanged while it sounds.
+pub type Shared = Arc<Mutex<Arc<Track>>>;
+
+pub fn open(track: &Shared, clock: &Arc<Mutex<Clock>>, gain: &Arc<Gain>, device: Option<&str>, failed: &Arc<AtomicBool>) -> Result<cpal::Stream> {
     let host = cpal::default_host();
     let device = match device {
         None => host.default_output_device().context("no audio output found")?,
@@ -115,12 +135,19 @@ pub fn open(track: &Arc<Track>, clock: &Arc<Mutex<Clock>>, gain: &Arc<Gain>, dev
     let buffer_size = cpal::BufferSize::Fixed(supported.sample_rate() / BUFFERS_PER_SECOND);
     let config = cpal::StreamConfig { channels: supported.channels(), sample_rate: supported.sample_rate(), buffer_size };
     let (channels, rate) = (usize::from(config.channels), f64::from(config.sample_rate));
-    let (track, clock, gain, failed) = (track.clone(), clock.clone(), gain.clone(), failed.clone());
+    let (shared, clock, gain, failed) = (track.clone(), clock.clone(), gain.clone(), failed.clone());
+    let mut track = shared.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let mut level = 0.0;
     let mut follower = Follower::default();
     let stream = device.build_output_stream(
         config,
         move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
+            // Never waits: if somebody is just exchanging it, the next call sees the new one.
+            if let Ok(now) = shared.try_lock()
+                && !Arc::ptr_eq(&now, &track)
+            {
+                track = now.clone();
+            }
             let ts = info.timestamp();
             let heard = Instant::now() + ts.playback.duration_since(ts.callback);
             let at = clock.lock().unwrap_or_else(|e| e.into_inner()).dub_time(heard);
@@ -149,8 +176,18 @@ mod tests {
     use super::*;
 
     fn track() -> Track {
-        let clip = |v: f32| Audio { rate: 1000, samples: vec![v; 1000] };
+        let clip = |v: f32| Sound::new(&Audio { rate: 1000, samples: vec![v; 1000] });
         Track::new(vec![(5.0, clip(-0.5)), (2.0, clip(0.5))])
+    }
+
+    #[test]
+    fn a_grown_track_takes_over_only_where_nobody_is_cut_off() {
+        let (first, second) = (Sound::new(&Audio { rate: 1000, samples: vec![0.5; 1000] }), Sound::new(&Audio { rate: 1000, samples: vec![0.1; 500] }));
+        let old = Track::new([(2.0, first.clone())]);
+        let more = Track::new([(2.0, first), (5.0, second.clone())]);
+        let other = Track::new([(2.0, second)]);
+        assert!(!old.changes_at(2.5, &more) && !old.changes_at(4.0, &other), "the same clip, or silence");
+        assert!(old.changes_at(2.5, &other), "another text for the line that is being spoken");
     }
 
     #[test]

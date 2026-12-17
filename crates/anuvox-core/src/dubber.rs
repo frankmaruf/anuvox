@@ -30,7 +30,13 @@ impl Wish {
 #[derive(Clone, Debug)]
 pub enum News {
     /// The dub as it is now.
-    Grown { key: String, dub: Arc<Dub>, step: Step },
+    Grown {
+        key: String,
+        dub: Arc<Dub>,
+        step: Step,
+        /// How much of the film it covers, 0.0 to 1.0.
+        done: f64,
+    },
     /// The whole film is dubbed.
     Finished { key: String, dub: Arc<Dub> },
     /// It stopped. It tries again by itself after this time, or never if that cannot help.

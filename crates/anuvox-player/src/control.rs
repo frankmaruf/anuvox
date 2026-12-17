@@ -4,6 +4,7 @@
 //!
 //! As JSON a command looks like `{"do": "skip", "by": -10}`.
 
+use anuvox_core::pieces::Step;
 use serde::{Deserialize, Serialize};
 
 /// Raised when a command or state field changes meaning. Adding new ones does not count.
@@ -91,6 +92,15 @@ pub enum Command {
     Sound {
         to: Sound,
     },
+    /// Makes a dub of the whole open film, without listening to it now. `Sound` with a
+    /// language that has no dub yet makes one too, but only as far as the film is watched.
+    PrepareDub {
+        to: String,
+    },
+    /// Stops making a dub. What is finished stays.
+    StopDub,
+    /// Does not wait for the dub in this film: where it is not ready, the original is heard.
+    GoOn,
     /// How the original is heard under the dub.
     Mode {
         to: Mode,
@@ -234,6 +244,23 @@ pub struct Output {
     pub description: String,
 }
 
+/// A dub that is being made.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Making {
+    /// The film, which need not be the open one.
+    pub title: String,
+    /// It is the open film.
+    pub here: bool,
+    pub language: String,
+    /// All of it, not only what is being watched.
+    pub whole: bool,
+    pub step: Option<Step>,
+    /// How much of the film is dubbed, 0.0 to 1.0.
+    pub done: f64,
+    /// Why it stopped, if it did. It may try again by itself.
+    pub problem: Option<String>,
+}
+
 /// The picture as it is decoded and shown.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Picture {
@@ -273,7 +300,7 @@ pub struct State {
     pub outputs: Vec<Output>,
     /// Decoder in use, for example "vaapi"; empty means the processor.
     pub hardware_decoder: String,
-    /// Languages with a finished dub of this item, newest first.
+    /// Languages with a dub of this item, newest first. It may cover only a part.
     pub dubs: Vec<String>,
     pub sound: Sound,
     pub mode: Mode,
@@ -281,6 +308,13 @@ pub struct State {
     pub under_dub: f32,
     /// A dubbed line is being spoken right now.
     pub speaking: bool,
+    /// The stretches the chosen dub covers, in seconds. Empty without a dub.
+    pub dub_ready: Vec<(f64, f64)>,
+    /// New dubs can be made here.
+    pub can_dub: bool,
+    pub making: Option<Making>,
+    /// The film stands still until the next words are dubbed. It still counts as playing.
+    pub waiting_for_dub: bool,
     pub subtitle_size: f64,
     pub subtitle_position: f64,
     pub picture: Picture,
@@ -320,6 +354,10 @@ impl Default for State {
             mode: Mode::Dub,
             under_dub: 0.0,
             speaking: false,
+            dub_ready: vec![],
+            can_dub: false,
+            making: None,
+            waiting_for_dub: false,
             subtitle_size: 1.0,
             subtitle_position: 100.0,
             picture: Picture::default(),

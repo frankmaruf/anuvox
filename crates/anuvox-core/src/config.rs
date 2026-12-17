@@ -123,6 +123,9 @@ pub struct DubConfig {
     pub mixed_level: f32,
     /// Plays the dub earlier (negative) or later than the original.
     pub offset_ms: i32,
+    /// The film waits while its next words are still being dubbed. Otherwise it goes on with
+    /// the original sound there.
+    pub wait: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -282,7 +285,7 @@ impl Default for OmniVoiceConfig {
 
 impl Default for DubConfig {
     fn default() -> Self {
-        DubConfig { max_rate: 1.25, duck_level: 0.15, mixed_level: 0.45, offset_ms: 0 }
+        DubConfig { max_rate: 1.25, duck_level: 0.15, mixed_level: 0.45, offset_ms: 0, wait: true }
     }
 }
 

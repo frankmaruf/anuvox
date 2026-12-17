@@ -13,6 +13,7 @@ use crate::{
     timing, wav,
 };
 use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -51,7 +52,8 @@ pub struct Want {
 }
 
 /// What is being done.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Step {
     Listening,
     Translating,
@@ -414,7 +416,8 @@ impl Work<'_> {
                 }
                 continue;
             }
-            if now.whole && self.begun.borrow().is_empty() {
+            let everything = || covers(self.dub.borrow().ready.as_deref().unwrap_or_default(), 0.0, self.ear.media.seconds);
+            if self.begun.borrow().is_empty() && (now.whole || everything()) {
                 return Ok(());
             }
             if want.has_changed().is_err() {

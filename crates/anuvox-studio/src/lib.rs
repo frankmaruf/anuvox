@@ -11,7 +11,7 @@ use anuvox_core::{
     lang::{self, Lang},
     media::Media,
     pieces::{self, Want},
-    prepare::{Engines, Options},
+    prepare::{Dub, Engines, Options},
 };
 use anuvox_llm::claude_code::{Account, ClaudeTranslator};
 use anyhow::{Result, bail};
@@ -167,7 +167,11 @@ async fn make(dirs: &Dirs, wish: &Wish, want: watch::Receiver<Want>, tell: &Send
     let opts = Options { target, source: None, max_rate: config.dub.max_rate };
     let parts = Engines { asr: &asr, translator: &mut translator, tts: tts.as_ref() };
     let (key, tell_one) = (wish.key.clone(), tell.clone());
-    let mut grown = |dub: &anuvox_core::prepare::Dub, step| drop(tell_one.send(News::Grown { key: key.clone(), dub: Arc::new(dub.clone()), step }));
+    let seconds = media.seconds;
+    let mut grown = |dub: &Dub, step| {
+        let done = (dub.covered(seconds) / seconds).min(1.0);
+        tell_one.send(News::Grown { key: key.clone(), dub: Arc::new(dub.clone()), step, done }).ok();
+    };
     let dub = pieces::make(&media, &cache, parts, &opts, want, &mut grown).await?;
     tell.send(News::Finished { key: wish.key.clone(), dub: Arc::new(dub) }).ok();
     Ok(())

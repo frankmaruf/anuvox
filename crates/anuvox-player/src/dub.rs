@@ -3,16 +3,17 @@
 use crate::{
     clock::Clock,
     control::Mode,
-    output::{self, Gain, Track},
+    output::{self, Gain, Shared, Track},
 };
 use anuvox_core::{config::DubConfig, mix, prepare::Dub};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, TryRecvError, channel},
+        mpsc::{Receiver, Sender, channel},
     },
     time::{Duration, Instant},
 };
@@ -25,13 +26,14 @@ pub fn loudness(volume: f64, muted: bool) -> f32 {
     if muted { 0.0 } else { (volume / 100.0).max(0.0).powi(3) as f32 }
 }
 
-enum Sound {
-    Loading(Receiver<Result<Track>>),
-    Ready(Arc<Track>),
-}
-
 pub struct Voice {
-    sound: Sound,
+    /// Dubs go in, the same or grown, and come out as tracks.
+    dubs: Sender<Arc<Dub>>,
+    tracks: Receiver<Result<Track>>,
+    /// What is heard now; nothing until the first one has been read.
+    track: Option<Shared>,
+    /// A newer one that waits for the end of a word.
+    next: Option<Track>,
     spans: Vec<(f64, f64)>,
     pub clock: Arc<Mutex<Clock>>,
     gain: Arc<Gain>,
@@ -49,15 +51,36 @@ pub struct Voice {
 
 impl Voice {
     /// Reads the clips in the background: a long film has well over a thousand.
-    pub fn load(dub: Dub, folder: PathBuf, config: &DubConfig, device: Option<String>, silent: bool) -> Voice {
-        let (send, receive) = channel();
+    pub fn load(dub: Arc<Dub>, folder: PathBuf, config: &DubConfig, device: Option<String>, silent: bool) -> Voice {
+        let ((dubs, grown), (send, tracks)) = (channel::<Arc<Dub>>(), channel());
         let offset = f64::from(config.offset_ms) / 1000.0;
+        dubs.send(dub).ok();
         std::thread::spawn(move || {
-            let clips = dub.clips(&folder).map(|c| Track::new(c.into_iter().map(|(at, a)| (at + offset, a)).collect()));
-            send.send(clips).ok();
+            // A clip keeps the loudness it was first read with, so nothing changes while it is heard.
+            let mut known: HashMap<String, Arc<output::Sound>> = HashMap::new();
+            while let Ok(mut dub) = grown.recv() {
+                while let Ok(newer) = grown.try_recv() {
+                    dub = newer;
+                }
+                let mut read = |name: &String| -> Result<Arc<output::Sound>> {
+                    if let Some(s) = known.get(name) {
+                        return Ok(s.clone());
+                    }
+                    let sound = output::Sound::new(&dub.clip(&folder, name)?);
+                    known.insert(name.clone(), sound.clone());
+                    Ok(sound)
+                };
+                let clips: Result<Vec<_>> = dub.lines.iter().filter_map(|l| Some((l.start, l.clip.as_ref()?))).map(|(at, name)| Ok((at + offset, read(name)?))).collect();
+                if send.send(clips.map(Track::new)).is_err() {
+                    return;
+                }
+            }
         });
         Voice {
-            sound: Sound::Loading(receive),
+            dubs,
+            tracks,
+            track: None,
+            next: None,
             spans: vec![],
             clock: Arc::default(),
             gain: Arc::default(),
@@ -75,6 +98,31 @@ impl Voice {
         self.clock.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Takes in the same dub with more lines.
+    pub fn grow(&self, dub: Arc<Dub>) {
+        self.dubs.send(dub).ok();
+    }
+
+    fn take_tracks(&mut self) -> Result<()> {
+        while let Ok(t) = self.tracks.try_recv() {
+            self.next = Some(t?);
+        }
+        let Some(new) = &self.next else { return Ok(()) };
+        if let Some(shared) = &self.track {
+            let now = shared.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if self.clock().dub_time(Instant::now()).is_some_and(|t| now.changes_at(t, new)) {
+                return Ok(()); // after this word
+            }
+        }
+        let new = Arc::new(self.next.take().context("track")?);
+        self.spans = mix::duck_spans(new.spans());
+        match &self.track {
+            Some(shared) => *shared.lock().unwrap_or_else(|e| e.into_inner()) = new,
+            None => self.track = Some(Arc::new(Mutex::new(new))),
+        }
+        Ok(())
+    }
+
     /// Sends the voice to another output.
     pub fn use_device(&mut self, device: Option<String>) {
         self.device = device;
@@ -84,18 +132,8 @@ impl Voice {
 
     /// Keeps the sound going and returns the level for the original, 0.0 to 1.0.
     pub fn tick(&mut self, mode: Mode, volume: f64, muted: bool) -> Result<f32> {
-        if let Sound::Loading(r) = &self.sound {
-            match r.try_recv() {
-                Ok(track) => {
-                    let track = track?;
-                    self.spans = mix::duck_spans(track.spans());
-                    self.sound = Sound::Ready(Arc::new(track));
-                }
-                Err(TryRecvError::Empty) => return Ok(1.0),
-                Err(TryRecvError::Disconnected) => anyhow::bail!("the dub could not be read"),
-            }
-        }
-        let Sound::Ready(track) = &self.sound else { return Ok(1.0) };
+        self.take_tracks()?;
+        let Some(track) = &self.track else { return Ok(1.0) };
         // The sound server drops a stream when, for example, a headset disconnects.
         if self.failed.swap(false, Ordering::SeqCst) {
             self.stream = None;
@@ -115,7 +153,7 @@ impl Voice {
 
     /// Whether the position has to be known precisely right now.
     pub fn needs_clock(&self, mode: Mode) -> bool {
-        mode != Mode::Original && matches!(self.sound, Sound::Ready(_))
+        mode != Mode::Original && self.track.is_some()
     }
 }
 

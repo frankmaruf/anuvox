@@ -1,5 +1,9 @@
 //! The player: applies commands, follows mpv, and remembers everything worth remembering.
 
+mod making;
+
+pub use making::ScriptReader;
+
 use crate::{
     control::{Chapter, Command, Mode, Output, Repeat, Sound, State, Status, Track, TrackKind},
     dub::Voice,
@@ -18,7 +22,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc::{Receiver, RecvTimeoutError},
+    sync::{
+        Arc,
+        mpsc::{Receiver, RecvTimeoutError},
+    },
     time::{Duration, Instant},
 };
 
@@ -60,6 +67,7 @@ pub struct Controller {
     /// False until the tracks mpv chose by itself are known; later changes are the user's.
     settled: bool,
     voice: Option<Voice>,
+    dubbing: making::Dubbing,
     /// Asked for before opening, for the next item only: a sound, or a dub by its number.
     wanted_sound: Option<Sound>,
     wanted_dub: Option<i64>,
@@ -135,6 +143,7 @@ impl Controller {
             item: None,
             settled: false,
             voice: None,
+            dubbing: making::Dubbing::default(),
             wanted_sound: None,
             wanted_dub: None,
             original_level: 1.0,
@@ -306,7 +315,9 @@ impl Controller {
                 }
             }
             C::Play if !open => self.load()?,
+            C::Play if self.holds() => {}
             C::Play => self.mpv.set("pause", json!(false))?,
+            C::Pause | C::TogglePause if self.pause_while_waiting() => self.save()?,
             C::Pause => self.mpv.set("pause", json!(true))?,
             C::TogglePause if !open => self.load()?,
             C::TogglePause => self.toggle("pause")?,
@@ -353,6 +364,9 @@ impl Controller {
             C::SubtitleSize { to } => self.mpv.set("sub-scale", json!(to.clamp(0.2, 5.0)))?,
             C::SubtitlePosition { to } => self.mpv.set("sub-pos", json!(to.clamp(0.0, 150.0)))?,
             C::Sound { to } => self.choose_sound(to)?,
+            C::PrepareDub { to } => self.make_dub(&to, true)?,
+            C::StopDub => self.stop_dub(),
+            C::GoOn => self.go_on_without(),
             C::Mode { to } => self.set_mode(to),
             C::NextMode => self.set_mode(match self.state.mode {
                 Mode::Dub => Mode::Mixed,
@@ -536,8 +550,19 @@ impl Controller {
             let key = self.item.as_ref().context("nothing is open")?.key.clone();
             let dubs = self.cache.dubs(&key)?;
             let wanted = self.wanted_dub.take().and_then(|id| dubs.iter().position(|d| d.id == id));
-            let at = wanted.or_else(|| dubs.iter().position(|d| d.dub.target == *lang)).with_context(|| format!("there is no dub in '{lang}' yet"))?;
-            let dub: Dub = dubs.into_iter().nth(at).context("dub")?.dub;
+            let at = wanted.or_else(|| dubs.iter().position(|d| d.dub.target == *lang));
+            let dub = match at.and_then(|at| dubs.into_iter().nth(at)) {
+                Some(d) => Arc::new(d.dub),
+                None if self.can_dub() => Arc::new(Dub { source: String::new(), target: lang.clone(), made_with: String::new(), gain: 1.0, lines: vec![], ready: Some(vec![]) }),
+                None => bail!("there is no dub in '{lang}' yet"),
+            };
+            // One with gaps grows while it is heard, if that is possible here.
+            let here = self.state.making.as_ref().is_some_and(|m| m.here && m.language == *lang && m.problem.is_none());
+            if dub.ready.is_some() && self.can_dub() && !here {
+                self.make_dub(lang, false)?;
+            }
+            self.play_dub(dub.clone());
+            self.read_script(Some(dub.clone()));
             let voice = Voice::load(dub, self.cache.clips().into(), &self.settings.dub, self.voice_output(), self.settings.silent);
             {
                 let (mut clock, now) = (voice.clock.lock().unwrap_or_else(|e| e.into_inner()), Instant::now());
@@ -554,6 +579,11 @@ impl Controller {
         self.voice = new;
         if self.voice.is_none() {
             self.set_original(1.0);
+            self.state.dub_ready.clear();
+            // Nobody listens to it any more. One of the whole film goes on.
+            if self.state.making.as_ref().is_some_and(|m| m.here && !m.whole) {
+                self.stop_dub();
+            }
         }
         self.state.sound = to;
         self.changed = true;
@@ -610,6 +640,7 @@ impl Controller {
         self.item = None;
         self.early.clear();
         self.voice = None;
+        self.leave_dub();
         self.set_original(1.0);
         let s = &mut self.state;
         (s.tracks, s.chapters, s.chapter, s.dubs, s.sound) = (vec![], vec![], None, vec![], Sound::Original);
@@ -743,6 +774,7 @@ impl Controller {
             self.notice(format!("{e:#}"));
         }
         self.follow_dub();
+        self.follow_making();
         let speaking = self.voice.as_ref().is_some_and(|v| v.speaking) && self.state.status == Status::Playing;
         if speaking != self.state.speaking {
             (self.state.speaking, self.changed) = (speaking, true);
@@ -779,6 +811,7 @@ impl Controller {
         match event {
             Event::Property(name, value) => self.property(&name, &value)?,
             Event::Loaded => {
+                self.meet_dub();
                 let Some(item) = &self.item else { return Ok(()) };
                 let mut dubs: Vec<String> = Vec::new();
                 let stored = self.cache.dubs(&item.key)?;
@@ -789,8 +822,10 @@ impl Controller {
                 }
                 let wanted = self.wanted_dub.and_then(|id| stored.iter().find(|d| d.id == id)).map(|d| d.dub.target.clone());
                 let wanted = wanted.map(Sound::Dub).or(self.wanted_sound.take());
-                let sound = wanted.unwrap_or_else(|| first_sound(item.sound.as_deref(), &dubs, &self.settings.player.dub_language));
+                let whole: Vec<String> = stored.iter().filter(|d| d.dub.ready.is_none()).map(|d| d.dub.target.clone()).collect();
+                let sound = wanted.unwrap_or_else(|| first_sound(item.sound.as_deref(), &dubs, &whole, &self.settings.player.dub_language));
                 self.state.dubs = dubs;
+                self.read_script(stored.into_iter().next().map(|d| Arc::new(d.dub)));
                 self.add_files_again()?;
                 // A dub replaces reading: subtitles appear only when the user asks for them.
                 if matches!(sound, Sound::Dub(_)) && self.item.as_ref().is_some_and(|i| i.subtitle.is_none()) {
@@ -810,6 +845,9 @@ impl Controller {
             }
             Event::Running => {
                 self.seeking = None;
+                if let Some(at) = self.mpv.get("time-pos")?.as_f64().filter(|_| self.item.is_some()) {
+                    self.state.position = at;
+                }
                 self.failures = 0;
                 if !self.settled {
                     self.settled = true;
@@ -820,6 +858,8 @@ impl Controller {
                 }
             }
             Event::Seeking => {
+                self.dubbing.moved = self.settled;
+                self.seeking.get_or_insert_with(Instant::now);
                 if let Some(v) = &self.voice {
                     v.clock.lock().unwrap_or_else(|e| e.into_inner()).invalidate();
                 }
@@ -906,6 +946,16 @@ impl Controller {
             ("chapter", n) => s.chapter = n.filter(|n| *n >= 0.0).map(|n| n as usize),
             ("pause", _) => {
                 let paused = v.as_bool().unwrap_or(false);
+                // Standing still for the dub is no pause of the user. Afterwards the news of it
+                // may still be on its way, when the film already runs again.
+                let ours = self.holds() || paused && self.mpv.get("pause").is_ok_and(|now| now == false);
+                let s = &mut self.state;
+                if ours {
+                    if let Some(voice) = &self.voice {
+                        voice.clock.lock().unwrap_or_else(|e| e.into_inner()).set_paused(paused, now);
+                    }
+                    return Ok(());
+                }
                 if matches!(s.status, Status::Playing | Status::Paused) {
                     s.status = if paused { Status::Paused } else { Status::Playing };
                 }
@@ -1025,13 +1075,14 @@ fn track(t: &Value) -> Option<Track> {
 }
 
 /// Which sound an item starts with. Making a dub counts as wanting to hear it, unless the
-/// user has since switched back to the original.
-fn first_sound(remembered: Option<&str>, dubs: &[String], preferred: &str) -> Sound {
-    let has = |l: &str| dubs.iter().any(|d| d == l);
+/// user has since switched back to the original. One with gaps only starts when it was heard
+/// before.
+fn first_sound(remembered: Option<&str>, dubs: &[String], whole: &[String], preferred: &str) -> Sound {
+    let has = |all: &[String], l: &str| all.iter().any(|d| d == l);
     match remembered {
         Some("original") => Sound::Original,
-        Some(l) if has(l) => Sound::Dub(l.into()),
-        _ if has(preferred) => Sound::Dub(preferred.into()),
-        _ => dubs.first().cloned().map_or(Sound::Original, Sound::Dub),
+        Some(l) if has(dubs, l) => Sound::Dub(l.into()),
+        _ if has(whole, preferred) => Sound::Dub(preferred.into()),
+        _ => whole.first().cloned().map_or(Sound::Original, Sound::Dub),
     }
 }
