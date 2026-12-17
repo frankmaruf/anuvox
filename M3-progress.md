@@ -102,7 +102,7 @@ The player knows the studio only as an interface, as it knows mpv. Tests use a s
 
 ## Tests
 
-167 automated tests, among them the pieces of a film with beeps as speech, the studio with stand-ins for every program, and four new player scenarios over both connections to mpv. The tour of the window has 78 steps, 18 of them about dubs and the transcript.
+167 automated tests, among them the pieces of a film with beeps as speech, the studio with stand-ins for every program, and four new player scenarios over both connections to mpv. The tour of the window has 79 steps, 20 of them about dubs, voices and the transcript.
 
 - `tools/stand-ins/`: programs that take the place of recognition, Claude and voice. No model, no account, no cost.
 - `cargo run --release -p anuvox-studio --example first_line -- FILM bn 0 600`: how long until the first line, and whether the dub stays ahead. Uses the real settings, and so the Claude plan named there.

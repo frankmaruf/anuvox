@@ -235,9 +235,15 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         ("dropping", 300, Box::new(|app| app.set_dropping("Let go to watch".into())), Box::new(|_| true)),
         ("calm", 4500, Box::new(move |app| { app.set_dropping("".into()); point(app, 640.0, 300.0) }), Box::new(|app| !app.get_glass())),
         // Dubbing, with the stand-ins of tools/window-tour.sh. The film has no English dub yet.
-        ("dub-menu", 600, Box::new(|app| { point(app, 640.0, 300.0); app.set_menu("dub".into()) }), Box::new(|app| {
+        ("dub-controls", 400, Box::new(|app| point(app, 660.0, 330.0)), Box::new(|app| app.get_glass())),
+        ("dub-menu", 600, Box::new(|app| {
+            let (x, y) = island(app, -284.0, 74.0);
+            point(app, x, y);
+            at(app, |position| WindowEvent::PointerPressed { position, button: PointerEventButton::Right }, x, y);
+            at(app, |position| WindowEvent::PointerReleased { position, button: PointerEventButton::Right }, x, y);
+        }), Box::new(|app| {
             let rows = app.global::<Player>().get_languages();
-            rows.row_count() == 3 && rows.row_data(2).is_some_and(|r| r.name == "English" && r.note == "Not made yet")
+            app.get_menu() == "dub" && rows.row_count() == 3 && rows.row_data(2).is_some_and(|r| r.name == "English" && r.note == "Not made yet")
         })),
         ("dub-asked-for", 1500, Box::new(|app| { app.set_menu("".into()); app.global::<Player>().invoke_choose_language(2) }), Box::new(move |app| {
             state().waiting_for_dub && state().status == Status::Playing && app.global::<Player>().get_making_here()
