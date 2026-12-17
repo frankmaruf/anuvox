@@ -723,7 +723,7 @@ fn waits_for_a_dub_and_goes_on_with_it(connect: Connect) {
     run(&mut c, 0.2);
     let at = c.state().position;
     // Some seconds are not enough to go on: it would stand still again at once.
-    maker.grow(&p, &film, &[12.0], (9.0, 15.0));
+    maker.grow(&p, &film, &[12.0], (9.0, 13.5));
     run(&mut c, 0.4);
     assert!(c.state().waiting_for_dub && (c.state().position - at).abs() < 0.05, "stands still at {at}");
     assert_eq!(c.state().dubs, ["bn"]);

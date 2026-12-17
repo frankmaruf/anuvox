@@ -137,6 +137,8 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
         Kind::Step(view::delay(f64::from(d.offset_ms) / 1000.0)),
     );
 
+    add(section, "wait", "Let the film wait for the voice", "When the next words are not dubbed yet. Otherwise the original is heard there".into(), Kind::Switch(d.wait));
+
     section += 1;
     for (n, line) in keys.lines().into_iter().enumerate() {
         add(section, &format!("key:{n}"), &line.name, String::new(), Kind::Keys(line.keys));
@@ -146,7 +148,7 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
     section += 1;
     add(section, "remember", "Remember what you played", "Places, chosen tracks and the films on the start screen. Kept only on this computer".into(), Kind::Switch(p.remember));
     add(section, "forget", "Forget everything played", "Places, chosen tracks, the queue and the pictures on the start screen. Dubs stay".into(), Kind::Button("Forget".into()));
-    let cloud = "Films, sound and pictures never do. Only when you prepare a dub, the spoken words go to Claude as text, to be translated";
+    let cloud = "Films, sound and pictures never do. Only when a film is dubbed, the spoken words go to Claude as text, to be translated";
     add(section, "leaves", "What leaves this computer", cloud.into(), Kind::Fact);
 
     section += 1;
@@ -208,6 +210,7 @@ pub fn edit(c: &Config, id: &str, input: Input) -> Vec<Edit> {
         ("remember_speed", Input::On(on)) => switch(on, usual.0.remember_speed),
         ("continue_folder", Input::On(on)) => switch(on, usual.0.continue_folder),
         ("hardware_decoding", Input::On(on)) => switch(on, usual.0.hardware_decoding),
+        ("wait", Input::On(on)) => put("dub", on.into(), on == usual.1.wait),
         ("subtitle_box", Input::On(on)) => switch(on, usual.0.subtitle_box),
         ("wheel", Input::Pick(n)) => WHEEL.get(n).map(|w| put("player", w.1.into(), w.0 == usual.0.wheel)).unwrap_or_default(),
         ("online_quality", Input::Pick(n)) => QUALITY.get(n).map(|q| put("player", q.1.into(), q.0 == usual.0.online_quality)).unwrap_or_default(),

@@ -12,6 +12,7 @@ pub mod media;
 pub mod mix;
 pub mod pieces;
 pub mod prepare;
+pub mod script;
 pub mod srt;
 pub mod timing;
 pub mod wav;

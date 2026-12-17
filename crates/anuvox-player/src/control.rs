@@ -302,6 +302,8 @@ pub struct State {
     pub hardware_decoder: String,
     /// Languages with a dub of this item, newest first. It may cover only a part.
     pub dubs: Vec<String>,
+    /// Those of them that do not cover the whole film.
+    pub partial_dubs: Vec<String>,
     pub sound: Sound,
     pub mode: Mode,
     /// Loudness of the original while a dubbed line speaks, in the present mode.
@@ -350,6 +352,7 @@ impl Default for State {
             outputs: vec![],
             hardware_decoder: String::new(),
             dubs: vec![],
+            partial_dubs: vec![],
             sound: Sound::Original,
             mode: Mode::Dub,
             under_dub: 0.0,

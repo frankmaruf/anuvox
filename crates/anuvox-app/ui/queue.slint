@@ -1,17 +1,6 @@
 import { Theme, Icon, Icons, Wave, Label } from "theme.slint";
 import { Player } from "player.slint";
-import { Tap } from "parts.slint";
-
-export component Panel inherits Rectangle {
-    in property <string> title;
-    callback close();
-    background: Theme.panel;
-    TouchArea { }
-    Rectangle { width: 1px; height: 100%; x: 0; background: Theme.edge; }
-    Label { x: 28px; y: 24px; height: 28px; text: root.title; font-size: Theme.large; font-weight: 600; }
-    Tap { x: parent.width - 60px; y: 18px; icon: Icons.close; label: "Close"; tapped => { root.close(); } }
-    @children
-}
+import { Tap, Panel } from "parts.slint";
 
 export component Queue inherits Panel {
     title: "Queue";

@@ -11,11 +11,16 @@ component SeekBar inherits Rectangle {
     animate thick { duration: Theme.quick; easing: ease-out; }
     height: 24px;
     Rectangle { y: (parent.height - self.height) / 2; height: 3px; border-radius: 1.5px; background: Theme.faint; }
-    // The part with a finished dub is drawn as a voice.
+    // The parts with a finished dub are drawn as a voice. The bars stand still while the
+    // film passes them and while more of them appear.
     if Player.dubbed: Rectangle {
-        for i in Math.floor(root.width / 5.4px): Rectangle {
-            visible: self.x > root.width * root.shown;
-            x: i * 5.4px; y: (parent.height - self.height) / 2; width: 2px; height: root.wave[Math.mod(i, 35)] * 1px; border-radius: 1px; background: rgba(255, 255, 255, 0.34);
+        for r in Player.ready: Rectangle {
+            property <length> from: root.width * max(r.from, root.shown);
+            property <int> skipped: Math.ceil(self.from / 5.4px);
+            x: self.from; width: max(0px, root.width * r.to - self.from); clip: true;
+            for i in Math.ceil(self.width / 5.4px): Rectangle {
+                x: (parent.skipped + i) * 5.4px - parent.from; y: (parent.height - self.height) / 2; width: 2px; height: root.wave[Math.mod(parent.skipped + i, 35)] * 1px; border-radius: 1px; background: rgba(255, 255, 255, 0.34);
+            }
         }
     }
     for c in Player.chapters: Rectangle { x: parent.width * c - 1px; y: (parent.height - self.height) / 2; width: 2px; height: 11px; border-radius: 1px; background: Theme.text2; }
@@ -52,24 +57,25 @@ export component Island inherits Glass {
     if !Player.live: Digits { x: parent.width - 24px - self.preferred-width; y: 14px; height: 24px; cells: Player.left; tint: Theme.text2; }
     if Player.live: Label { x: parent.width - 72px; y: 14px; width: 48px; height: 24px; text: "Live"; font-size: Theme.small; color: Theme.text2; horizontal-alignment: right; }
 
-    // Left: the voice, the only coloured control. Without a dub there is nothing to switch.
-    if Player.has-dub: voice := Rectangle {
+    // Left: the voice, the only coloured control.
+    if Player.has-dub || Player.can-dub: voice := Rectangle {
         x: 20px; y: 54px; width: root.small ? 54px : 112px; height: 40px; border-radius: 20px;
         background: Player.dubbed ? rgba(44, 31, 8, 0.92) : (voice-touch.has-hover ? Theme.hover : transparent);
         accessible-role: button;
         accessible-label: "Dub";
         accessible-checked: Player.dubbed;
         Wave { x: 16px; y: 11px; size: 18px; alive: Player.speaking; tint: Player.dubbed ? Theme.accent : Theme.text2; }
-        if !root.small: Label { x: 50px; width: parent.width - 58px; height: 100%; text: Player.voice; color: Player.dubbed ? Theme.accent : Theme.text2; font-weight: 500; overflow: elide; }
+        if !root.small: Label { x: 50px; width: parent.width - 58px; height: 100%; text: Player.voice == "" ? "Dub" : Player.voice; color: Player.dubbed ? Theme.accent : Theme.text2; font-weight: 500; overflow: elide; }
         voice-touch := TouchArea {
             mouse-cursor: pointer;
-            clicked => { Player.choose-sound(Player.dubbed ? 0 : -1); }
-            changed has-hover => { Hint.text = self.has-hover ? (Player.dubbed ? "Hear the original" : "Hear the dub") : ""; }
+            clicked => { if (root.menu == "dub") { root.menu = ""; } else if (Player.dub()) { root.menu = "dub"; } }
+            pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { root.toggle("dub"); } }
+            changed has-hover => { Hint.text = self.has-hover ? (Player.dubbed ? "Hear the original" : Player.has-dub ? "Hear the dub" : "Hear it in your language") : ""; }
         }
     }
 
     // Centre: transport
-    property <length> middle: root.small && Player.has-dub ? self.width / 2 - 40px : self.width / 2;
+    property <length> middle: root.small && (Player.has-dub || Player.can-dub) ? self.width / 2 - 40px : self.width / 2;
     if Player.queue.length > 1 && !root.small: Tap { x: root.middle - 132px; y: 54px; icon: "M7 5 v14 M18.5 5.5 L9.5 12 L18.5 18.5 Z"; label: "Previous"; tapped => { Player.act("previous"); } }
     Tap { x: root.middle - 88px; y: 52px; size: 44px; icon: Icons.back; label: "10 seconds back"; tapped => { Player.act("back"); }
         Label { width: 100%; height: 100%; text: "10"; font-size: 9px; font-weight: 600; horizontal-alignment: center; } }

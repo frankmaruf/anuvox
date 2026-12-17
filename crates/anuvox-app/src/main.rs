@@ -12,6 +12,7 @@ mod keys;
 mod page;
 mod picture;
 mod recent;
+mod script;
 mod settings;
 mod tour;
 mod view;
@@ -23,6 +24,7 @@ use anuvox_core::{
     library::Library,
 };
 use anuvox_player::{control::Command, controller::Controller, inside::MpvInside, transport::Transport};
+use anuvox_studio::Studio;
 use anyhow::{Context, Result};
 use clap::Parser;
 use picture::Handle;
@@ -105,6 +107,7 @@ fn main() -> Result<()> {
         weak.upgrade_in_event_loop(|app| app.hide().unwrap_or_else(|e| tracing::warn!("{e}"))).ok();
         gone.recv_timeout(Duration::from_secs(5)).ok();
     });
+    let for_script = app.as_weak();
     let player = std::thread::Builder::new().name("player".into()).spawn(move || -> Result<()> {
         // mpv switches the picture off for a film that it opens before anyone can draw it.
         if drawing.recv().is_err() {
@@ -114,6 +117,8 @@ fn main() -> Result<()> {
         let cache = Cache::open(&database, &dirs.data.join("clips"))?;
         let mut player = Controller::new(Box::new(mpv), Library::open(&database)?, cache, settings, Box::new(anuvox_player::system_output))?;
         player.follow_settings(changes);
+        player.use_dubber(Box::new(Studio::start(&dirs)?));
+        player.show_script_with(Box::new(move |dub| drop(for_script.upgrade_in_event_loop(move |app| script::show(&app, dub)))));
         player.copy_pictures_with(Box::new(move |png| drop(pictures.send(png))));
         player.run(&commands, false, |s| state.show(s))
     })?;

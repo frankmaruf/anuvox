@@ -32,7 +32,7 @@ The player knows the studio only as an interface, as it knows mpv. Tests use a s
 
 ### Rules
 
-- **Waiting.** When the next words are not dubbed yet, the film waits and says so. After ten seconds it offers to go on with the original sound. It goes on by itself when eight seconds are ready. A setting turns waiting off.
+- **Waiting.** When the next words are not dubbed yet, the film waits and says so. After ten seconds it offers to go on with the original sound. It goes on by itself when five seconds are ready: the voice is faster than the film, so more only makes the start longer. A setting turns waiting off.
 - **A jump** to a place that is not ready drops the work at the old place and begins at the new one.
 - **Errors** never stop a film: the original is heard, the reason is shown, and the work tries again by itself.
 - **Claude profile, model and voice** are read again before every piece, so a change in the settings counts from the next one on.

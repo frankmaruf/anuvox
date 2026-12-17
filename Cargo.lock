@@ -284,6 +284,7 @@ version = "0.1.0"
 dependencies = [
  "anuvox-core",
  "anuvox-player",
+ "anuvox-studio",
  "anyhow",
  "arboard",
  "clap",

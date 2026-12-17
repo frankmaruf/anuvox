@@ -17,7 +17,10 @@ use anuvox_player::{
     ipc::MpvProcess,
     transport::Transport,
 };
-use anuvox_studio::engines::{claude, recognizer, voice};
+use anuvox_studio::{
+    Studio,
+    engines::{claude, recognizer, voice},
+};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use std::{
@@ -219,6 +222,7 @@ fn play(dirs: &Dirs, config: &Config, items: Vec<String>, to: Option<String>, du
         }
     }
     let mut player = Controller::new(Box::new(mpv), library, open_cache(dirs)?, settings, Box::new(anuvox_player::system_output))?;
+    player.use_dubber(Box::new(Studio::start(dirs)?));
     for (key, command) in default_shortcuts() {
         player.bind(&key, Some(&command))?;
     }

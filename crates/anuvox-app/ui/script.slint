@@ -1,0 +1,111 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, Icon, Icons, Label } from "theme.slint";
+import { Player } from "player.slint";
+import { Tap, Option, Focus, Panel } from "parts.slint";
+
+// A line that is said: the words to understand first, below them the original.
+export struct Said { time: string, first: string, second: string }
+
+export global Script {
+    in property <[Said]> rows;
+    // The row that is being said, or the last one that was. -1 before the first.
+    in property <int> now: -1;
+    // Something is there at all, and not only not found.
+    in property <bool> any;
+    in-out property <string> search;
+    callback find(string);
+    callback go(int);
+    // "translation", "original" or "both"
+    callback save(string);
+}
+
+export component Transcript inherits Panel {
+    title: "Transcript";
+    callback dub();
+    // It goes along with the film until someone looks elsewhere.
+    property <bool> following: true;
+    property <bool> saving;
+    property <int> now: Script.now;
+    changed now => { root.follow(); }
+    function follow() {
+        if (root.following && root.now >= 0) {
+            // Some lines in advance, so that the present one is not the last to be seen.
+            list.ensure-row-visible(min(root.now + 3, Script.rows.length - 1), smooth);
+            list.ensure-row-visible(root.now, smooth);
+        }
+    }
+    begin := Timer { interval: 50ms; running: true; triggered => { self.running = false; root.follow(); } }
+
+    Tap { x: parent.width - 100px; y: 18px; enabled: Script.any; icon: "M12 4 v10.5 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 h14"; label: "Save the words as a file"; on: root.saving; tapped => { root.saving = !root.saving; } }
+
+    Rectangle {
+        x: 24px; y: 68px; width: parent.width - 48px; height: 40px; border-radius: 20px; background: Theme.raised; border-width: 1px; border-color: search.has-focus ? Theme.accent : transparent;
+        visible: Script.any;
+        Icon { x: 16px; y: 11px; size: 18px; d: Icons.search; tint: Theme.text2; }
+        search := TextInput {
+            x: 44px; width: parent.width - 88px; height: 100%; vertical-alignment: center; single-line: true; color: Theme.text; font-family: Theme.font; font-size: Theme.body;
+            text <=> Script.search;
+            selection-background-color: Theme.accent; selection-foreground-color: Theme.on-accent;
+            accessible-role: text-input; accessible-label: "Search what was said";
+            edited => { Script.find(self.text); }
+            key-pressed(e) => { if (e.text == Key.Escape) { root.clear(); return accept; } return reject; }
+        }
+        if search.text == "": Label { x: 44px; height: 100%; text: "Search what was said"; color: Theme.text2; }
+        if search.text != "": Tap { x: parent.width - 36px; y: 4px; size: 32px; icon: Icons.close; label: "Clear the search"; tapped => { root.clear(); } }
+    }
+    function clear() { Script.search = ""; Script.find(""); Focus.given-back += 1; root.following = true; begin.running = true; }
+
+    list := ListView {
+        x: 8px; y: 120px; width: parent.width - 16px; height: parent.height - 128px;
+        visible: Script.rows.length > 0;
+        horizontal-scrollbar-policy: always-off;
+        vertical-scrollbar-policy: always-off;
+        scrolled => { root.following = false; }
+        for l[i] in Script.rows: Rectangle {
+            property <bool> on: i == Script.now && Script.search == "";
+            height: words.preferred-height;
+            accessible-role: button;
+            accessible-label: l.time + " " + l.first;
+            Rectangle { x: 4px; width: parent.width - 8px; border-radius: 16px; background: parent.on ? Theme.raised : (touch.has-hover ? Theme.hover : transparent);
+                if on: Rectangle { x: 0; y: 16px; width: 3px; height: parent.height - 32px; border-radius: 1.5px; background: Theme.accent; } }
+            touch := TouchArea { mouse-cursor: pointer; clicked => { root.following = true; Script.go(i); } }
+            words := VerticalLayout {
+                padding-left: 20px; padding-right: 20px; padding-top: 10px; padding-bottom: 12px; spacing: 3px;
+                Text { text: l.time; color: Theme.text2; font-family: Theme.font; font-size: Theme.small; }
+                Text { text: l.first; color: Theme.text; font-family: Theme.font; font-size: 16px; font-weight: on ? 600 : 400; wrap: word-wrap; }
+                if l.second != "": Text { text: l.second; color: Theme.text2; font-family: Theme.font; font-size: Theme.small; wrap: word-wrap; }
+            }
+        }
+    }
+    if Script.any && Script.rows.length == 0: Label { x: 28px; y: 128px; width: parent.width - 56px; height: 40px; text: "Nobody says that"; color: Theme.text2; }
+    if !Script.any: VerticalLayout {
+        x: 28px; y: 84px; width: parent.width - 56px; spacing: 20px; alignment: start;
+        Text { text: Player.making-here ? "The first words are being written down." : "Once a film is dubbed, everything that is said in it appears here, in both languages."; color: Theme.text2; font-family: Theme.font; font-size: Theme.body; wrap: word-wrap; }
+        if Player.can-dub && !Player.making-here: HorizontalLayout { alignment: start; Rectangle {
+            width: make.preferred-width + 48px; height: 44px; border-radius: 22px; background: press.has-hover ? rgba(255, 255, 255, 0.16) : Theme.raised;
+            accessible-role: button; accessible-label: "Dub this film";
+            make := Label { width: 100%; height: 100%; text: "Dub this film"; font-weight: 500; horizontal-alignment: center; }
+            press := TouchArea { mouse-cursor: pointer; clicked => { root.dub(); } } } }
+    }
+
+    // Back to the film, when the list was moved away from it.
+    if !root.following && Script.now >= 0 && Script.search == "": Rectangle {
+        x: (parent.width - self.width) / 2; y: parent.height - 60px; width: back.preferred-width + 44px; height: 40px; border-radius: 20px; background: back-touch.has-hover ? #33312d : #2a2825; border-width: 1px; border-color: Theme.edge;
+        accessible-role: button; accessible-label: "Back to the film";
+        back := Label { width: 100%; height: 100%; text: "Back to the film"; font-size: Theme.small; font-weight: 500; horizontal-alignment: center; }
+        back-touch := TouchArea { mouse-cursor: pointer; clicked => { root.following = true; root.follow(); } }
+    }
+
+    if root.saving: Rectangle {
+        TouchArea { clicked => { root.saving = false; } }
+        Rectangle {
+            x: parent.width - self.width - 20px; y: 64px; width: 260px; height: choices.preferred-height; border-radius: 22px; background: #201e1c; border-width: 1px; border-color: Theme.edge;
+            TouchArea { }
+            choices := VerticalLayout { padding: 10px; spacing: 2px;
+                Option { name: "The translation"; chosen => { root.saving = false; Script.save("translation"); } }
+                Option { name: "The original"; chosen => { root.saving = false; Script.save("original"); } }
+                Option { name: "Both"; chosen => { root.saving = false; Script.save("both"); } }
+            }
+        }
+    }
+}

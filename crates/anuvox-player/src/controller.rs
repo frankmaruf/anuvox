@@ -644,6 +644,7 @@ impl Controller {
         self.set_original(1.0);
         let s = &mut self.state;
         (s.tracks, s.chapters, s.chapter, s.dubs, s.sound) = (vec![], vec![], None, vec![], Sound::Original);
+        s.partial_dubs.clear();
         (s.speaking, s.picture) = (false, Default::default());
         self.seeking = None;
     }
@@ -824,6 +825,7 @@ impl Controller {
                 let wanted = wanted.map(Sound::Dub).or(self.wanted_sound.take());
                 let whole: Vec<String> = stored.iter().filter(|d| d.dub.ready.is_none()).map(|d| d.dub.target.clone()).collect();
                 let sound = wanted.unwrap_or_else(|| first_sound(item.sound.as_deref(), &dubs, &whole, &self.settings.player.dub_language));
+                self.state.partial_dubs = dubs.iter().filter(|l| !whole.contains(l)).cloned().collect();
                 self.state.dubs = dubs;
                 self.read_script(stored.into_iter().next().map(|d| Arc::new(d.dub)));
                 self.add_files_again()?;

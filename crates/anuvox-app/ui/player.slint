@@ -3,6 +3,9 @@ export struct Choice { id: int, name: string, note: string, on: bool, voice: boo
 export struct Queued { id: int, title: string, now: bool }
 export struct Recent { source: string, title: string, left: string, done: float, dub: string, picture: image, has-picture: bool }
 
+// A part of the film, from 0.0 to 1.0.
+export struct Stretch { from: float, to: float }
+
 export global Player {
     in property <bool> open;
     in property <bool> playing;
@@ -19,6 +22,19 @@ export global Player {
     in property <bool> dubbed;
     in property <bool> has-dub;
     in property <bool> speaking;
+    // The parts the chosen dub covers.
+    in property <[Stretch]> ready;
+    // A dub of this film can be made.
+    in property <bool> can-dub;
+    // One is being made: of this film, and all of it or only what is watched.
+    in property <bool> making;
+    in property <bool> making-here;
+    in property <bool> making-whole;
+    in property <string> making-text;
+    in property <string> problem;
+    // The film stands still until the next words are ready.
+    in property <bool> waiting-for-dub;
+    in property <[Choice]> languages;
     in property <string> voice;
     in property <float> volume;
     in property <bool> muted;
@@ -51,6 +67,10 @@ export global Player {
     callback set-speed(float);
     callback set-under-dub(float);
     callback choose-sound(int);
+    // The dub button. Says whether there is something to choose first.
+    callback dub() -> bool;
+    callback choose-language(int);
+    callback prepare-dub();
     callback choose-subtitle(int);
     callback choose-output(int);
     callback choose-chapter(int);

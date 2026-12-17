@@ -21,7 +21,7 @@ use std::{
 
 /// The film waits when less than this is ready, and goes on when there is enough again.
 const TOO_LITTLE: f64 = 0.25;
-const ENOUGH: f64 = 8.0;
+const ENOUGH: f64 = 5.0;
 const TELL_PLACE_EVERY: Duration = Duration::from_millis(500);
 
 /// Gets the lines of the open film whenever they change.
@@ -230,6 +230,10 @@ impl Controller {
         }
         if !self.state.dubs.contains(&dub.target) && dub.lines.iter().any(|l| l.clip.is_some()) {
             self.state.dubs.insert(0, dub.target.clone());
+        }
+        self.state.partial_dubs.retain(|l| *l != dub.target);
+        if dub.ready.is_some() {
+            self.state.partial_dubs.push(dub.target.clone());
         }
         if self.heard(key, &dub.target) {
             if let Some(v) = &self.voice {

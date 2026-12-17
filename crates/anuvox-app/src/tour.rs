@@ -2,9 +2,9 @@
 //! (`--tour FOLDER`). For checking by eye that everything looks right, and by itself that the
 //! buttons do what they say.
 
-use crate::{App, Player, Settings};
+use crate::{App, Player, Script, Settings, view};
 use anuvox_core::config::{Config, Dirs};
-use anuvox_player::control::{Command, State, Status};
+use anuvox_player::control::{Command, Sound, State, Status};
 use slint::{
     ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString, Timer, TimerMode,
     platform::{Key, PointerEventButton, WindowEvent},
@@ -15,6 +15,10 @@ type Step = (&'static str, u64, Box<dyn Fn(&App)>, Box<dyn Fn(&App) -> bool>);
 
 fn at(app: &App, event: fn(LogicalPosition) -> WindowEvent, x: f32, y: f32) {
     app.window().dispatch_event(event(LogicalPosition::new(x, y)));
+}
+
+fn point(app: &App, x: f32, y: f32) {
+    at(app, |position| WindowEvent::PointerMoved { position }, x, y);
 }
 
 fn click(app: &App, x: f32, y: f32) {
@@ -73,7 +77,6 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
     let letter = |k: &'static str| -> Box<dyn Fn(&App)> { Box::new(move |app| key(app, k)) };
     let playing = || -> Box<dyn Fn(&App) -> bool> { Box::new(move |_| state().status == Status::Playing) };
     let paused = || -> Box<dyn Fn(&App) -> bool> { Box::new(move |_| state().status == Status::Paused) };
-    let point = |app: &App, x: f32, y: f32| at(app, |position| WindowEvent::PointerMoved { position }, x, y);
     let (dark, bright) = (send.clone(), send.clone());
     let (open, close, typed, count) = (send.clone(), send.clone(), items.last().cloned().unwrap_or_default(), items.len());
     // Name, how long to wait before looking, what to do, what must be true then.
@@ -218,6 +221,48 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         }), Box::new(move |app| !app.get_settings() && state().status == Status::Playing && state().hardware_decoder.is_empty())),
         ("dropping", 300, Box::new(|app| app.set_dropping("Let go to watch".into())), Box::new(|_| true)),
         ("calm", 4500, Box::new(move |app| { app.set_dropping("".into()); point(app, 640.0, 300.0) }), Box::new(|app| !app.get_glass())),
+        // Dubbing, with the stand-ins of tools/window-tour.sh. The film has no English dub yet.
+        ("dub-menu", 600, Box::new(|app| { point(app, 640.0, 300.0); app.set_menu("dub".into()) }), Box::new(|app| {
+            let rows = app.global::<Player>().get_languages();
+            rows.row_count() == 3 && rows.row_data(2).is_some_and(|r| r.name == "English" && r.note == "Not made yet")
+        })),
+        ("dub-asked-for", 1500, Box::new(|app| { app.set_menu("".into()); app.global::<Player>().invoke_choose_language(2) }), Box::new(move |app| {
+            state().waiting_for_dub && state().status == Status::Playing && app.global::<Player>().get_making_here()
+        })),
+        ("dub-heard", 6000, Box::new(|app| point(app, 640.0, 310.0)), Box::new(move |_| {
+            let s = state();
+            !s.waiting_for_dub && s.sound == Sound::Dub("en".into()) && s.making.is_some() && !s.dub_ready.is_empty()
+        })),
+        ("controls-back", 400, Box::new(|app| point(app, 640.0, 300.0)), Box::new(|app| app.get_glass())),
+        ("transcript", 900, Box::new(|app| { click(app, app.get_stage_width() - 184.0, 50.0) }), Box::new(|app| {
+            app.get_side() == "transcript" && app.global::<Script>().get_now() >= 0 && app.get_stage_width() < 1000.0
+        })),
+        ("transcript-clicked", 900, Box::new(|app| click(app, 1100.0, 260.0)), Box::new(move |app| {
+            let g = app.global::<Script>();
+            g.get_rows().row_data(g.get_now().max(0) as usize).is_some_and(|r| r.time == view::clock(state().position) || r.time == view::clock(state().position - 1.0))
+        })),
+        ("transcript-search", 700, Box::new(|app| {
+            click(app, 1100.0, 88.0);
+            "駅".chars().for_each(|c| key(app, &c.to_string()));
+        }), Box::new(|app| {
+            let rows = app.global::<Script>().get_rows();
+            rows.row_count() > 0 && rows.iter().all(|r| r.second.contains('駅'))
+        })),
+        ("transcript-none", 500, Box::new(|app| key(app, "x")), Box::new(|app| app.global::<Script>().get_rows().row_count() == 0)),
+        ("transcript-again", 700, special(Key::Escape), Box::new(|app| app.get_side() == "transcript" && app.global::<Script>().get_rows().row_count() > 10)),
+        ("dub-whole", 1500, Box::new(|app| {
+            app.set_side("".into());
+            point(app, 640.0, 300.0);
+            app.global::<Player>().invoke_prepare_dub();
+            app.set_menu("dub".into());
+        }), Box::new(|app| app.global::<Player>().get_making_text().contains("the whole film"))),
+        ("dub-finished", 25000, Box::new(|app| app.set_menu("".into())), Box::new(move |_| state().making.is_none() && state().partial_dubs.is_empty() && state().dubs.iter().any(|d| d == "en"))),
+        ("dub-off", 500, Box::new(|app| {
+            point(app, 640.0, 300.0);
+            app.window().dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
+            key(app, "d");
+            app.window().dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
+        }), Box::new(move |_| state().sound == Sound::Original)),
         ("closed", 1500, Box::new(move |_| drop(send.send(Command::Close))), Box::new(move |_| state().status == Status::Idle)),
     ];
     let (weak, n, failed) = (app.as_weak(), RefCell::new(0), Rc::new(RefCell::new(0)));

@@ -5,7 +5,7 @@ use crate::{
     App, Cap, Choice, Player, Setting, Settings as Global,
     keys::{self, Action, Keys},
     settings::{self, About, Edit, Input, Kind},
-    window::{fill, tell},
+    window::{fill, prefer, tell},
 };
 use anuvox_core::{
     config::{Config, Dirs},
@@ -49,6 +49,7 @@ impl Page {
             timer: Timer::default(),
             versions,
         });
+        prefer(&page.config().player.dub_language);
         page.connect(app);
         (page, mistakes)
     }
@@ -175,6 +176,7 @@ impl Page {
             Ok(c) => {
                 self.keys.replace(Keys::new(&c.shortcuts).0);
                 self.player.send(for_player(&c)).ok(); // fails only when the player has ended
+                prefer(&c.player.dub_language);
                 self.config.replace(c);
             }
             Err(e) => self.say(&format!("{e:#}")),

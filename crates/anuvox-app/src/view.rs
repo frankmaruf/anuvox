@@ -1,8 +1,11 @@
 //! What the window shows, worked out from the player's state. Plain data and plain words, and
 //! nothing of Slint, so that all of it can be tested.
 
-use anuvox_core::lang::name as language;
-use anuvox_player::control::{Mode, Repeat, Sound, State, Status, Track, TrackKind};
+use anuvox_core::{
+    lang::{TARGETS, name as language},
+    pieces::Step,
+};
+use anuvox_player::control::{Making, Mode, Repeat, Sound, State, Status, Track, TrackKind};
 
 /// A row of a menu.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -102,13 +105,72 @@ pub fn sounds(s: &State) -> Vec<Choice> {
     let dub = |(i, code): (usize, &String)| Choice {
         id: -1 - i as i32,
         name: format!("{} dub", language(code).unwrap_or(code)),
-        note: "Prepared".into(),
+        note: dub_note(s, code),
         on: s.sound == Sound::Dub(code.clone()),
         voice: true,
     };
     let dubbed = s.sound != Sound::Original;
     let own = tracks(s, TrackKind::Audio).into_iter().map(|c| Choice { on: c.on && !dubbed, ..c });
     s.dubs.iter().enumerate().map(dub).chain(own).collect()
+}
+
+fn dub_note(s: &State, code: &String) -> String {
+    match &s.making {
+        Some(m) if m.here && m.language == *code && m.problem.is_none() => format!("Being made, {:.0} % so far", m.done * 100.0),
+        _ if s.partial_dubs.contains(code) => "Prepared in parts".into(),
+        _ if s.dubs.contains(code) => "Prepared".into(),
+        _ => "Not made yet".into(),
+    }
+}
+
+/// The languages to dub into, as the window lists them: the number is the place in the list.
+pub fn languages(s: &State) -> Vec<Choice> {
+    let row = |(i, l): (usize, &anuvox_core::lang::Lang)| {
+        let code = l.code.to_string();
+        Choice { id: i as i32, name: l.name.into(), note: dub_note(s, &code), on: s.sound == Sound::Dub(code), voice: true }
+    };
+    TARGETS.iter().rev().enumerate().map(row).collect()
+}
+
+/// What the dub button does now; `None` when a language has to be chosen first.
+pub fn dub_button(s: &State, preferred: &str) -> Option<Sound> {
+    if s.sound != Sound::Original && s.mode != Mode::Original {
+        return Some(Sound::Original);
+    }
+    if let Sound::Dub(l) = &s.sound {
+        return Some(Sound::Dub(l.clone()));
+    }
+    let known = s.dubs.iter().find(|l| *l == preferred).or(s.dubs.first()).cloned();
+    known.or((!preferred.is_empty()).then(|| preferred.to_string())).map(Sound::Dub)
+}
+
+/// The language to prepare the whole film in, as far as that can be known.
+pub fn to_prepare(s: &State, preferred: &str) -> Option<String> {
+    let heard = if let Sound::Dub(l) = &s.sound { Some(l.clone()) } else { None };
+    heard.or((!preferred.is_empty()).then(|| preferred.to_string())).or(s.dubs.first().cloned())
+}
+
+/// What is being made, in a sentence or two. `left` is in seconds.
+pub fn making(m: &Making, left: Option<f64>) -> String {
+    let name = language(&m.language).unwrap_or(&m.language);
+    let film = if m.here { String::new() } else { format!(" for {}", m.title) };
+    if let Some(why) = &m.problem {
+        return format!("{name}{film} stopped. {why}");
+    }
+    let step = match m.step {
+        None | Some(Step::Listening) => "listening to the film",
+        Some(Step::Translating) => "translating",
+        Some(Step::Speaking) => "speaking",
+    };
+    if !m.whole {
+        return format!("{name}, {step}. It stays some minutes ahead of the film");
+    }
+    let left = match left.map(|s| (s / 60.0).ceil() as u64) {
+        None => String::new(),
+        Some(0 | 1) => ", about a minute left".into(),
+        Some(m) => format!(", about {m} minutes left"),
+    };
+    format!("{name}{film}, the whole film: {:.0} %{left}", m.done * 100.0)
 }
 
 pub fn subtitles(s: &State) -> Vec<Choice> {
@@ -273,6 +335,28 @@ mod tests {
         assert!(subtitles(&playing()).is_empty());
         let rows = subtitles(&State { tracks: vec![track(TrackKind::Subtitle, 4, Some("en"), false)], ..playing() });
         assert_eq!(rows.iter().map(|r| (r.name.as_str(), r.on)).collect::<Vec<_>>(), [("Off", true), ("English", false)]);
+    }
+
+    #[test]
+    fn the_dub_button_knows_what_is_wanted() {
+        let s = |sound, mode, dubs: &[&str]| State { sound, mode, dubs: dubs.iter().map(|d| d.to_string()).collect(), ..playing() };
+        let dub = |l: &str| Sound::Dub(l.into());
+        assert_eq!(dub_button(&s(Sound::Original, Mode::Dub, &[]), ""), None, "which language?");
+        assert_eq!(dub_button(&s(Sound::Original, Mode::Dub, &[]), "bn"), Some(dub("bn")));
+        assert_eq!(dub_button(&s(Sound::Original, Mode::Dub, &["en", "hi"]), "hi"), Some(dub("hi")));
+        assert_eq!(dub_button(&s(Sound::Original, Mode::Dub, &["en"]), "hi"), Some(dub("en")), "what is there costs nothing");
+        assert_eq!(dub_button(&s(dub("en"), Mode::Mixed, &["en"]), "hi"), Some(Sound::Original));
+        assert_eq!(dub_button(&s(dub("en"), Mode::Original, &["en"]), "hi"), Some(dub("en")));
+    }
+
+    #[test]
+    fn says_how_far_a_dub_is() {
+        let m = Making { title: "Film".into(), here: true, language: "bn".into(), whole: true, step: Some(Step::Speaking), done: 0.431, problem: None };
+        let s = State { dubs: vec!["bn".into(), "hi".into(), "en".into()], partial_dubs: vec!["bn".into(), "hi".into()], making: Some(m.clone()), ..playing() };
+        assert_eq!(languages(&s).iter().map(|c| c.note.as_str()).collect::<Vec<_>>(), ["Being made, 43 % so far", "Prepared in parts", "Prepared"]);
+        assert_eq!(making(&m, Some(200.0)), "Bengali, the whole film: 43 %, about 4 minutes left");
+        assert_eq!(making(&Making { here: false, problem: Some("no".into()), ..m.clone() }, None), "Bengali for Film stopped. no");
+        assert!(making(&Making { whole: false, step: None, ..m }, None).contains("listening"));
     }
 
     #[test]

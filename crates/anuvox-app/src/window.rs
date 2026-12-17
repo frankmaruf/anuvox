@@ -1,21 +1,25 @@
 //! Connects the window with the player: pictures and state in, commands out.
 
 use crate::{
-    App, Choice, Film, Keys, Player, Queued, Recent, awake,
+    App, Choice, Film, Keys, Player, Queued, Recent, Script, Stretch, awake,
     check::Check,
     drop::{self, Drag},
     keys,
     page::Page,
     picture::{Handle, Picture},
-    recent,
+    recent, script,
     settings::Input,
     view,
 };
 use anuvox_core::{
     config::{Dirs, Wheel},
+    lang::TARGETS,
     library::Library,
 };
-use anuvox_player::control::{Command, Mode, Repeat, Sound, State, Status};
+use anuvox_player::{
+    control::{Command, Making, Mode, Repeat, Sound, State, Status, TrackKind},
+    queue::is_address,
+};
 use anyhow::{Context, Result};
 use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use slint::{ComponentHandle, GraphicsAPI, Model, ModelRc, RenderingState, SharedString, Timer, TimerMode, VecModel};
@@ -28,7 +32,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::Sender,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// The player's side: hands a new state to the window without waiting for it.
@@ -52,11 +56,32 @@ thread_local! {
 struct Shown {
     state: State,
     dirs: Option<Dirs>,
+    /// The language films are dubbed into when nothing else is chosen; may be empty.
+    preferred: String,
+    /// When the present dub was first seen, and how far it was then.
+    making: Option<(Instant, Making)>,
 }
 
 /// What the window shows at this moment.
 pub fn state() -> State {
     SHOWN.with_borrow(|s| s.state.clone())
+}
+
+/// The user's language, for the dub button.
+pub fn prefer(language: &str) {
+    SHOWN.with_borrow_mut(|s| s.preferred = language.into());
+}
+
+/// Seconds until the dub is finished, going by how fast it was so far.
+fn time_left(m: &Making) -> Option<f64> {
+    SHOWN.with_borrow_mut(|s| {
+        let same = |a: &Making| (&a.title, &a.language, a.whole) == (&m.title, &m.language, m.whole);
+        let known = s.making.take().filter(|(_, a)| same(a) && a.done <= m.done).unwrap_or_else(|| (Instant::now(), m.clone()));
+        let (passed, made) = (known.0.elapsed().as_secs_f64(), m.done - known.1.done);
+        s.making = Some(known);
+        // The first minute says little.
+        (passed > 20.0 && made > 0.01).then(|| (1.0 - m.done) * passed / made)
+    })
 }
 
 impl StateSender {
@@ -134,6 +159,9 @@ fn take_in(app: &App, s: State) {
         fill(&p.get_position(), cells(&view::clock(s.position)), |m| p.set_position(m));
         fill(&p.get_left(), cells(&view::clock(s.duration - s.position)), |m| p.set_left(m));
     }
+    if s.position != old.position {
+        script::follow(app, s.position);
+    }
     // Everything below changes rarely; the position alone changes with every picture.
     let quiet = State { position: s.position, picture: s.picture.clone(), speaking: s.speaking, ..old.clone() };
     if s.picture != old.picture || s.hardware_decoder != old.hardware_decoder {
@@ -146,11 +174,29 @@ fn take_in(app: &App, s: State) {
     p.set_title(s.title.as_str().into());
     p.set_has_dub(!s.dubs.is_empty());
     p.set_dubbed(s.sound != Sound::Original && s.mode != Mode::Original);
-    let voice = match &s.sound {
-        Sound::Dub(l) => Some(l),
-        Sound::Original => s.dubs.first(),
+    let source = s.queue.iter().find(|e| Some(e.id) == s.current).map(|e| e.source.as_str()).unwrap_or_default();
+    let sound = s.tracks.iter().any(|t| t.kind == TrackKind::Audio);
+    p.set_can_dub(s.can_dub && open && sound && s.duration > 0.0 && !is_address(source));
+    let voice = match view::dub_button(&s, &SHOWN.with_borrow(|s| s.preferred.clone())) {
+        Some(Sound::Dub(l)) => Some(l),
+        _ => {
+            if let Sound::Dub(l) = &s.sound {
+                Some(l.clone())
+            } else {
+                None
+            }
+        }
     };
-    p.set_voice(voice.map(|l| view::own_name(l)).unwrap_or_default().into());
+    p.set_voice(voice.map(|l| view::own_name(&l)).unwrap_or_default().into());
+    let part = |t: f64| (t / s.duration.max(1.0)) as f32;
+    fill(&p.get_ready(), s.dub_ready.iter().map(|(a, b)| Stretch { from: part(*a), to: part(*b) }).collect(), |m| p.set_ready(m));
+    p.set_waiting_for_dub(s.waiting_for_dub);
+    p.set_making(s.making.is_some());
+    p.set_making_here(s.making.as_ref().is_some_and(|m| m.here));
+    p.set_making_whole(s.making.as_ref().is_some_and(|m| m.whole));
+    p.set_making_text(s.making.as_ref().map(|m| view::making(m, time_left(m))).unwrap_or_default().into());
+    p.set_problem(s.making.as_ref().and_then(|m| m.problem.clone()).unwrap_or_default().into());
+    fill(&p.get_languages(), choices(view::languages(&s)), |m| p.set_languages(m));
     p.set_volume(s.volume as f32);
     p.set_muted(s.muted);
     p.set_speed(s.speed as f32);
@@ -277,6 +323,39 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
             },
             id => Command::Audio { track: id.into() },
         });
+    });
+    let (send, settings) = (to_player.clone(), page.clone());
+    p.on_dub(move || match view::dub_button(&state(), &settings.config().player.dub_language) {
+        Some(to) => {
+            send(Command::Sound { to });
+            false
+        }
+        None => true,
+    });
+    let (send, settings) = (to_player.clone(), page.clone());
+    p.on_choose_language(move |n| {
+        let Some(l) = TARGETS.iter().rev().nth(n as usize) else { return };
+        // The first choice is taken as the user's language. The settings can change it.
+        if settings.config().player.dub_language.is_empty() {
+            settings.input("dub_language", Input::Pick(n as usize));
+        }
+        send(Command::Sound { to: Sound::Dub(l.code.into()) });
+    });
+    let (send, settings, weak) = (to_player.clone(), page.clone(), app.as_weak());
+    p.on_prepare_dub(move || match view::to_prepare(&state(), &settings.config().player.dub_language) {
+        Some(to) => send(Command::PrepareDub { to }),
+        None => weak.upgrade().into_iter().for_each(|app| tell(&app, "Choose a language first")),
+    });
+    let g = app.global::<Script>();
+    let weak = app.as_weak();
+    g.on_find(move |_| weak.upgrade().into_iter().for_each(|app| script::find(&app)));
+    let weak = app.as_weak();
+    g.on_save(move |what| weak.upgrade().into_iter().for_each(|app| script::save(&app, &what)));
+    let send = to_player.clone();
+    g.on_go(move |row| {
+        if let Some(to) = script::place(row as usize) {
+            send(Command::Seek { to, rough: false });
+        }
     });
     let send = to_player.clone();
     p.on_choose_subtitle(move |id| send(Command::Subtitle { track: id.into() }));

@@ -1,8 +1,9 @@
 import { Theme, Icon, Icons, Wave, Glass, Label } from "theme.slint";
-import { Player, Choice, Queued, Recent } from "player.slint";
+import { Player, Choice, Queued, Recent, Stretch } from "player.slint";
 import { Tap, Hint, Focus, Menu, Options, Option, Stepper, Slider, Gap } from "parts.slint";
 import { Island } from "island.slint";
 import { Queue } from "queue.slint";
+import { Transcript, Script, Said } from "script.slint";
 import { Start } from "start.slint";
 import { Settings, SettingsPage, Setting, Cap } from "settings.slint";
 import "../fonts/Inter-Regular.otf";
@@ -15,7 +16,7 @@ import "../fonts/NotoSansDevanagari-Regular.ttf";
 import "../fonts/NotoSansDevanagari-Medium.ttf";
 import "../fonts/NotoSansDevanagari-SemiBold.ttf";
 
-export { Player, Choice, Queued, Recent, Settings, Setting, Cap, Theme }
+export { Player, Choice, Queued, Recent, Stretch, Script, Said, Settings, Setting, Cap, Theme }
 
 // The film, drawn by mpv into a texture, and its blurred copy for the glass.
 export global Film {
@@ -34,8 +35,8 @@ export component App inherits Window {
     // Where the film is drawn, and whether its blurred copy is needed right now.
     out property <length> stage-width: side != "" ? root.width - min(400px, root.width * 0.45) : root.width;
     out property <length> stage-height: root.height;
-    out property <bool> glass: Player.open && !settings && (awake || menu != "" || flash.shown || toast.shown || figures);
-    // Open menu: "volume", "sound", "subtitles", "speed", "more", "chapters". Open panel: "queue".
+    out property <bool> glass: Player.open && !settings && (awake || menu != "" || flash.shown || toast.shown || figures || Player.waiting-for-dub);
+    // Open menu: "volume", "sound", "dub", "subtitles", "speed", "more", "chapters". Open panel: "queue", "transcript".
     in-out property <string> menu;
     in-out property <string> side;
     in-out property <bool> figures;
@@ -101,7 +102,7 @@ export component App inherits Window {
                 return accept;
             }
             if (e.text == Key.Escape && (root.menu != "" || root.side != "")) {
-                if (root.menu != "") { root.menu = ""; } else { root.side = ""; }
+                if (root.menu != "") { root.menu = ""; } else { root.side = ""; keys.focus(); }
                 return accept;
             }
             if (e.modifiers.control && e.text == "v") { start.paste(); self.focus(); return accept; }
@@ -110,6 +111,8 @@ export component App inherits Window {
             if (root.does == "settings") { root.open-settings(); }
             if (root.does == "facts" && Player.open) { root.figures = !root.figures; }
             if (root.does == "chapters" && Player.open) { root.show-chapters(); }
+            if (root.does == "transcript" && Player.open) { root.side = root.side == "transcript" ? "" : "transcript"; }
+            if (root.does == "dub" && Player.open && (Player.can-dub || Player.has-dub) && Player.dub()) { root.wake(); root.menu = root.menu == "dub" ? "" : "dub"; }
             if (root.does == "queue" && Player.open) { root.side = root.side == "queue" ? "" : "queue"; }
             root.does == "" ? reject : accept
         }
@@ -148,16 +151,17 @@ export component App inherits Window {
             visible: self.opacity > 0;
             animate opacity { duration: Theme.quick; easing: ease-out; }
             Glass {
-                x: 24px; y: 24px; width: min(name-label.preferred-width + 48px, root.stage-width - 304px); height: 52px; border-radius: 26px;
+                x: 24px; y: 24px; width: min(name-label.preferred-width + 48px, root.stage-width - 348px); height: 52px; border-radius: 26px;
                 blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
                 name-label := Label { x: 24px; width: parent.width - 48px; height: 100%; text: Player.title; font-weight: 500; overflow: elide; }
             }
             Glass {
-                x: parent.width - self.width - 24px; y: 24px; width: 3 * 44px + 12px; height: 52px; border-radius: 26px;
+                x: parent.width - self.width - 24px; y: 24px; width: 4 * 44px + 12px; height: 52px; border-radius: 26px;
                 blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
-                Tap { x: 8px; y: 6px; icon: Icons.queue; label: "Queue"; on: root.side == "queue"; tapped => { root.side = root.side == "queue" ? "" : "queue"; } }
-                Tap { x: 52px; y: 6px; icon: Icons.settings; label: "Settings"; tapped => { root.open-settings(); } }
-                Tap { x: 96px; y: 6px; solid: true; icon: "M4 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0 M10.5 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0 M17 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0"; label: "More"; on: root.menu == "more"; tapped => { more.at-x = root.stage-width - 24px; more.at-y = 84px; root.menu = root.menu == "more" ? "" : "more"; } }
+                Tap { x: 8px; y: 6px; icon: Icons.transcript; label: "What is said"; on: root.side == "transcript"; tapped => { root.side = root.side == "transcript" ? "" : "transcript"; } }
+                Tap { x: 52px; y: 6px; icon: Icons.queue; label: "Queue"; on: root.side == "queue"; tapped => { root.side = root.side == "queue" ? "" : "queue"; } }
+                Tap { x: 96px; y: 6px; icon: Icons.settings; label: "Settings"; tapped => { root.open-settings(); } }
+                Tap { x: 140px; y: 6px; solid: true; icon: "M4 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0 M10.5 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0 M17 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0"; label: "More"; on: root.menu == "more"; tapped => { more.at-x = root.stage-width - 24px; more.at-y = 84px; root.menu = root.menu == "more" ? "" : "more"; } }
             }
             if Hint.text != "": Glass {
                 x: (parent.width - self.width) / 2; y: island.y - 44px; width: hint-label.preferred-width + 28px; height: 32px; border-radius: 16px;
@@ -203,9 +207,26 @@ export component App inherits Window {
                     Label { x: parent.width - 84px; width: 60px; height: 20px; text: round(Player.under-dub * 100) + " %"; font-size: Theme.small; horizontal-alignment: right; } }
                 HorizontalLayout { padding-left: 24px; padding-right: 24px; Slider { value: Player.under-dub; changed-to(v) => { Player.set-under-dub(v); } } }
             }
+            if Player.can-dub: HorizontalLayout { padding-left: 10px; padding-right: 10px; padding-top: 6px;
+                Option { name: Player.has-dub ? "Dub into another language" : "Hear it in your language"; chosen => { root.menu = "dub"; }
+                    Icon { x: parent.width - 34px; y: (parent.height - self.height) / 2; size: 18px; d: "M9.5 6 L15.5 12 L9.5 18"; tint: Theme.text2; } } }
             Gap { }
             Stepper { name: "Sound later or earlier"; value: Player.audio-delay; step(n) => { Player.step("audio-delay", n); } }
             HorizontalLayout { padding-left: 10px; padding-right: 10px; Option { name: "Add a sound file"; icon: Icons.folder; chosen => { root.menu = ""; Player.browse("sound"); } } }
+        }
+        if root.menu == "dub": Menu {
+            title: "Dub";
+            blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
+            most: parent.menu-bottom - 12px; x: max(12px, island.x); y: parent.menu-bottom - self.height;
+            Options { rows: Player.languages; chosen(id) => { root.menu = ""; Player.choose-language(id); } }
+            if Player.making || Player.can-dub: Gap { }
+            if Player.making: HorizontalLayout { padding-left: 24px; padding-right: 24px; padding-top: 4px; padding-bottom: 8px; spacing: 14px;
+                VerticalLayout { alignment: center; Wave { size: 18px; alive: Player.problem == ""; tint: Player.problem == "" ? Theme.accent : Theme.text2; } }
+                Text { text: Player.making-text; color: Theme.text; font-family: Theme.font; font-size: Theme.small; wrap: word-wrap; horizontal-stretch: 1; } }
+            VerticalLayout { padding-left: 10px; padding-right: 10px; spacing: 2px;
+                if Player.can-dub && !(Player.making && Player.making-here && Player.making-whole): Option { name: "Prepare the whole film"; note: "To watch later without waiting"; icon: "M12 4 v10.5 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 h14"; chosen => { Player.prepare-dub(); } }
+                if Player.making: Option { name: "Stop"; icon: Icons.close; chosen => { Player.act("stop_dub"); } }
+            }
         }
         if root.menu == "subtitles": Menu {
             title: "Subtitles";
@@ -284,6 +305,23 @@ export component App inherits Window {
             }
             flash-label := Label { x: 62px; height: 100%; text: Player.flash-text; font-size: Theme.large; font-weight: 500; }
         }
+        // The film stands still for the dub. After a while it offers to go on without.
+        if Player.waiting-for-dub && !Player.waiting: Glass {
+            property <bool> long;
+            Timer { interval: 10s; running: !parent.long; triggered => { parent.long = true; } }
+            width: preparing.preferred-width; height: 60px; border-radius: 30px;
+            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; visible: !flash.shown;
+            blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
+            preparing := HorizontalLayout { height: 100%; padding-left: 24px; padding-right: parent.long ? 8px : 24px; spacing: 14px;
+                VerticalLayout { alignment: center; Wave { size: 24px; alive: true; } }
+                Label { text: "The voice is being prepared"; font-weight: 500; }
+                if parent.long: VerticalLayout { alignment: center; Rectangle {
+                    width: without.preferred-width + 36px; height: 44px; border-radius: 22px; background: go.has-hover ? rgba(255, 255, 255, 0.2) : rgba(255, 255, 255, 0.12);
+                    accessible-role: button; accessible-label: "Go on with the original";
+                    without := Label { width: 100%; height: 100%; text: "Go on with the original"; font-size: Theme.small; font-weight: 500; horizontal-alignment: center; }
+                    go := TouchArea { mouse-cursor: pointer; clicked => { Player.act("go_on"); } } } }
+            }
+        }
         if Player.waiting: Wave { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 56px; alive: true; visible: !flash.shown; }
     }
 
@@ -291,6 +329,8 @@ export component App inherits Window {
     start := Start { visible: !Player.open; can-drop: root.can-drop; settings => { root.open-settings(); } width: 100%; height: 100%; }
 
     if Player.open && root.side == "queue": Queue { x: root.stage-width; width: root.width - root.stage-width; height: 100%; close => { root.side = ""; } }
+
+    if Player.open && root.side == "transcript": Transcript { x: root.stage-width; width: root.width - root.stage-width; height: 100%; close => { root.side = ""; } dub => { root.wake(); root.menu = "dub"; } }
 
     page := SettingsPage { visible: root.settings; width: 100%; height: 100%; close => { root.close-settings(); } }
 
