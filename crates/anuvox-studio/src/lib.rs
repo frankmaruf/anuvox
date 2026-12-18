@@ -189,10 +189,17 @@ async fn make(dirs: &Dirs, wish: &Wish, want: watch::Receiver<Want>, tell: &Send
     // site until it is there. Ending the work ends the fetch; the next one goes on from there.
     let (media, _fetching) = if online::is_link(&address) {
         let (media, fetch) = from_the_internet(dirs, &config, &cache, &address, target.code).await?;
-        let started = fetch.map(|mut c| {
-            c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-            std::fs::write(media.fetch_mark(), b"")?;
-            anyhow::Ok(Fetching { child: tokio::process::Command::from(c).kill_on_drop(true).spawn()?, mark: media.fetch_mark() })
+        let started = fetch.map(|y| {
+            let mark = media.fetch_mark();
+            std::fs::write(&mark, b"")?;
+            let (to, url, done) = (media.path.clone(), address.clone(), mark.clone());
+            let task = tokio::spawn(async move {
+                if let Err(e) = fetch_sound(&y, &url, &to).await {
+                    tracing::warn!("the sound of {url} could not be fetched: {e:#}");
+                }
+                std::fs::remove_file(&done).ok();
+            });
+            anyhow::Ok(Fetching { task, mark })
         });
         (media, started.transpose()?)
     } else {
@@ -232,15 +239,35 @@ async fn make(dirs: &Dirs, wish: &Wish, want: watch::Receiver<Want>, tell: &Send
 /// The sound of a film from the internet on its way. When the work ends, so does the fetch,
 /// and the mark that says it is going on.
 struct Fetching {
-    #[allow(dead_code)] // held, so that it ends with the work
-    child: tokio::process::Child,
+    task: tokio::task::JoinHandle<()>,
     mark: std::path::PathBuf,
 }
 
 impl Drop for Fetching {
     fn drop(&mut self) {
+        // yt-dlp is ended with the task: it is started to be killed when it is let go.
+        self.task.abort();
         std::fs::remove_file(&self.mark).ok();
     }
+}
+
+/// Fetches the sound of a link, trying another format where the site refuses one (see
+/// `online::TRIES`).
+async fn fetch_sound(y: &online::Ytdlp, url: &str, to: &std::path::Path) -> Result<()> {
+    let mut refused = Vec::new();
+    for _ in 0..online::TRIES {
+        let mut c = tokio::process::Command::from(y.fetch_sound(url, to, &refused));
+        let out = c.stdin(std::process::Stdio::null()).kill_on_drop(true).output().await?;
+        if out.status.success() && to.is_file() {
+            return Ok(());
+        }
+        let said = String::from_utf8_lossy(&out.stderr);
+        let Some(id) = online::refused(&String::from_utf8_lossy(&out.stdout), &said) else { bail!("{}", online::explain(&said)) };
+        tracing::info!("{url}: the site refused its format {id}; another is tried");
+        online::forget_part(to);
+        refused.push(id);
+    }
+    bail!("the site refused every format of its sound that was tried ({})", refused.join(", "))
 }
 
 /// How long what yt-dlp said about a link is believed: the address of its sound stops working
@@ -248,8 +275,8 @@ impl Drop for Fetching {
 const RESOLVED_FOR: u64 = 3600;
 
 /// A film from the internet, as yt-dlp describes it, with its subtitles fetched, and the
-/// command that fetches its sound if that is not there yet.
-async fn from_the_internet(dirs: &Dirs, config: &Config, cache: &Cache, address: &str, target: &str) -> Result<(Media, Option<std::process::Command>)> {
+/// yt-dlp that fetches its sound if that is not there yet.
+async fn from_the_internet(dirs: &Dirs, config: &Config, cache: &Cache, address: &str, target: &str) -> Result<(Media, Option<online::Ytdlp>)> {
     let y = online::ytdlp(dirs, config);
     let note = format!("online {}", online::key(address));
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -291,7 +318,7 @@ async fn from_the_internet(dirs: &Dirs, config: &Config, cache: &Cache, address:
     }
     tracing::debug!("{address}: subtitles fetched");
     std::fs::create_dir_all(&folder)?;
-    let fetch = (!media.path.is_file() && o.sound_alone).then(|| y.fetch_sound(address, &media.path));
+    let fetch = (!media.path.is_file() && o.sound_alone).then_some(y);
     Ok((media, fetch))
 }
 

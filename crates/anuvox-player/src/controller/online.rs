@@ -8,8 +8,11 @@ use anuvox_core::{
     online::{self, Online},
 };
 use anyhow::{Context, Result, bail};
-use serde_json::json;
-use std::sync::mpsc::{Receiver, channel};
+use serde_json::{Value, json};
+use std::{
+    sync::mpsc::{Receiver, channel},
+    time::{Duration, Instant},
+};
 
 /// A question to the site on its way.
 pub(super) struct Asking {
@@ -22,6 +25,31 @@ pub(super) struct Asking {
 
 /// What the site answered last, by the film's key.
 pub(super) type Answer = (String, Result<Site, String>);
+
+/// Where mpv's way to the internet keeps yt-dlp's answer for the film it opens.
+pub(super) const YTDL_ANSWER: &str = "user-data/mpv/ytdl/json-subprocess-result";
+
+/// How often a film is opened again without the formats its site refused.
+const AGAIN: usize = 2;
+
+/// A film from the internet that plays this long without its sound has had its sound refused.
+const HEARD_WITHIN: Duration = Duration::from_secs(3);
+
+/// The formats of a film from the internet that its site refused, and those mpv tries now. A
+/// site sometimes refuses one format of a film and gives the others, and mpv does not go on to
+/// another by itself.
+#[derive(Default)]
+pub(super) struct Refused {
+    key: String,
+    formats: Vec<String>,
+    /// The formats mpv tries now, and those of them that are the sound alone.
+    trying: Vec<String>,
+    sound: Vec<String>,
+    again: usize,
+    /// Since when it plays, until its sound has been looked at.
+    playing: Option<Instant>,
+    looked: bool,
+}
 
 fn site(o: &Online) -> Site {
     Site { heights: o.heights.clone(), subtitles: o.subtitles.clone(), live: o.live, language: o.language.clone() }
@@ -84,6 +112,72 @@ impl Controller {
             a.failed = true;
         }
         None
+    }
+
+    /// yt-dlp told mpv which formats it chose. Its answer goes away when the film ends, which
+    /// changes nothing here.
+    pub(super) fn saw_ytdl_answer(&mut self, v: &Value) {
+        if let Some(answer) = v["stdout"].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok()) {
+            self.refused.trying = online::chosen(&answer);
+            let parts = answer["requested_formats"].as_array().cloned().unwrap_or_default();
+            self.refused.sound = parts.iter().filter(|f| f["vcodec"] == "none").filter_map(|f| f["format_id"].as_str().map(String::from)).collect();
+        }
+    }
+
+    /// mpv plays a film from the internet without sound when the site refuses the format of its
+    /// sound alone: no error, just the picture. Seen a few seconds after it plays.
+    pub(super) fn follow_formats(&mut self) {
+        if self.refused.looked || self.refused.sound.is_empty() || self.state.status != Status::Playing {
+            return;
+        }
+        if self.refused.playing.get_or_insert_with(Instant::now).elapsed() < HEARD_WITHIN {
+            return;
+        }
+        self.refused.looked = true;
+        let there = |v: Result<Value>| v.is_ok_and(|v| !v.is_null());
+        let chosen = there(self.mpv.get("current-tracks/audio/id"));
+        if chosen && !there(self.mpv.get("audio-params/format")) {
+            self.refused.trying = std::mem::take(&mut self.refused.sound);
+            if let Err(e) = self.try_other_formats(true) {
+                self.notice(format!("{e:#}"));
+            }
+        }
+    }
+
+    /// What mpv is told to choose for a film from the internet: the quality, without the
+    /// formats its site refused.
+    pub(super) fn formats_for(&mut self, key: &str, quality: Quality) -> String {
+        if self.refused.key != key {
+            self.refused = Refused { key: key.into(), ..Refused::default() };
+        }
+        let r = &mut self.refused;
+        (r.trying, r.sound, r.playing, r.looked) = (vec![], vec![], None, false);
+        online::without(&quality.formats(), &r.formats)
+    }
+
+    /// A film from the internet could not be opened, or played without sound, although yt-dlp
+    /// found formats of it: the site may refuse those. Opens it again without them, a few
+    /// times, from where it is. Says whether it does.
+    pub(super) fn try_other_formats(&mut self, seen: bool) -> Result<bool> {
+        let at = if seen { self.state.position } else { self.item.as_ref().map_or(0.0, |i| i.position) };
+        let Some(key) = self.item.as_ref().filter(|i| i.key == self.refused.key).map(|i| i.key.clone()) else { return Ok(false) };
+        let r = &mut self.refused;
+        if r.trying.is_empty() || r.again >= AGAIN {
+            return Ok(false);
+        }
+        tracing::info!("{key}: formats {:?} could not be opened; others are tried", r.trying);
+        r.formats.append(&mut r.trying);
+        r.again += 1;
+        self.restart_at = Some(at);
+        if !seen {
+            self.item = None; // nothing was seen of it, so nothing is saved
+        }
+        let playing = self.state.status == Status::Playing || !seen;
+        self.load()?;
+        if !playing {
+            self.mpv.set("pause", json!(true))?;
+        }
+        Ok(true)
     }
 
     /// The quality for a film from the internet: its own, or the one of the settings.

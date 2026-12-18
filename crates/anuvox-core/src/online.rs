@@ -143,6 +143,8 @@ pub fn explain(said: &str) -> String {
         "the site does not show it in this country"
     } else if has(&["429", "too many requests"]) {
         "the site asks to wait a while: too many requests came from here"
+    } else if has(&["403", "forbidden"]) {
+        "the site refused to give it. A newer yt-dlp often helps"
     } else if has(&["unable to download webpage", "failed to resolve", "timed out", "connection", "network is unreachable", "name or service not known"]) {
         "the site cannot be reached. Is the computer online?"
     } else if has(&["unavailable", "removed", "not found", "404", "does not exist"]) {
@@ -177,6 +179,53 @@ fn run(cmd: &mut Command) -> Result<Vec<u8>> {
 /// What yt-dlp is asked to fetch as the sound of a film: the sound alone, over plain HTTP where
 /// it can, since parts of it are read from the middle.
 pub const SOUND: &str = "bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio/best[ext=mp4]/best";
+
+/// How many formats are tried, one after another, when a site refuses the one chosen. yt-dlp
+/// goes to the next choice only when one is missing, never when a site refuses to give it; a
+/// site sometimes refuses one format of a film and gives the others.
+pub const TRIES: usize = 4;
+
+/// A choice of formats, as yt-dlp's `-f` takes it, that leaves these out: every format it names
+/// is told so. The ids are quoted: unquoted, yt-dlp compares an id that is a number as a number,
+/// and an id is text, so nothing would be left out.
+pub fn without(choice: &str, refused: &[String]) -> String {
+    let filters: String = refused.iter().map(|id| if id.contains('\'') { format!("[format_id!=\"{id}\"]") } else { format!("[format_id!='{id}']") }).collect();
+    if filters.is_empty() {
+        return choice.to_string();
+    }
+    choice.split('/').map(|one| one.split('+').map(|part| format!("{part}{filters}")).collect::<Vec<_>>().join("+")).collect::<Vec<_>>().join("/")
+}
+
+/// The formats yt-dlp chose, from its `-J` answer: the picture and the sound when they come
+/// apart, or the one there is.
+pub fn chosen(j: &serde_json::Value) -> Vec<String> {
+    match j["requested_formats"].as_array() {
+        Some(parts) => parts.iter().filter_map(|f| f["format_id"].as_str().map(String::from)).collect(),
+        None => j["format_id"].as_str().map(|id| vec![id.to_string()]).unwrap_or_default(),
+    }
+}
+
+/// After a fetch of the sound failed: the format the site refused. None when the fetch did not
+/// get as far as a format, or failed for a reason that is not the format's: the site cannot be
+/// reached, or asks to wait.
+pub fn refused(printed: &str, said: &str) -> Option<String> {
+    let id = printed.lines().map(str::trim).rfind(|l| !l.is_empty())?;
+    let why = explain(said);
+    (!why.starts_with("the site cannot be reached") && !why.starts_with("the site asks to wait")).then(|| id.to_string())
+}
+
+/// Removes what a stopped fetch left of a format, so that the fetch of another one does not go
+/// on from it.
+pub fn forget_part(to: &Path) {
+    let (Some(folder), Some(name)) = (to.parent(), to.file_name()) else { return };
+    let (part, state) = (format!("{}.part", name.to_string_lossy()), format!("{}.ytdl", name.to_string_lossy()));
+    for e in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if n.starts_with(&part) || n == state {
+            std::fs::remove_file(e.path()).ok();
+        }
+    }
+}
 
 /// Anuvox's own copy of yt-dlp, kept current, in its `bin` folder.
 pub fn own_copy(dirs: &crate::config::Dirs) -> PathBuf {
@@ -335,13 +384,31 @@ impl Ytdlp {
         failed
     }
 
-    /// The command that fetches the sound of a link into `to`. yt-dlp writes `to.part` and
-    /// renames it when it is complete, so a file that is there is whole; a stopped fetch goes on
-    /// from where it was.
-    pub fn fetch_sound(&self, url: &str, to: &Path) -> Command {
+    /// The command that fetches the sound of a link into `to`, leaving out formats the site
+    /// refused. yt-dlp writes `to.part` and renames it when it is complete, so a file that is
+    /// there is whole; a stopped fetch goes on from where it was. It prints the id of the format
+    /// before fetching it, so that a refused one is known (see `refused`).
+    pub fn fetch_sound(&self, url: &str, to: &Path, refused: &[String]) -> Command {
         let mut c = self.command();
-        c.args(["-q", "-f", SOUND, "-o"]).arg(to).args(["--", url]);
+        c.args(["-q", "--print", "before_dl:%(format_id)s", "--no-simulate", "-f", &without(SOUND, refused), "-o"]).arg(to).args(["--", url]);
         c
+    }
+
+    /// Fetches the sound of a link into `to`, here and now, trying another format where the
+    /// site refuses one.
+    pub fn fetch_sound_now(&self, url: &str, to: &Path) -> Result<()> {
+        let mut refused_ones = Vec::new();
+        for _ in 0..TRIES {
+            let out = self.fetch_sound(url, to, &refused_ones).stdin(Stdio::null()).output().context("cannot start yt-dlp")?;
+            if out.status.success() && to.is_file() {
+                return Ok(());
+            }
+            let (printed, said) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            let Some(id) = refused(&printed, &said) else { bail!("{}", explain(&said)) };
+            forget_part(to);
+            refused_ones.push(id);
+        }
+        bail!("the site refused every format of its sound that was tried ({})", refused_ones.join(", "))
     }
 }
 
@@ -385,6 +452,35 @@ mod tests {
         // A page with nothing on it, as the address of a film on a site that sells them gives.
         let page = read("https://www.netflix.com/watch/1", &serde_json::json!({"title": "Watch Dark", "formats": []}));
         assert!(page.empty && unplayable(&page).unwrap().contains("DRM"));
+    }
+
+    #[test]
+    fn leaves_out_formats_a_site_refused() {
+        assert_eq!(without(SOUND, &[]), SOUND);
+        let ids = ["251".to_string(), "it's".to_string()];
+        assert_eq!(
+            without("bestvideo[height<=?720]+bestaudio/worst", &ids),
+            "bestvideo[height<=?720][format_id!='251'][format_id!=\"it's\"]+bestaudio[format_id!='251'][format_id!=\"it's\"]/worst[format_id!='251'][format_id!=\"it's\"]"
+        );
+        assert_eq!(chosen(&serde_json::json!({"format_id": "137+251", "requested_formats": [{"format_id": "137"}, {"format_id": "251"}]})), ["137", "251"]);
+        assert_eq!(chosen(&serde_json::json!({"format_id": "18"})), ["18"]);
+        let refusal = "ERROR: unable to download video data: HTTP Error 403: Forbidden";
+        assert_eq!(refused("251\n", refusal).as_deref(), Some("251"));
+        assert_eq!(refused("", refusal), None, "no format was chosen");
+        assert_eq!(
+            refused("251\n", "ERROR: [youtube] x: Unable to download webpage: <urlopen error [Errno -3] Temporary failure in name resolution> (caused by connection)"),
+            None
+        );
+        assert!(explain(refusal).starts_with("the site refused"));
+        let dir = tempfile::tempdir().unwrap();
+        let to = dir.path().join("a.webm");
+        for left in ["a.webm.part", "a.webm.part-Frag3", "a.webm.ytdl", "b.webm.part"] {
+            std::fs::write(dir.path().join(left), "x").unwrap();
+        }
+        forget_part(&to);
+        let mut there: Vec<String> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        there.sort();
+        assert_eq!(there, ["b.webm.part"]);
     }
 
     #[test]

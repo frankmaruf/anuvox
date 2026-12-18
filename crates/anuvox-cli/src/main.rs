@@ -235,10 +235,7 @@ fn fetch(dirs: &Dirs, config: &Config, address: &str, target: &str) -> Result<Me
     let media = Media::online(&o, &folder);
     if !media.path.is_file() && o.sound_alone {
         eprintln!("Fetching the sound of \"{}\"", o.title);
-        let done = y.fetch_sound(address, &media.path).status()?;
-        if !done.success() || !media.path.is_file() {
-            bail!("the sound could not be fetched");
-        }
+        y.fetch_sound_now(address, &media.path).context("the sound could not be fetched")?;
     }
     Ok(media)
 }

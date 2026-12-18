@@ -90,6 +90,7 @@ pub struct Controller {
     answered: Option<online::Answer>,
     /// Where the next film starts, whatever was saved for it: a new quality goes on from here.
     restart_at: Option<f64>,
+    refused: online::Refused,
     saved: Instant,
     looked: Instant,
     /// Until the picture is at the new place, positions mpv reports are old ones.
@@ -133,6 +134,7 @@ const OBSERVED: &[&str] = &[
     "container-fps",
     "frame-drop-count",
     "decoder-frame-drop-count",
+    online::YTDL_ANSWER,
 ];
 
 impl Controller {
@@ -168,6 +170,7 @@ impl Controller {
             asking: None,
             answered: None,
             restart_at: None,
+            refused: online::Refused::default(),
             saved: now,
             looked: now,
             seeking: None,
@@ -676,7 +679,8 @@ impl Controller {
         let start = self.restart_at.take().or(if p.resume { item.resume_at() } else { None });
         if link {
             let quality = self.quality_of(item.quality.as_deref());
-            self.mpv.set("ytdl-format", json!(quality.formats()))?;
+            let formats = self.formats_for(&item.key, quality);
+            self.mpv.set("ytdl-format", json!(formats))?;
             self.state.quality = Some(quality);
             self.ask_site(&item.key, &item.source, &item.title);
         } else {
@@ -743,6 +747,9 @@ impl Controller {
     }
 
     fn failed(&mut self, why: &str) -> Result<()> {
+        if self.try_other_formats(false)? {
+            return Ok(());
+        }
         let title = self.queue.current().map(|e| e.title.clone()).unwrap_or_default();
         // mpv says little about a film from the internet; the site says why, perhaps later.
         let source = self.queue.current().map(|e| e.source.clone()).unwrap_or_default();
@@ -854,6 +861,7 @@ impl Controller {
         self.follow_dub();
         self.follow_making();
         self.follow_site();
+        self.follow_formats();
         let speaking = self.voice.as_ref().is_some_and(|v| v.speaking) && self.state.status == Status::Playing;
         if speaking != self.state.speaking {
             (self.state.speaking, self.changed) = (speaking, true);
@@ -969,6 +977,10 @@ impl Controller {
     }
 
     fn property(&mut self, name: &str, v: &Value) -> Result<()> {
+        if name == online::YTDL_ANSWER {
+            self.saw_ytdl_answer(v);
+            return Ok(());
+        }
         let s = &mut self.state;
         let number = v.as_f64();
         let now = Instant::now();

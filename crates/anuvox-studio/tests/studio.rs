@@ -159,6 +159,24 @@ fn dubs_a_film_from_the_internet_and_says_why_not_where_it_cannot() {
 }
 
 #[test]
+fn the_sound_comes_in_another_format_when_the_site_refuses_one() {
+    let p = Place::new(60);
+    // The site gives format 251 as an address, refuses it when it is read, and gives the others.
+    let link = format!("https://stand.in/watch?v=z&f={}&d=60&refuse=251", serve(&p.film));
+    let mut s = Studio::start(&p.dirs).unwrap();
+    let key = anuvox_core::online::key(&link);
+    s.wish(Some(Wish { film: link.clone().into(), key: key.clone(), ..p.wish(Want { whole: true, ..Want::default() }) }));
+    let dub = until(&mut s, 30, "the whole film", finished);
+    assert!(dub.lines.len() > 2 && dub.lines.iter().all(|l| l.clip.is_some()), "{} lines", dub.lines.len());
+    let folder = p.dirs.data.join("online");
+    let mut there: Vec<String> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    there.sort();
+    assert_eq!(there, [format!("{}.mkv", anuvox_core::online::file_stem(&key))], "the whole sound, and nothing of the refused one");
+    drop(s);
+    assert!(p.running().is_empty(), "{:?}", p.running());
+}
+
+#[test]
 fn a_used_up_plan_is_left_alone_and_other_errors_are_tried_again() {
     let p = Place::new(60);
     p.behave("limit");
