@@ -47,7 +47,7 @@ async fn main() -> anyhow::Result<()> {
             errors.sort_by(f64::total_cmp);
             let at = |q: f64| errors[((errors.len() - 1) as f64 * q) as usize];
             println!(
-                "fits: scale {:.5} shift {:.2}, {:.3} against {:.3} elsewhere ({:.2} times), {} subtitles counted, samples off {:?}",
+                "fits: scale {:.5} shift {:.2}, {:.3} against {:.3} elsewhere ({:.3} times), {} subtitles counted, samples off {:?}",
                 f.sync.scale,
                 f.sync.shift,
                 f.fit,
@@ -58,7 +58,13 @@ async fn main() -> anyhow::Result<()> {
             );
             println!("error against the true times: median {:.2} s, 90% {:.2} s, most {:.2} s", at(0.5), at(0.9), at(1.0));
         }
-        Err(e) => println!("refused: {e}\n{measured:?}"),
+        Err(e) => println!(
+            "refused: {e}; {:.3} against {:.3} elsewhere ({:.3} times), {} subtitles counted",
+            measured.fit,
+            measured.chance,
+            measured.fit / measured.chance,
+            measured.counted
+        ),
     }
     Ok(())
 }

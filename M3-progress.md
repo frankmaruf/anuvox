@@ -64,7 +64,8 @@ Found on the way: the glass of the window had shown a frozen picture since it wa
 - **Keys in the system keyring**: in M3's list, but nothing needs one yet. It comes with the first engine that does (M5).
 - Films from the internet (M4). The button does not appear there. Their subtitles (FR-ASR-005 for sites) come with them.
 - Subtitles as pictures (Blu-ray, DVD) would have to be read first; such films are listened to. Searching subtitles online (FR-PLAY-039) is not built.
-- Subtitles inside a film are read by reading the whole file, once: 0.15 s for 200 MB from memory, but perhaps half a minute for a large film on a hard disk, before the first line of its first dub.
+- Subtitles inside a film are read by reading the whole file, once, before the first line of its first dub: a film of 2 GB took 1.4 s from this computer's SSD when it was not in memory, 0.4 s when it was. From a hard disk it would be about 15 s per 2 GB (not measured).
+- A film spoken in the dub's language with subtitles in it is refused, as when listening; that costs one language detection, once.
 - On Windows none of this has run.
 
 ## Design: a dub is made of pieces
@@ -90,7 +91,7 @@ Subtitles are text someone has already written, usually better than any recognit
 
 - **Which ones.** Subtitles in the language of the dub first: they are spoken as written, with no translation. Then those in the spoken language, as far as the file names it, since they say what is said. Then English, the most common translation. At most three are tried.
 - **Do they fit?** Six stretches of ninety seconds, spread over the film where most is said, are listened to with the speech detection (about four seconds). Where subtitles begin should be where speech begins after a pause. Every shift up to a minute either way and every common change of frame rate (25, 24 and 23.976 pictures a second, 30 and 29.97) is tried; the best must count at least 1.35 times as much as the best place that puts no stretch where it does. A stretch that clearly fits elsewhere means another cut, and the subtitles are refused. The result is kept, so this happens once per film and subtitle file.
-- **Measured** on the four public clips with human subtitles of M0, moved by 2.5 s, stretched from 25 to 23.976 pictures a second, drifting by a thousandth: all 30 cases found, line starts within 0.19 s of the truth; the best place came to 1.48 to 4.46 times the best elsewhere. The subtitles of one clip held against another clip's speech: all 24 cases refused, at most 1.10 times. The first measure tried, how much of the time subtitles and speech cover together, failed on talks where both run without a pause, and was dropped.
+- **Measured** on the four public clips with human subtitles of M0, moved by 2.5 s, stretched from 25 to 23.976 pictures a second, drifting by a thousandth: all 30 cases found, line starts within 0.19 s of the truth; the best place came to 1.48 to 4.46 times the best elsewhere (the lowest for the fastest speech found, 15 letters a second). The subtitles of one clip held against another clip's speech: all 24 cases refused, at most 1.15 times. Measured again on the final code. The first measure tried, how much of the time subtitles and speech cover together, failed on talks where both run without a pause, and was dropped.
 - **Lines.** A subtitle belongs to the piece that holds its middle, and its line begins where its speech begins. A subtitle under which nobody speaks (credits, descriptions) is left out, and so is everything in brackets, songs, names in capitals before what is said, and styles named for signs and songs. Two people in one subtitle, each with a dash, become two lines when the speech has two beginnings there.
 - **What it was made from** is part of the dub. A dub that exists is gone on with the same way, so nothing is made twice: a film half dubbed by listening goes on by listening. "Listen to the film instead" and "Read its subtitles instead" in the dub menu make another dub beside it.
 - If the subtitles do not fit, the film is listened to, and the reason is in the log. Asked for by name (the menu, `--subtitles`), the dub stops with the reason instead.
@@ -127,7 +128,7 @@ The player knows the studio only as an interface, as it knows mpv. Tests use a s
 
 ## Tests
 
-181 automated tests, among them the pieces of a film with beeps as speech, the same with subtitles that are late, stretched, in the dub's language or of another film, the studio with stand-ins for every program, and five new player scenarios over both connections to mpv. The tour of the window has 82 steps, 23 of them about dubs, voices, subtitles and the transcript.
+182 automated tests, among them the pieces of a film with beeps as speech, the same with subtitles that are late, stretched, in the dub's language, inside the film or of another film, the studio with stand-ins for every program, and five new player scenarios over both connections to mpv. The tour of the window has 81 steps, 22 of them about dubs, voices, subtitles and the transcript.
 
 - `tools/stand-ins/`: programs that take the place of recognition, Claude and voice. No model, no account, no cost.
 - `cargo run --release -p anuvox-studio --example first_line -- FILM bn 0 600`: how long until the first line, and whether the dub stays ahead. Uses the real settings, and so the Claude plan named there.

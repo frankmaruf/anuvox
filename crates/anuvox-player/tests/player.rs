@@ -788,6 +788,14 @@ fn a_dub_is_made_from_subtitles_or_by_listening(connect: Connect) {
     dub.subtitles = Some(Source { pick: Pick::Track(0), language: Some("en".into()) });
     maker.say(News::Grown { key: media::identity(Path::new(&film)).unwrap(), dub: Arc::new(dub), step: Step::Speaking, done: 0.1 });
     until(&mut c, 2.0, "it says where the words come from", |s| s.dub_from.as_deref() == Some("the English subtitles"));
+    // Subtitles that cannot be used: the dub goes on as it was made, and the user is told.
+    c.apply(C::DubFrom { subtitles: true });
+    let wish = maker.last().unwrap();
+    assert_eq!(wish.origin, Origin::Subtitles(None));
+    maker.say(News::Failed { key: wish.key.clone(), target: "bn".into(), reason: "its subtitles cannot be used (they belong to another cut of the film)".into(), again_in: None });
+    until(&mut c, 2.0, "it goes on by listening", |s| s.notice.as_ref().is_some_and(|n| n.1.starts_with("Its subtitles cannot be used") && n.1.ends_with("listened to instead")));
+    let (wish, making) = (maker.last().unwrap(), c.state().making.clone().unwrap());
+    assert!(wish.origin == Origin::Best && making.problem.is_none() && making.here, "{wish:?} {making:?}");
     c.apply(C::DubFrom { subtitles: false });
     let wish = maker.last().unwrap();
     assert!(wish.origin == Origin::Speech && wish.target == "bn" && !wish.want.whole, "{wish:?}");

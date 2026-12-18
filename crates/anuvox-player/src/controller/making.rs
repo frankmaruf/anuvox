@@ -228,6 +228,17 @@ impl Controller {
                 self.take_dub(&key, dub);
                 self.changed = true;
             }
+            News::Failed { key, target, reason, again_in } if wanted(&key, &target) && again_in.is_none() && self.read_in_vain(&key) => {
+                // The subtitles that were asked for cannot be used: the dub goes on as it was made.
+                self.dubbing.origin = None;
+                let mut why = reason.chars();
+                let first = why.next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default();
+                self.notice(format!("{first}{}. The film is listened to instead", why.as_str()));
+                if let Some((language, whole)) = self.state.making.as_ref().map(|m| (m.language.clone(), m.whole)) {
+                    self.make_dub(&language, whole).ok();
+                }
+                self.changed = true;
+            }
             News::Failed { key, target, reason, again_in } if wanted(&key, &target) => {
                 let when = match again_in.map(|t| t.as_secs().div_ceil(60)) {
                     None => String::new(),
@@ -241,6 +252,11 @@ impl Controller {
             }
             _ => {}
         }
+    }
+
+    /// The user asked for this film's subtitles.
+    fn read_in_vain(&self, key: &str) -> bool {
+        self.dubbing.origin.as_ref().is_some_and(|(k, o)| k == key && matches!(o, Origin::Subtitles(_)))
     }
 
     /// Takes a grown dub into the film, if it is the film's.

@@ -237,6 +237,9 @@ impl<'a> Ear<'a> {
         for offer in offers.iter().take(3) {
             match self.fit(offer, folder).await {
                 Ok(written) => {
+                    if offer.language.as_deref().is_some_and(|l| crate::lang::same(l, target)) {
+                        self.not_spoken_already(&written.0, target).await?;
+                    }
                     tracing::info!("reading {} instead of listening", offer.name());
                     self.written = Some(written);
                     return Ok(());
@@ -256,6 +259,23 @@ impl<'a> Ear<'a> {
                 Ok(())
             }
         }
+    }
+
+    /// Subtitles in the language of the dub are spoken as written, unless the film speaks it
+    /// already. The spoken language is asked for once, as when listening.
+    async fn not_spoken_already(&self, subs: &Subtitles, target: &str) -> Result<()> {
+        let Some((start, end)) = subtitles::samples(&subs.cues, self.media.seconds).first().copied() else { return Ok(()) };
+        let k = self.at((start + end) / 2.0).await?;
+        let spoken = {
+            let _turn = self.after_the_voice().await;
+            let sound = self.sound(k).await?;
+            self.find_language(k, &sound).await.ok()
+        };
+        if spoken.is_some_and(|s| crate::lang::same(&s, target)) {
+            let name = crate::lang::name(target).unwrap_or(target);
+            return Err(Hopeless(format!("the speech is already in {name}, so there is nothing to dub")).into());
+        }
+        Ok(())
     }
 
     /// Reads subtitles and finds where they belong, once for each film.
@@ -1431,9 +1451,39 @@ mod tests {
         let dub = f.from(Origin::Best, "bn", &asr, &mut words).await.unwrap();
         assert_eq!((words.calls, asr.heard.load(SeqCst), dub.source.as_str()), (0, 0, "bn"), "no translation, no listening");
         assert!(dub.made_with.starts_with("as written + ") && dub.lines.iter().all(|l| l.translation == l.line.text && l.clip.is_some()));
-        // English subtitles of a film that is spoken in English give no English dub: they are the same.
+        // English subtitles of a film spoken in Japanese: an English dub without translation.
         let english = f.from(Origin::Subtitles(Some(Pick::File(f.dir.path().join("film.en.srt")))), "en", &asr, &mut words).await.unwrap();
         assert_eq!((english.source.as_str(), words.calls), ("en", 0));
+        // Bengali subtitles of a film spoken in Bengali: nothing to dub.
+        let f = film(300.0, &beeps);
+        f.subtitles("film.bn.srt", &beeps, Sync::SAME);
+        let bengali = Beeps { guesses: Lock::new(vec![("bn", 0.95)]), ..Default::default() };
+        let e = f.from(Origin::Best, "bn", &bengali, &mut words).await.unwrap_err();
+        assert!(e.is::<Hopeless>() && e.to_string().contains("already in Bengali"), "{e:#}");
+    }
+
+    #[tokio::test]
+    async fn subtitles_inside_the_film_are_read_once() {
+        let beeps = talk(300.0);
+        let mut f = film(300.0, &beeps);
+        f.subtitles("own.srt", &beeps, Sync { scale: 1.001, shift: 0.8 });
+        let with = f.dir.path().join("with.mkv");
+        let args = ["-nostdin", "-v", "error", "-i"];
+        let both = ["-map", "0", "-map", "1", "-c:a", "copy", "-c:s", "srt", "-metadata:s:s:0", "language=eng"];
+        media::run(std::process::Command::new("ffmpeg").args(args).arg(&f.media.path).arg("-i").arg(f.dir.path().join("own.srt")).args(both).arg(&with)).unwrap();
+        std::fs::remove_file(f.dir.path().join("own.srt")).unwrap();
+        f.media = Media::open(&with).unwrap();
+        assert_eq!((f.media.subtitles.len(), f.media.subtitles[0].language.as_deref()), (1, Some("eng")));
+        let (asr, mut words) = (Beeps::default(), Words::default());
+        let dub = f.from(Origin::Best, "bn", &asr, &mut words).await.unwrap();
+        assert_eq!(dub.subtitles, Some(subtitles::Source { pick: Pick::Track(0), language: Some("en".into()) }));
+        assert_eq!((asr.heard.load(SeqCst), dub.lines.len()), (0, beeps.len()));
+        // Kept, so that the film is read only once; another dub reads what was kept.
+        let kept = f.cache.folder("subtitles").join(format!("{}.0.{}.srt", f.media.id, subtitles::VERSION));
+        assert!(std::fs::read_to_string(&kept).unwrap().contains("said 7"));
+        std::fs::write(&kept, std::fs::read_to_string(&kept).unwrap().replace("said 7", "told 7")).unwrap();
+        let again = f.from(Origin::Subtitles(Some(Pick::Track(0))), "hi", &asr, &mut words).await.unwrap();
+        assert_eq!((again.lines.len(), again.lines[7].line.text.as_str(), asr.heard.load(SeqCst)), (beeps.len(), "told 7", 0));
     }
 
     #[tokio::test]

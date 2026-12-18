@@ -152,9 +152,10 @@ fn beside(film: &Path) -> Vec<Offer> {
                 continue;
             }
             let rest = if named {
+                // "Ep1" is not "Ep10".
                 match rest.strip_prefix(&stem) {
-                    Some(r) => r,
-                    None => continue,
+                    Some(r) if !r.starts_with(char::is_alphanumeric) => r,
+                    _ => continue,
                 }
             } else {
                 rest
@@ -574,8 +575,8 @@ fn middle(tried: impl Iterator<Item = (f64, f64)>) -> (f64, f64) {
 }
 
 /// Found by holding the subtitles of four public clips against their own speech, moved and
-/// stretched, and against each other's: M3-progress.md. Right ones came to 1.73 times the best
-/// elsewhere and more, wrong ones to 1.06 at most.
+/// stretched, and against each other's: M3-progress.md. Right ones came to 1.48 times the best
+/// elsewhere and more, wrong ones to 1.15 at most.
 const LEAD: f64 = 1.35;
 const FEWEST: usize = 15;
 /// A sample that fits by itself this much better somewhere else belongs to another cut.
@@ -677,7 +678,7 @@ mod tests {
     fn finds_files_named_after_the_film() {
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path();
-        for f in ["Film.mkv", "Film.en.srt", "Film.Bengali.forced.srt", "Film.SDH.ass", "Other.srt", "Film.txt", "Subs/Film/2_Hindi.srt", "Subs/Film.ja.vtt"] {
+        for f in ["Film.mkv", "Film.en.srt", "Film.Bengali.forced.srt", "Film.SDH.ass", "Other.srt", "Film.txt", "Subs/Film/2_Hindi.srt", "Subs/Film.ja.vtt", "Film2.en.srt"] {
             std::fs::create_dir_all(d.join(f).parent().unwrap()).unwrap();
             std::fs::write(d.join(f), "").unwrap();
         }
