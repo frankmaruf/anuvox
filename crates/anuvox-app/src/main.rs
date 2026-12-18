@@ -150,8 +150,16 @@ fn main() -> Result<()> {
         slint::Timer::single_shot(Duration::from_secs(2), move || drop(send.send(Command::Pause)));
     }
     if let Some(language) = args.check_dub {
-        let send = send.clone();
-        slint::Timer::single_shot(Duration::from_secs(1), move || drop(send.send(Command::Sound { to: Sound::Dub(language) })));
+        // Once the film plays: one from the internet takes some seconds to open.
+        let (send, timer) = (send.clone(), Box::leak(Box::new(slint::Timer::default())));
+        let mut sent = false;
+        timer.start(slint::TimerMode::Repeated, Duration::from_millis(200), move || {
+            let s = window::state();
+            if !sent && s.status == anuvox_player::control::Status::Playing && s.duration > 0.0 {
+                sent = true;
+                send.send(Command::Sound { to: Sound::Dub(language.clone()) }).ok();
+            }
+        });
     }
     if let Some(folder) = args.tour {
         tour::start(&app, folder, args.items, send.clone(), window::state);

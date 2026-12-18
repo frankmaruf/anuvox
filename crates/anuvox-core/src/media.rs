@@ -34,6 +34,8 @@ pub struct Media {
     /// being fetched to, is complete, and the browser to say to the site.
     pub stream: Option<String>,
     pub agent: Option<String>,
+    /// It is from the internet: the site says what it speaks, and gives its subtitles.
+    pub site: bool,
 }
 
 /// A subtitle track inside the file.
@@ -104,7 +106,7 @@ impl Media {
             .collect();
         let audio_languages: Vec<_> = of("audio").iter().map(|s| tag(s, "language")).collect();
         let seconds = j["format"]["duration"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0.0);
-        Ok(Media { id: identity(&path)?, seconds, audio_tracks: audio_languages.len(), track: 0, audio_languages, subtitles, path, stream: None, agent: None })
+        Ok(Media { id: identity(&path)?, seconds, audio_tracks: audio_languages.len(), track: 0, audio_languages, subtitles, path, stream: None, agent: None, site: false })
     }
 
     /// A film from the internet, as yt-dlp described it. Its sound is fetched into `folder`;
@@ -119,8 +121,9 @@ impl Media {
             track: 0,
             audio_languages: vec![o.language.clone()],
             subtitles: vec![],
-            stream: o.sound.as_ref().map(|s| s.0.clone()),
+            stream: o.sound.as_ref().filter(|_| o.sound_seekable).map(|s| s.0.clone()),
             agent: o.agent.clone(),
+            site: true,
         }
     }
 
@@ -159,8 +162,9 @@ impl Media {
     /// A stretch of the audio track as 16 kHz mono, on the media's own clock. Always as
     /// long as asked for, with silence where the track has nothing.
     pub fn extract_speech(&self, start: f64, end: f64, out: &Path) -> Result<()> {
-        let first = self.extract_from(start, end, out);
-        if first.is_err() && self.stream.is_some() {
+        // A film from the internet whose sound cannot be read from the site waits for it.
+        let first = if self.stream.is_none() && !self.path.is_file() && self.fetching() { Err(anyhow::anyhow!("not fetched yet")) } else { self.extract_from(start, end, out) };
+        if first.is_err() && (self.stream.is_some() || self.fetching()) {
             // The site may refuse to be read from the middle; then the file being fetched is
             // waited for, as long as it grows.
             let (mut size, mut grew) = (0, std::time::Instant::now());

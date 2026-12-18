@@ -79,6 +79,15 @@ const RECENT: Duration = Duration::from_secs(3600);
 
 /// Keeps the sound of dubs within the limit of the settings, sparing this film.
 pub fn trim(dirs: &Dirs, spare: &[String]) -> Result<anuvox_core::cache::Trimmed> {
+    // The sound and subtitles fetched for films from the internet go after a week unused: they
+    // are fetched again in seconds when they are wanted.
+    let week = Duration::from_secs(7 * 24 * 3600);
+    for e in std::fs::read_dir(dirs.data.join("online")).into_iter().flatten().flatten() {
+        let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default() > week);
+        if old {
+            std::fs::remove_file(e.path()).ok();
+        }
+    }
     let config = Config::load(dirs)?;
     let cache = Cache::open(&dirs.data.join("anuvox.db"), &dirs.data.join("clips"))?;
     cache.trim((config.dub.limit_gb.max(0.0) * 1e9) as u64, spare, RECENT)
@@ -282,7 +291,7 @@ async fn from_the_internet(dirs: &Dirs, config: &Config, cache: &Cache, address:
     }
     tracing::debug!("{address}: subtitles fetched");
     std::fs::create_dir_all(&folder)?;
-    let fetch = (!media.path.is_file()).then(|| y.fetch_sound(address, &media.path));
+    let fetch = (!media.path.is_file() && o.sound_alone).then(|| y.fetch_sound(address, &media.path));
     Ok((media, fetch))
 }
 

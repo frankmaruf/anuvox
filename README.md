@@ -2,7 +2,7 @@
 
 Listen to a video in your own language: Anuvox recognizes the speech of a film, translates it and speaks it in Bengali, Hindi or English, in time with the picture.
 
-Status: the window plays films, dubs them while they are watched, and shows what is said. The same works from the command line. New and little used so far. What it should become is in [anuvox-requirements.md](anuvox-requirements.md), the measurements behind the design are in [M0-results.md](M0-results.md), [M1-results.md](M1-results.md), [M2-progress.md](M2-progress.md) and [M3-progress.md](M3-progress.md).
+Status: the window plays films, dubs them while they are watched, and shows what is said. The same works from the command line. New and little used so far. What it should become is in [anuvox-requirements.md](anuvox-requirements.md), the measurements behind the design are in [M0-results.md](M0-results.md), [M1-results.md](M1-results.md), [M2-progress.md](M2-progress.md), [M3-progress.md](M3-progress.md) and [M4-progress.md](M4-progress.md).
 
 ## Use
 
@@ -25,6 +25,8 @@ anuvox profile list                      # Claude Code profiles, and which one t
 In the window, the button with the wave dubs the film while you watch. The film waits a moment for the voice, about half a minute the first time. A right click on it offers the other languages and preparing the whole film. The first time, a short guide asks for your language. Every speaker gets a voice of their own (man, woman or child) when `anuvox-speakers` is installed (tools/speakers). The dub menu also corrects the language the film was heard as, and lists the versions of a dub to choose or delete. Dub sound is kept within 5 GB; the dubs heard longest ago give theirs up first, and their words stay.
 
 A film with subtitles, inside it or beside it (`film.en.srt`), is dubbed from them when they fit it: faster, nothing is misheard, and English subtitles need no translation for an English dub. Settings, Dubbing turns this off; the dub menu switches for one film.
+
+Addresses work like files: paste one (Ctrl+V) to play it, choose its quality under More, Quality, and dub it with the same button; `anuvox prepare ADDRESS --to bn` prepares one ahead. The site's subtitles are used where they fit. YouTube needs a current yt-dlp: Settings, Advanced, "Keep yt-dlp current" fetches it from its makers and keeps it so. See [M4-progress.md](M4-progress.md).
 
 The original file is only ever read. `--from ja` overrides the detected language. Each language keeps its own dub; `play --to hi` or `--to original` chooses one, and the choice is remembered for that film.
 

@@ -26,7 +26,7 @@ file=$(get f); seconds=$(get d); lang=$(get lang); subs=$(get subs)
 if [ -n "$json" ]; then
   s=""; [ -n "$subs" ] && s="\"$subs\": [{\"ext\": \"vtt\", \"url\": \"$file.$subs.vtt\"}]"
   l="null"; [ -n "$lang" ] && l="\"$lang\""
-  printf '{"id": "standin", "title": "A film from the stand-in", "duration": %s, "url": "%s", "ext": "mkv", "language": %s, "formats": [{"height": 360, "url": "%s"}, {"height": 720, "url": "%s"}], "subtitles": {%s}}\n' "$seconds" "$file" "$l" "$file" "$file" "$s"
+  printf '{"id": "standin", "title": "A film from the stand-in", "duration": %s, "url": "%s", "ext": "mkv", "vcodec": "none", "protocol": "https", "language": %s, "formats": [{"height": 360, "url": "%s"}, {"height": 720, "url": "%s"}], "subtitles": {%s}}\n' "$seconds" "$file" "$l" "$file" "$file" "$s"
   exit 0
 fi
 # A fetch: the file is written where it was asked for, by way of .part as yt-dlp does.

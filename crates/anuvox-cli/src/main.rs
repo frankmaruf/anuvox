@@ -233,7 +233,7 @@ fn fetch(dirs: &Dirs, config: &Config, address: &str, target: &str) -> Result<Me
         eprintln!("Subtitles not fetched: {failed}");
     }
     let media = Media::online(&o, &folder);
-    if !media.path.is_file() {
+    if !media.path.is_file() && o.sound_alone {
         eprintln!("Fetching the sound of \"{}\"", o.title);
         let done = y.fetch_sound(address, &media.path).status()?;
         if !done.success() || !media.path.is_file() {

@@ -180,7 +180,7 @@ Priority: **M** = must have for version 1, **S** = should have, **L** = later.
 | FR-SRC-003 | If a URL cannot be resolved (unsupported site, DRM, geo-block, login needed), show the yt-dlp reason in plain words and suggest updating yt-dlp. Never fail silently. | M |
 | FR-SRC-004 | Detect on startup whether mpv, ffmpeg and yt-dlp are present and recent enough. Show a clear setup message naming the missing tool. | M |
 | FR-SRC-005 | Recent items list with resume position per item. | S |
-| FR-SRC-006 | yt-dlp is kept up to date by Anuvox itself, independent of Anuvox releases and of the system's package. Sites change every few weeks, so an old copy stops working. | M |
+| FR-SRC-006 | yt-dlp is kept up to date by Anuvox itself, independent of Anuvox releases and of the system's package. Sites change every few weeks, so an old copy stops working. **Built in M4 (2026-12-18), off until the owner switches it on**, since it fetches a program and runs it; checked against the checksums its makers publish. | M |
 | FR-SRC-007 | Online playlists and channels open as a queue. Sponsored segments can be skipped (SponsorBlock). | S |
 | FR-SRC-008 | Keep an online video for offline viewing, for personal use and where the site allows it. | S |
 | FR-SRC-009 | Sites that need a login use the login of a chosen browser. Proxy setting. | S |

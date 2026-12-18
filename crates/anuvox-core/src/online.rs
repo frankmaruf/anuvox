@@ -81,6 +81,14 @@ pub struct Online {
     /// The browser yt-dlp says it is, which the site wants to see again for the sound.
     #[serde(default)]
     pub agent: Option<String>,
+    /// The sound comes alone, without the picture: worth fetching. Otherwise fetching it would
+    /// mean fetching the whole film, and it is only read from the site where needed.
+    #[serde(default)]
+    pub sound_alone: bool,
+    /// The sound is a plain file on the site, which can be read from the middle exactly. A
+    /// stream in parts (HLS, DASH) lands seconds off; it is fetched first.
+    #[serde(default)]
+    pub sound_seekable: bool,
 }
 
 /// Reads yt-dlp's answer, as `-J` gives it.
@@ -110,6 +118,8 @@ pub fn read(url: &str, j: &serde_json::Value) -> Online {
         empty: formats.is_empty() && sound.is_none(),
         language: j["language"].as_str().filter(|l| !l.is_empty()).map(String::from),
         agent: j["http_headers"]["User-Agent"].as_str().map(String::from),
+        sound_alone: j["vcodec"].as_str() == Some("none"),
+        sound_seekable: matches!(j["protocol"].as_str(), Some("http" | "https")),
         subtitle_files,
         sound,
         subtitles,
@@ -166,7 +176,7 @@ fn run(cmd: &mut Command) -> Result<Vec<u8>> {
 
 /// What yt-dlp is asked to fetch as the sound of a film: the sound alone, over plain HTTP where
 /// it can, since parts of it are read from the middle.
-pub const SOUND: &str = "bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio/best";
+pub const SOUND: &str = "bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio/best[ext=mp4]/best";
 
 /// Anuvox's own copy of yt-dlp, kept current, in its `bin` folder.
 pub fn own_copy(dirs: &crate::config::Dirs) -> PathBuf {

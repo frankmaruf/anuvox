@@ -255,7 +255,7 @@ impl<'a> Ear<'a> {
         let mut spoken = self.media.audio_languages.get(self.media.track).cloned().flatten();
         let unusual = |o: &Offer| o.language.as_deref().is_some_and(|l| !crate::lang::same(l, target) && !crate::lang::same(l, "en"));
         // A site says it as it was uploaded; a file's own word can be wrong.
-        let believed = spoken.is_some() && self.media.stream.is_some();
+        let believed = spoken.is_some() && self.media.site;
         if first.is_none() && !must && offers.iter().any(unusual) && !believed {
             spoken = self.spoken().await.or(spoken);
         }
@@ -274,9 +274,21 @@ impl<'a> Ear<'a> {
             }
         }
         let mut why = Vec::new();
+        let mut refused: Vec<&Offer> = Vec::new();
         for offer in offers.iter().take(3) {
             match self.fit(offer, folder).await {
-                Ok(written) => {
+                Ok(mut written) => {
+                    let mut offer = offer;
+                    // Subtitles a site gives for one video share its clock. Those that rank
+                    // higher but were too coarse to be held against the speech by themselves go
+                    // by the clock of these.
+                    if self.media.site
+                        && let Some(better) = refused.first()
+                        && let Ok(subs) = subtitles::read(self.media, better, folder)
+                    {
+                        tracing::info!("{} go by the clock of {}", better.name(), offer.name());
+                        (written, offer) = ((subs, written.1), better);
+                    }
                     if offer.language.as_deref().is_some_and(|l| crate::lang::same(l, target)) {
                         self.not_spoken_already(target).await?;
                     }
@@ -284,7 +296,13 @@ impl<'a> Ear<'a> {
                     self.written = Some(written);
                     return Ok(());
                 }
-                Err(e) if e.is::<Unfit>() || e.is::<Unreadable>() => why.push(format!("{}: {e}", offer.name())),
+                Err(e) if e.is::<Unfit>() => {
+                    if !e.to_string().contains("another cut") {
+                        refused.push(offer);
+                    }
+                    why.push(format!("{}: {e}", offer.name()));
+                }
+                Err(e) if e.is::<Unreadable>() => why.push(format!("{}: {e}", offer.name())),
                 Err(e) => return Err(e),
             }
         }
@@ -304,7 +322,13 @@ impl<'a> Ear<'a> {
     /// Subtitles in the language of the dub are spoken as written, unless the film speaks it
     /// already. The spoken language is asked for once, as when listening.
     async fn not_spoken_already(&self, target: &str) -> Result<()> {
-        if self.spoken().await.is_some_and(|s| crate::lang::same(&s, target)) {
+        // A site says what its film speaks; a file is listened to.
+        let site_says = self.media.audio_languages.first().cloned().flatten().filter(|_| self.media.site);
+        let spoken = match site_says {
+            Some(l) => Some(l),
+            None => self.spoken().await,
+        };
+        if spoken.is_some_and(|s| crate::lang::same(&s, target)) {
             let name = crate::lang::name(target).unwrap_or(target);
             return Err(Hopeless(format!("the speech is already in {name}, so there is nothing to dub")).into());
         }
