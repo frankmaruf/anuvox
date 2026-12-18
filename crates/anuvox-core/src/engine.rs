@@ -1,6 +1,6 @@
 //! Engine roles. Each has several possible implementations; tests use fakes.
 
-use crate::{Line, lang::Lang};
+use crate::{Line, lang::Lang, speakers::Kind};
 use anyhow::Result;
 use async_trait::async_trait;
 use std::{collections::BTreeMap, path::Path};
@@ -125,6 +125,20 @@ pub trait Tts: Send + Sync {
     /// Speaks each text and hands over every clip as soon as it is ready, so that
     /// finished clips survive a crash. Fails with [`Misaligned`] when clips and lines do not match up.
     async fn speak(&self, items: &[(u32, String)], lang: Lang, on_clip: &mut (dyn FnMut(u32, Audio) -> Result<()> + Send)) -> Result<()>;
+    /// The voice for the `nth` speaker of a kind, counted from zero, if the engine can make
+    /// voices of its own. Without, this voice speaks everybody.
+    fn for_speaker(&self, _kind: Kind, _nth: usize) -> Option<Box<dyn Tts>> {
+        None
+    }
+}
+
+/// Voice prints of short stretches of speech, by which speakers are told apart.
+#[async_trait]
+pub trait Prints: Send + Sync {
+    /// The model and everything that changes the prints.
+    fn id(&self) -> String;
+    /// One print per file, or nothing where a file is too short to tell.
+    async fn prints(&self, wavs: &[&Path]) -> Result<Vec<Option<Vec<f32>>>>;
 }
 
 /// A translation to show next to its source, for progress output and export.

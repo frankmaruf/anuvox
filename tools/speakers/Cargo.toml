@@ -1,0 +1,16 @@
+[package]
+name = "anuvox-speakers"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Voice prints of short sound files, so that Anuvox can tell speakers apart"
+
+# A project of its own: its library is downloaded when it is built, and nothing else of
+# Anuvox needs that.
+[workspace]
+
+[dependencies]
+sherpa-onnx = "2.0"
+
+[profile.release]
+strip = true

@@ -4,7 +4,7 @@
 use crate::{
     Line,
     cache::Cache,
-    engine::{Asr, Audio, Translator, Tts},
+    engine::{Asr, Audio, Prints, Translator, Tts},
     lang::Lang,
     media::Media,
     mix,
@@ -122,6 +122,8 @@ pub struct Engines<'a> {
     pub asr: &'a dyn Asr,
     pub translator: &'a mut dyn Translator,
     pub tts: &'a dyn Tts,
+    /// Tells speakers apart, so that each gets a voice of their own. Without, one voice speaks.
+    pub prints: Option<&'a dyn Prints>,
 }
 
 /// Progress for people: which stage, and how far along it is.
@@ -280,7 +282,7 @@ mod tests {
     }
     async fn go(s: &mut Setup, asr: &FakeAsr, tr: &mut FakeTranslator, tts: &FakeTts) -> Result<Dub> {
         let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false, version: None };
-        prepare(&s.media, &mut s.cache, Engines { asr, translator: tr, tts }, &opts, &mut |_, _, _| {}).await
+        prepare(&s.media, &mut s.cache, Engines { asr, translator: tr, tts, prints: None }, &opts, &mut |_, _, _| {}).await
     }
 
     #[tokio::test]
@@ -333,7 +335,7 @@ mod tests {
         }
         let mut s = setup();
         let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false, version: None };
-        let engines = Engines { asr: &asr("ja"), translator: &mut translator(8, 4), tts: &Miscounts };
+        let engines = Engines { asr: &asr("ja"), translator: &mut translator(8, 4), tts: &Miscounts, prints: None };
         assert!(prepare(&s.media, &mut s.cache, engines, &opts, &mut |_, _, _| {}).await.is_err());
         assert!(!s.cache.clips().join(Cache::clip_name(&key(&["miscounts", "bn", "00000001"]))).exists());
     }
@@ -363,7 +365,7 @@ mod tests {
         }
         let mut s = setup();
         let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false, version: None };
-        let engines = Engines { asr: &asr("ja"), translator: &mut translator(8, 4), tts: &Mute };
+        let engines = Engines { asr: &asr("ja"), translator: &mut translator(8, 4), tts: &Mute, prints: None };
         let dub = prepare(&s.media, &mut s.cache, engines, &opts, &mut |_, _, _| {}).await.unwrap();
         assert_eq!(dub.lines.iter().filter(|l| l.clip.is_none()).map(|l| l.line.id).collect::<Vec<_>>(), [2]);
         assert_eq!((dub.clips(s.cache.clips()).unwrap().len(), dub.translated().len()), (3, 4), "the translation is still exported");

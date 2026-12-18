@@ -33,6 +33,7 @@ pub struct Config {
     /// Claude Code profiles, added by the user. None is assumed.
     pub claude_profiles: Vec<ClaudeProfile>,
     pub omnivoice: OmniVoiceConfig,
+    pub speakers: SpeakersConfig,
     /// Further voice engines by name: any program that speaks one line of text at a time.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub voice_engines: BTreeMap<String, VoiceEngine>,
@@ -55,6 +56,21 @@ pub struct AsrConfig {
     pub model: PathBuf,
     pub vad_model: PathBuf,
     pub gpu: bool,
+}
+
+/// What tells speakers apart (tools/speakers), so that each gets a voice of their own.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SpeakersConfig {
+    pub program: PathBuf,
+    /// Looked up in the models directory, as the others.
+    pub model: PathBuf,
+}
+
+impl Default for SpeakersConfig {
+    fn default() -> Self {
+        SpeakersConfig { program: "anuvox-speakers".into(), model: "speakers/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx".into() }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -144,6 +160,8 @@ pub struct DubConfig {
     pub wait: bool,
     /// A new dub reads the film's own subtitles when they fit it, instead of listening.
     pub subtitles: bool,
+    /// Every speaker gets a voice of their own, where the voice engine can make one (FR-DUB-008).
+    pub speakers: bool,
     /// Sound kept for dubs at most, in GB (FR-CACHE-002). The dubs heard longest ago give
     /// theirs up first; their words stay.
     pub limit_gb: f64,
@@ -263,6 +281,7 @@ impl Default for Config {
             translation: TranslationConfig::default(),
             claude_profiles: vec![],
             omnivoice: OmniVoiceConfig::default(),
+            speakers: SpeakersConfig::default(),
             voice_engines: BTreeMap::new(),
             voices: usual_voices(),
             dub: DubConfig::default(),
@@ -304,7 +323,7 @@ impl Default for OmniVoiceConfig {
 
 impl Default for DubConfig {
     fn default() -> Self {
-        DubConfig { max_rate: 1.25, duck_level: 0.15, mixed_level: 0.45, offset_ms: 0, wait: true, subtitles: true, limit_gb: 5.0 }
+        DubConfig { max_rate: 1.25, duck_level: 0.15, mixed_level: 0.45, offset_ms: 0, wait: true, subtitles: true, speakers: true, limit_gb: 5.0 }
     }
 }
 

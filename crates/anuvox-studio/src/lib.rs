@@ -182,7 +182,8 @@ async fn make(dirs: &Dirs, wish: &Wish, want: watch::Receiver<Want>, tell: &Send
     let mut translator = Claude::new(dirs, &config, target).map_err(hopeless)?;
     let opts =
         Options { target, source: wish.source.clone(), max_rate: config.dub.max_rate, origin: wish.origin.clone(), subtitles: config.dub.subtitles, version: wish.version.clone() };
-    let parts = Engines { asr: &asr, translator: &mut translator, tts: tts.as_ref() };
+    let speakers = engines::prints(dirs, &config);
+    let parts = Engines { asr: &asr, translator: &mut translator, tts: tts.as_ref(), prints: speakers.as_ref().map(|p| p as &dyn anuvox_core::engine::Prints) };
     let (key, tell_one) = (wish.key.clone(), tell.clone());
     let seconds = media.seconds;
     let mut grown = |dub: &Dub, step| {
@@ -282,6 +283,13 @@ pub fn missing(dirs: &Dirs, config: &Config, target: &str) -> Vec<String> {
         config::program("ffmpeg".as_ref()).map(drop),
     ];
     parts.into_iter().filter_map(Result::err).map(|e| format!("{e:#}")).collect()
+}
+
+/// Whether speakers can be told apart with what is installed and set.
+pub fn tells_speakers(dirs: &Dirs, config: &Config) -> bool {
+    let mut c = config.clone();
+    c.dub.speakers = true;
+    engines::prints(dirs, &c).is_some()
 }
 
 /// The login of a profile, for showing it in the settings. Waits, so not for the window's thread.

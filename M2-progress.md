@@ -72,7 +72,7 @@ mpv is reached in two ways behind one interface: as a separate program with its 
 
 ## Tests
 
-190 automated tests, 57 of them whole-player scenarios against real mpv; repeated runs of about a thousand scenarios had no failure. Two tools measure the real sound:
+194 automated tests, 57 of them whole-player scenarios against real mpv; repeated runs of about a thousand scenarios had no failure. Two tools measure the real sound:
 
 - `tools/sync-check.sh`: dub +7 to +9 ms from the film, also after seek and pause.
 - `tools/play-through.sh`: the whole 10 minute film through `anuvox play`: 129 of 130 dubbed lines found in the recording, +7 to +11 ms from the film, no drift. The same as M1 measured with the code this replaced.

@@ -73,6 +73,8 @@ pub struct About {
     pub missing: Vec<String>,
     /// Bytes of sound kept for dubs, where it was counted.
     pub dub_bytes: Option<u64>,
+    /// What tells speakers apart is there.
+    pub speakers: bool,
 }
 
 /// How OmniVoice is told what kind of voice to make up.
@@ -156,6 +158,12 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
         "A new dub takes its words from them when they fit the film, instead of listening. Faster, and nothing is misheard".into(),
         Kind::Switch(d.subtitles),
     );
+    let note = if about.speakers {
+        "Men, women and children, each with a voice of their own, kept for the whole film. For dubs made from now on"
+    } else {
+        "Needs the program anuvox-speakers and its model, which are not there. Until then one voice speaks everybody"
+    };
+    add(section, "speakers", "A voice for each speaker", note.into(), Kind::Switch(d.speakers));
     for l in TARGETS.iter().rev() {
         let Some(v) = c.voices.get(l.code) else { continue };
         let (options, at, note) = if v.engine == "omnivoice" {
@@ -271,6 +279,7 @@ pub fn edit(c: &Config, id: &str, input: Input) -> Vec<Edit> {
         }
         ("wait", Input::On(on)) => put("dub", on.into(), on == usual.1.wait),
         ("subtitles", Input::On(on)) => put("dub", on.into(), on == usual.1.subtitles),
+        ("speakers", Input::On(on)) => put("dub", on.into(), on == usual.1.speakers),
         ("subtitle_box", Input::On(on)) => switch(on, usual.0.subtitle_box),
         ("wheel", Input::Pick(n)) => WHEEL.get(n).map(|w| put("player", w.1.into(), w.0 == usual.0.wheel)).unwrap_or_default(),
         ("online_quality", Input::Pick(n)) => QUALITY.get(n).map(|q| put("player", q.1.into(), q.0 == usual.0.online_quality)).unwrap_or_default(),

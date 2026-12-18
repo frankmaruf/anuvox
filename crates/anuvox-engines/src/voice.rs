@@ -6,6 +6,7 @@ use crate::failure;
 use anuvox_core::{
     engine::{Audio, Misaligned, Tts},
     lang::Lang,
+    speakers::Kind,
     wav,
 };
 use anyhow::{Context, Result};
@@ -22,9 +23,13 @@ pub struct VoiceProgram {
     pub args: Vec<String>,
     /// Everything that changes the sound; part of the cache key.
     pub id: String,
+    /// For omnivoice.cpp, which makes up voices from a description: the settings, so that
+    /// each speaker can have another one.
+    pub omnivoice: Option<OmniVoice>,
 }
 
 /// The settings of omnivoice.cpp.
+#[derive(Clone, Debug)]
 pub struct OmniVoice {
     pub program: PathBuf,
     pub model: PathBuf,
@@ -36,8 +41,39 @@ pub struct OmniVoice {
     pub seed: u32,
 }
 
+/// Voices OmniVoice makes up for speakers of each kind, in the order they are given out.
+const MEN: [&str; 4] = ["male, middle-aged, low pitch", "male, young adult, moderate pitch", "male, elderly, low pitch", "male, middle-aged, moderate pitch"];
+const WOMEN: [&str; 4] = ["female, young adult, moderate pitch", "female, middle-aged, moderate pitch", "female, elderly, moderate pitch", "female, young adult, high pitch"];
+const CHILDREN: [&str; 2] = ["female, child, high pitch", "male, child, high pitch"];
+
+/// The description for the `nth` speaker of a kind. The voice of the settings goes to the
+/// first speaker it fits; the others get one of their own, in turn.
+pub fn description(chosen: &str, kind: Kind, nth: usize) -> String {
+    let gender = |d: &str| {
+        if d.starts_with("female") {
+            Some(Kind::Woman)
+        } else if d.starts_with("male") {
+            Some(Kind::Man)
+        } else {
+            None
+        }
+    };
+    let list: &[&str] = match kind {
+        Kind::Man => &MEN,
+        Kind::Woman => &WOMEN,
+        Kind::Child => &CHILDREN,
+    };
+    let fits = kind != Kind::Child && gender(chosen) == Some(kind) && !chosen.contains("child");
+    if fits && nth == 0 {
+        return chosen.into();
+    }
+    let others: Vec<&str> = list.iter().copied().filter(|d| *d != chosen).collect();
+    others[(if fits { nth - 1 } else { nth }) % others.len()].into()
+}
+
 impl From<OmniVoice> for VoiceProgram {
     fn from(o: OmniVoice) -> Self {
+        let kept = o.clone();
         let name = o.model.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let id = format!("omnivoice:{name}:{}:{}:{}", o.voice, o.seed, o.steps);
         let path = |p: &PathBuf| p.to_string_lossy().into_owned();
@@ -47,7 +83,7 @@ impl From<OmniVoice> for VoiceProgram {
             args.extend(["--device".into(), o.device]);
         }
         args.extend(["--stream-by-line", "-o", "-"].map(String::from));
-        VoiceProgram { program: o.program, args, id }
+        VoiceProgram { program: o.program, args, id, omnivoice: Some(kept) }
     }
 }
 
@@ -149,6 +185,12 @@ impl Tts for VoiceProgram {
         self.id.clone()
     }
 
+    fn for_speaker(&self, kind: Kind, nth: usize) -> Option<Box<dyn Tts>> {
+        let o = self.omnivoice.clone()?;
+        let voice = description(&o.voice, kind, nth);
+        Some(Box::new(VoiceProgram::from(OmniVoice { voice, ..o })))
+    }
+
     async fn speak(&self, items: &[(u32, String)], lang: Lang, on_clip: &mut (dyn FnMut(u32, Audio) -> Result<()> + Send)) -> Result<()> {
         // A text without words produces no clip and would shift all following clips by one.
         let (words, silent): (Vec<_>, Vec<_>) = items.iter().cloned().partition(|(_, t)| t.chars().any(char::is_alphanumeric));
@@ -185,6 +227,16 @@ impl Tts for VoiceProgram {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_speaker_of_a_kind_gets_a_voice_of_their_own() {
+        let chosen = "female, young adult, moderate pitch";
+        let women: Vec<String> = (0..3).map(|n| description(chosen, Kind::Woman, n)).collect();
+        assert_eq!(women[0], chosen, "the voice of the settings goes to the first woman");
+        assert!(women[1] != women[0] && women[2] != women[1] && women.iter().all(|w| w.starts_with("female")));
+        assert_eq!(description(chosen, Kind::Man, 0), "male, middle-aged, low pitch");
+        assert!(description("male, middle-aged, low pitch", Kind::Man, 1).starts_with("male") && description(chosen, Kind::Child, 0).contains("child"));
+    }
     use anuvox_core::lang;
 
     fn file(n: usize) -> Vec<u8> {
@@ -232,7 +284,7 @@ mod tests {
             format!("#!/bin/sh\nwhile read -r line; do\n case \"$line\" in *crash*) echo 'bad line' >&2; exit 1;; esac\n cat '{}'\ndone\n", dir.join("clip.wav").display());
         std::fs::write(&program, script).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        VoiceProgram { program, args: vec![], id: "fake".into() }
+        VoiceProgram { program, args: vec![], id: "fake".into(), omnivoice: None }
     }
 
     #[cfg(unix)]

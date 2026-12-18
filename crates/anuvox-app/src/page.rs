@@ -289,6 +289,7 @@ impl Page {
             accounts: self.accounts.borrow().clone(),
             missing,
             dub_bytes: (section == DUBBING || !words.is_empty()).then(|| cache::sound_bytes(&self.dirs.data.join("clips"))),
+            speakers: (section == DUBBING || !words.is_empty()) && anuvox_studio::tells_speakers(&self.dirs, &c),
         };
         drop(c);
         self.show_guide_account();

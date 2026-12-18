@@ -364,7 +364,7 @@ async fn prepare_file(dirs: &Dirs, config: &Config, media: Media, target: Lang, 
     let mut progress = Progress::new();
     let began = Instant::now();
     let opts = Options { target, source, max_rate: config.dub.max_rate, origin: words.0, subtitles: words.1, version: None };
-    let engines = Engines { asr: &asr, translator: &mut translator, tts: tts.as_ref() };
+    let engines = Engines { asr: &asr, translator: &mut translator, tts: tts.as_ref(), prints: None };
     let result = prepare(&media, &mut cache, engines, &opts, &mut |s, d, t| progress.show(s, d, t)).await;
     progress.close();
     let dub = result?;

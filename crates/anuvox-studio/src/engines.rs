@@ -7,6 +7,7 @@ use anuvox_core::{
 };
 use anuvox_engines::{
     espeak::Espeak,
+    speakers::SpeakerPrints,
     voice::{OmniVoice, VoiceProgram},
     whisper::Whisper,
 };
@@ -22,6 +23,16 @@ pub fn claude(config: &Config, profile: Option<&ClaudeProfile>) -> Result<Claude
         model: config.translation.model.clone(),
         effort: config.translation.effort.clone(),
     })
+}
+
+/// What tells speakers apart, if it is wanted and there.
+pub fn prints(dirs: &Dirs, config: &Config) -> Option<SpeakerPrints> {
+    if !config.dub.speakers {
+        return None;
+    }
+    let s = &config.speakers;
+    let found = config::program(&s.program).and_then(|program| Ok(SpeakerPrints { program, model: config::model(dirs, &s.model)? }));
+    found.map_err(|e| tracing::info!("one voice speaks everybody: {e:#}")).ok()
 }
 
 pub fn recognizer(dirs: &Dirs, config: &Config) -> Result<Whisper> {
@@ -57,7 +68,7 @@ pub fn voice(dirs: &Dirs, config: &Config, target: Lang) -> Result<Box<dyn Tts>>
             let models = dirs.data.join("models").to_string_lossy().into_owned();
             let fill = |a: &String| a.replace("{voice}", &voice).replace("{seed}", &seed.to_string()).replace("{models}", &models);
             let args: Vec<String> = e.args.iter().map(fill).collect();
-            Box::new(VoiceProgram { program: config::program(&e.program)?, id: format!("{other}:{}", args.join(" ")), args })
+            Box::new(VoiceProgram { program: config::program(&e.program)?, id: format!("{other}:{}", args.join(" ")), args, omnivoice: None })
         }
     })
 }

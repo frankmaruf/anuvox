@@ -22,7 +22,7 @@ anuvox dubs film.mkv                     # all dubs made for a file; choose one 
 anuvox profile list                      # Claude Code profiles, and which one translation uses
 ```
 
-In the window, the button with the wave dubs the film while you watch. The film waits a moment for the voice, about half a minute the first time. A right click on it offers the other languages and preparing the whole film.
+In the window, the button with the wave dubs the film while you watch. The film waits a moment for the voice, about half a minute the first time. A right click on it offers the other languages and preparing the whole film. The first time, a short guide asks for your language. Every speaker gets a voice of their own (man, woman or child) when `anuvox-speakers` is installed (tools/speakers). The dub menu also corrects the language the film was heard as, and lists the versions of a dub to choose or delete. Dub sound is kept within 5 GB; the dubs heard longest ago give theirs up first, and their words stay.
 
 A film with subtitles, inside it or beside it (`film.en.srt`), is dubbed from them when they fit it: faster, nothing is misheard, and English subtitles need no translation for an English dub. Settings, Dubbing turns this off; the dub menu switches for one film.
 

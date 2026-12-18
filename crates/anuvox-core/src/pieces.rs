@@ -4,12 +4,13 @@
 use crate::{
     Line,
     cache::{Cache, Translation, key},
-    engine::{Asr, Hopeless, Misaligned, Region, TranslateItem, Translator, Tts},
+    engine::{Asr, Hopeless, Misaligned, Prints, Region, TranslateItem, Translator, Tts},
     fit::{self, Fit},
     lang::Lang,
     media::{self, Media},
     mix,
     prepare::{Dub, DubLine, Engines, Options, Origin},
+    speakers::{self, Cast, Kind},
     subtitles::{self, Heard as Sampled, Offer, Pick, Subtitles, Sync, Unfit},
     timing, wav,
 };
@@ -19,6 +20,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
+    rc::Rc,
     time::{Duration, Instant},
 };
 use tokio::sync::{Mutex, Notify, mpsc, watch};
@@ -127,6 +129,9 @@ pub(crate) struct Ear<'a> {
     language: RefCell<Option<String>>,
     /// Subtitles that are read instead of listening, and where they belong.
     written: Option<(Subtitles, Sync)>,
+    /// Tells speakers apart, when there is something to do it with.
+    prints: Option<&'a dyn Prints>,
+    cast: RefCell<Cast>,
 }
 
 /// What is known of subtitles once they have been held against the speech.
@@ -191,6 +196,8 @@ impl<'a> Ear<'a> {
             borders: RefCell::default(),
             language: RefCell::default(),
             written: None,
+            prints: None,
+            cast: RefCell::default(),
         };
         *ear.borders.borrow_mut() = cache.recall(&ear.note("borders"))?.unwrap_or_default();
         *ear.language.borrow_mut() = ear.source.clone().or(cache.recall(&ear.note("language"))?);
@@ -447,13 +454,85 @@ impl<'a> Ear<'a> {
 
     /// Recognizes the speech of a piece. Times are those of the film.
     pub async fn hear(&self, k: usize) -> Result<Heard> {
+        let (mut heard, sound) = self.words(k).await?;
+        if self.prints.is_some() && !heard.lines.is_empty() {
+            // Without, one voice speaks everybody: no reason to stop.
+            if let Err(e) = self.who_speaks(&mut heard, sound).await {
+                tracing::warn!("the speakers of piece {k} could not be told apart: {e:#}");
+            }
+        }
+        Ok(heard)
+    }
+
+    /// Tells speakers apart from now on, with what is known of them already.
+    pub fn tell_speakers(&mut self, prints: &'a dyn Prints) -> Result<()> {
+        self.prints = Some(prints);
+        *self.cast.borrow_mut() = self.cache.recall(&self.cast_note(prints))?.unwrap_or_default();
+        Ok(())
+    }
+
+    fn cast_note(&self, prints: &dyn Prints) -> String {
+        format!("cast {}/{} {} {}", self.media.id, self.media.track, prints.id(), speakers::SAME)
+    }
+
+    /// The kind of a speaker and their place among speakers of that kind.
+    fn role(&self, speaker: u32) -> Option<(Kind, usize)> {
+        self.cast.borrow().role(speaker)
+    }
+
+    /// Who says each line of a piece. Kept with the piece and the film, so that a speaker is
+    /// the same one wherever the film was first heard.
+    async fn who_speaks(&self, heard: &mut Heard, sound: Option<Sound>) -> Result<()> {
+        let prints = self.prints.context("nothing tells speakers apart")?;
+        let note = format!("who {} {} {}", heard.transcript, prints.id(), speakers::SAME);
+        let who: BTreeMap<u32, u32> = match self.cache.recall(&note)? {
+            Some(who) => who,
+            None => {
+                let (dir, wav) = match sound {
+                    Some(s) => (s.dir, s.wav),
+                    None => {
+                        let dir = tempfile::tempdir()?;
+                        let wav = dir.path().join("audio.wav");
+                        self.extract(heard.start, heard.end, &wav).await?;
+                        (dir, wav)
+                    }
+                };
+                let (mut files, mut pitches) = (Vec::new(), Vec::new());
+                for l in &heard.lines {
+                    let part = wav::read_part(&wav, l.start - heard.start, l.end - heard.start)?;
+                    pitches.push(speakers::pitch(&part.samples, part.rate));
+                    let file = dir.path().join(format!("line{}.wav", l.id));
+                    wav::write(&file, &part)?;
+                    files.push(file);
+                }
+                let got = prints.prints(&files.iter().map(PathBuf::as_path).collect::<Vec<_>>()).await?;
+                let mut cast = self.cast.borrow_mut();
+                let mut who = BTreeMap::new();
+                for ((l, print), pitch) in heard.lines.iter().zip(&got).zip(&pitches) {
+                    if let Some(s) = cast.assign(print.as_deref(), *pitch) {
+                        who.insert(l.id, s);
+                    }
+                }
+                self.cache.keep(&self.cast_note(prints), &*cast)?;
+                self.cache.keep(&note, &who)?;
+                who
+            }
+        };
+        for l in &mut heard.lines {
+            l.speaker = who.get(&l.id).copied();
+        }
+        Ok(())
+    }
+
+    /// The lines of a piece, by listening or from the subtitles, and its sound if it was cut out.
+    async fn words(&self, k: usize) -> Result<(Heard, Option<Sound>)> {
         let (start, end) = (self.border(k).await?, self.border(k + 1).await?);
         let transcript = self.transcript_key(k);
         if let Some((language, lines)) = self.cache.transcript(&transcript)? {
             if self.language().is_none() && !lines.is_empty() {
                 *self.language.borrow_mut() = Some(language);
             }
-            return Ok(Heard { start, end, transcript, lines });
+            return Ok((Heard { start, end, transcript, lines }, None));
         }
         let turn = self.after_the_voice().await;
         let sound = self.sound(k).await?;
@@ -490,7 +569,25 @@ impl<'a> Ear<'a> {
         if let Some(level) = mix::median(levels) {
             self.cache.save_speech_level(&transcript, level)?;
         }
-        Ok(Heard { start, end, transcript, lines })
+        Ok((Heard { start, end, transcript, lines }, Some(sound)))
+    }
+}
+
+/// A voice that speaks lines: the one of the settings, or one made up for a speaker.
+enum Voice<'a> {
+    Chosen(&'a dyn Tts),
+    Made(Rc<dyn Tts>),
+}
+
+impl Voice<'_> {
+    fn get(&self) -> &dyn Tts {
+        match self {
+            Voice::Chosen(v) => *v,
+            Voice::Made(v) => v.as_ref(),
+        }
+    }
+    fn id(&self) -> String {
+        self.get().id()
     }
 }
 
@@ -499,6 +596,8 @@ struct Work<'a> {
     ear: Ear<'a>,
     cache: &'a Cache,
     tts: &'a dyn Tts,
+    /// Voices made up for speakers, by their kind and place.
+    voices: RefCell<HashMap<(Kind, usize), Rc<dyn Tts>>>,
     translator: Mutex<&'a mut dyn Translator>,
     engine: String,
     target: Lang,
@@ -526,8 +625,11 @@ struct Work<'a> {
 /// whole film is done, if that is wanted; otherwise only by being dropped, which loses nothing
 /// that was finished.
 pub async fn make(media: &Media, cache: &Cache, engines: Engines<'_>, opts: &Options, want: watch::Receiver<Want>, tell: Tell<'_>) -> Result<Dub> {
-    let Engines { asr, translator, tts } = engines;
+    let Engines { asr, translator, tts, prints } = engines;
     let mut ear = Ear::new(media, cache, asr, opts.source.as_deref())?;
+    if let Some(p) = prints {
+        ear.tell_speakers(p)?;
+    }
     // A dub that exists is gone on with as it was begun: with or without subtitles.
     let before = cache.dubs(&media.id)?.into_iter().map(|d| d.dub).find(|d| d.target == opts.target.code && d.track == media.track);
     ear.take_subtitles(opts, before.as_ref().map(|d| d.subtitles.as_ref().map(|s| &s.pick)), &cache.folder("subtitles")).await?;
@@ -541,6 +643,9 @@ pub async fn make(media: &Media, cache: &Cache, engines: Engines<'_>, opts: &Opt
     }
     if let Some(s) = ear.subtitles() {
         made_with += &format!(" + subtitles {}", s.id);
+    }
+    if let Some(p) = prints {
+        made_with += &format!(" + {}", p.id());
     }
     if opts.version.as_ref().is_some_and(|v| *v != made_with) {
         let why = "this version was made with another voice, translator or source than the settings name now, so it cannot be gone on with";
@@ -582,6 +687,7 @@ pub async fn make(media: &Media, cache: &Cache, engines: Engines<'_>, opts: &Opt
         ear,
         cache,
         tts,
+        voices: RefCell::default(),
         translator: Mutex::new(translator),
         engine,
         target: opts.target,
@@ -886,7 +992,7 @@ impl Work<'_> {
             .iter()
             .filter_map(|l| {
                 let t = texts.get(&l.id).filter(|t| !t.shortened)?;
-                let seconds = self.natural_length(&t.text)?;
+                let seconds = self.natural_length(&self.clip_name(&self.voice(l).id(), &t.text))?;
                 (fit::fit(seconds, slots[&l.id], self.max_rate) == Fit::TooLong).then(|| TranslateItem {
                     id: l.id,
                     text: l.text.clone(),
@@ -910,59 +1016,88 @@ impl Work<'_> {
         self.say(heard, &again, &texts, &slots).await
     }
 
-    fn clip_name(&self, text: &str) -> String {
-        Cache::clip_name(&key(&[&self.tts.id(), self.target.code, text]))
+    /// The voice of a line: one made up for its speaker, or the one of the settings.
+    fn voice(&self, line: &Line) -> Voice<'_> {
+        let Some(role) = line.speaker.and_then(|s| self.ear.role(s)) else { return Voice::Chosen(self.tts) };
+        if let Some(v) = self.voices.borrow().get(&role) {
+            return Voice::Made(v.clone());
+        }
+        match self.tts.for_speaker(role.0, role.1) {
+            Some(made) => {
+                let made: Rc<dyn Tts> = Rc::from(made);
+                self.voices.borrow_mut().insert(role, made.clone());
+                Voice::Made(made)
+            }
+            None => Voice::Chosen(self.tts),
+        }
     }
 
-    fn natural_length(&self, text: &str) -> Option<f64> {
-        wav::read(&self.cache.clips().join(self.clip_name(text))).ok().map(|a| a.seconds())
+    fn clip_name(&self, voice: &str, text: &str) -> String {
+        Cache::clip_name(&key(&[voice, self.target.code, text]))
+    }
+
+    fn natural_length(&self, name: &str) -> Option<f64> {
+        wav::read(&self.cache.clips().join(name)).ok().map(|a| a.seconds())
     }
 
     /// Speaks these lines, as far as they have no clip yet, and fits each in as soon as it is there.
     async fn say(&self, heard: &Heard, order: &[&Line], texts: &HashMap<u32, Translation>, slots: &HashMap<u32, f64>) -> Result<()> {
         let mut by_name: HashMap<String, Vec<u32>> = HashMap::new();
-        let (mut todo, mut there): (Vec<(u32, String)>, Vec<u32>) = (vec![], vec![]);
+        let mut names: HashMap<u32, String> = HashMap::new();
+        // What is to be spoken, by the voice that speaks it.
+        let mut groups: Vec<(Voice<'_>, Vec<(u32, String)>)> = Vec::new();
+        let mut there = Vec::new();
         for l in order {
             let Some(t) = texts.get(&l.id) else {
                 self.settled.borrow_mut().insert(l.id); // not to be translated; the original is heard
                 continue;
             };
-            let name = self.clip_name(&t.text);
+            let voice = self.voice(l);
+            let name = self.clip_name(&voice.id(), &t.text);
             if let Some(l) = self.lines.borrow_mut().get_mut(&l.id) {
                 l.translation.clone_from(&t.text);
             }
+            names.insert(l.id, name.clone());
             let same = by_name.entry(name.clone()).or_default();
             same.push(l.id);
             if self.cache.clips().join(&name).exists() {
                 there.push(l.id);
             } else if same.len() == 1 {
-                todo.push((l.id, t.text.clone()));
+                let id = voice.id();
+                match groups.iter_mut().find(|(v, _)| v.id() == id) {
+                    Some((_, todo)) => todo.push((l.id, t.text.clone())),
+                    None => groups.push((voice, vec![(l.id, t.text.clone())])),
+                }
             }
         }
-        let settle = |id: u32| self.settle(id, &self.clip_name(&texts[&id].text), slots[&id]);
+        let settle = |id: u32| self.settle(id, &names[&id], slots[&id]);
         there.into_iter().try_for_each(settle)?;
         self.show(Step::Speaking);
-        if todo.is_empty() {
+        if groups.is_empty() {
             return Ok(());
         }
-        let names: HashMap<u32, String> = todo.iter().map(|(id, t)| (*id, self.clip_name(t))).collect();
         let folder = self.cache.clips().to_path_buf();
         let (send, mut spoken) = mpsc::unbounded_channel::<u32>();
         let _turn = self.ear.voice_turn().await;
         let speaking = async {
-            let mut on_clip = move |id, audio| {
-                let path = folder.join(names.get(&id).context("the voice engine returned an unknown line")?);
-                // A silent clip is stored too, so the line is not tried forever; it is skipped later.
-                wav::write(&path, &wav::trim(&audio))?;
-                send.send(id).ok();
-                Ok(())
-            };
-            let result = self.tts.speak(&todo, self.target, &mut on_clip).await;
-            result.map_err(|e| (e, todo.iter().map(|(_, t)| self.cache.clips().join(self.clip_name(t))).collect::<Vec<_>>()))
+            let send = send;
+            for (voice, todo) in &groups {
+                let mut on_clip = |id, audio| {
+                    let path = folder.join(names.get(&id).context("the voice engine returned an unknown line")?);
+                    // A silent clip is stored too, so the line is not tried forever; it is skipped later.
+                    wav::write(&path, &wav::trim(&audio))?;
+                    send.send(id).ok();
+                    Ok(())
+                };
+                if let Err(e) = voice.get().speak(todo, self.target, &mut on_clip).await {
+                    return Err((e, todo.iter().map(|(id, _)| folder.join(&names[id])).collect::<Vec<_>>()));
+                }
+            }
+            Ok(())
         };
         let fitting = async {
             while let Some(id) = spoken.recv().await {
-                by_name[&self.clip_name(&texts[&id].text)].iter().try_for_each(|id| settle(*id))?;
+                by_name[&names[&id]].iter().try_for_each(|id| settle(*id))?;
                 self.show(Step::Speaking);
                 // Whoever closes the film in its first minute finds these lines again.
                 if self.noted.get().is_none_or(|t| t.elapsed() > NOTE_EVERY) {
@@ -1233,13 +1368,13 @@ mod tests {
     impl Film {
         async fn make(&self, words: &mut Words, voice: &Voice, want: watch::Receiver<Want>, tell: Tell<'_>) -> Result<Dub> {
             let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false, version: None };
-            make(&self.media, &self.cache, Engines { asr: &Beeps::default(), translator: words, tts: voice }, &opts, want, tell).await
+            make(&self.media, &self.cache, Engines { asr: &Beeps::default(), translator: words, tts: voice, prints: None }, &opts, want, tell).await
         }
         /// The whole film, with the words from where they are asked for.
         async fn from(&self, origin: Origin, target: &str, asr: &Beeps, words: &mut Words) -> Result<Dub> {
             let opts = Options { target: lang::target(target).unwrap(), source: None, max_rate: 1.25, origin, subtitles: true, version: None };
             let want = watch::channel(Want { whole: true, ..Want::default() }).1;
-            make(&self.media, &self.cache, Engines { asr, translator: words, tts: &Voice::default() }, &opts, want, &mut |_, _| ()).await
+            make(&self.media, &self.cache, Engines { asr, translator: words, tts: &Voice::default(), prints: None }, &opts, want, &mut |_, _| ()).await
         }
         /// Subtitles beside the film for its beeps, shown at `wrong.map(time)` instead of when
         /// they are heard, and a little longer than that.
@@ -1505,6 +1640,90 @@ mod tests {
         assert_eq!(read.subtitles.and_then(|s| s.language).as_deref(), Some("fr"));
     }
 
+    /// A film whose beeps have these pitches: voices of people.
+    fn voiced(seconds: f64, beeps: &[f64], hz: impl Fn(usize) -> f64) -> Film {
+        let f = film(seconds, &[]);
+        let mut samples = vec![0.0f32; (seconds * 16_000.0) as usize];
+        for (i, at) in beeps.iter().enumerate() {
+            let from = (at * 16_000.0) as usize;
+            let step = 2.0 * std::f64::consts::PI * hz(i) / 16_000.0;
+            samples[from..from + 16_000].iter_mut().enumerate().for_each(|(n, s)| *s = ((n as f64 * step).sin() * (0.1 + i as f64 * 0.005)) as f32);
+        }
+        let path = f.dir.path().join("voiced.wav");
+        wav::write(&path, &Audio { rate: 16_000, samples }).unwrap();
+        Film { media: Media::open(&path).unwrap(), beeps: beeps.to_vec(), ..f }
+    }
+
+    /// Voice prints by which beep it is: every second one has another speaker.
+    struct Ears;
+    #[async_trait]
+    impl Prints for Ears {
+        fn id(&self) -> String {
+            "ears".into()
+        }
+        async fn prints(&self, wavs: &[&Path]) -> Result<Vec<Option<Vec<f32>>>> {
+            wavs.iter().map(|w| Ok(beeps(w)?.first().map(|(_, n)| if n % 2 == 0 { vec![1.0, 0.1] } else { vec![0.1, 1.0] }))).collect()
+        }
+    }
+
+    /// A voice that can make up others; all note what they say.
+    struct Voices {
+        name: String,
+        said: std::sync::Arc<Lock<Vec<(String, String)>>>,
+    }
+    #[async_trait]
+    impl Tts for Voices {
+        fn id(&self) -> String {
+            self.name.clone()
+        }
+        async fn speak(&self, items: &[(u32, String)], _: Lang, on_clip: &mut (dyn FnMut(u32, Audio) -> Result<()> + Send)) -> Result<()> {
+            for (id, text) in items {
+                self.said.lock().unwrap().push((self.name.clone(), text.clone()));
+                on_clip(*id, Audio { rate: 8000, samples: (0..6400).map(|i| (i as f32).sin() * 0.5).collect() })?;
+            }
+            Ok(())
+        }
+        fn for_speaker(&self, kind: Kind, nth: usize) -> Option<Box<dyn Tts>> {
+            Some(Box::new(Voices { name: format!("{kind:?} {nth}"), said: self.said.clone() }))
+        }
+    }
+
+    #[tokio::test]
+    async fn each_speaker_has_a_voice_of_their_own_wherever_the_film_was_begun() {
+        let beeps = talk(300.0);
+        let man_and_woman = |i: usize| if i.is_multiple_of(2) { 120.0 } else { 220.0 };
+        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false, version: None };
+        let said = std::sync::Arc::new(Lock::new(Vec::new()));
+        let chosen = Voices { name: "chosen".into(), said: said.clone() };
+        let run = |f: &'static Film, want: watch::Receiver<Want>, tell: Tell<'static>| {
+            let (chosen, opts) = (&chosen, &opts);
+            async move {
+                let mut words = Words::default();
+                make(&f.media, &f.cache, Engines { asr: &Beeps::default(), translator: &mut words, tts: chosen, prints: Some(&Ears) }, opts, want, tell).await
+            }
+        };
+        let whole = || watch::channel(Want { whole: true, ..Want::default() }).1;
+        // Prepared from the start.
+        let a: &'static Film = Box::leak(Box::new(voiced(300.0, &beeps, man_and_woman)));
+        let dub = run(a, whole(), Box::leak(Box::new(|_: &Dub, _: Step| ()))).await.unwrap();
+        assert!(dub.made_with.ends_with(" + ears") && dub.lines.len() == beeps.len());
+        let voices: HashSet<String> = said.lock().unwrap().iter().map(|(v, _)| v.clone()).collect();
+        assert_eq!(voices, HashSet::from(["Man 0".to_string(), "Woman 0".to_string()]));
+        for (i, l) in dub.lines.iter().enumerate() {
+            assert_eq!(l.line.speaker, Some(if i % 2 == 0 { 1 } else { 2 }), "line {i}");
+        }
+        // Another copy, watched from the middle first, then prepared: the same people say the same lines.
+        let b: &'static Film = Box::leak(Box::new(voiced(300.0, &beeps, man_and_woman)));
+        let (send, want) = watch::channel(Want { position: 150.0, ..Want::default() });
+        let watched = tokio::time::timeout(Duration::from_secs(3), run(b, want, Box::leak(Box::new(|_: &Dub, _: Step| ())))).await;
+        assert!(watched.is_err(), "it waits for the film");
+        drop(send);
+        let later = run(b, whole(), Box::leak(Box::new(|_: &Dub, _: Step| ()))).await.unwrap();
+        let together = |d: &Dub| d.lines.iter().map(|x| d.lines.iter().map(|y| x.line.speaker == y.line.speaker).collect::<Vec<_>>()).collect::<Vec<_>>();
+        assert_eq!(together(&later), together(&dub));
+        assert!(later.lines.iter().all(|l| l.clip.is_some()));
+    }
+
     #[tokio::test]
     async fn a_named_language_counts_for_the_film_from_then_on() {
         let f = film(100.0, &[10.0, 40.0]);
@@ -1524,7 +1743,9 @@ mod tests {
             Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false, version: Some("words + other voice".into()) };
         let want = watch::channel(Want { whole: true, ..Want::default() }).1;
         let mut words = Words::default();
-        let e = make(&f.media, &f.cache, Engines { asr: &Beeps::default(), translator: &mut words, tts: &Voice::default() }, &opts, want, &mut |_, _| ()).await.unwrap_err();
+        let e = make(&f.media, &f.cache, Engines { asr: &Beeps::default(), translator: &mut words, tts: &Voice::default(), prints: None }, &opts, want, &mut |_, _| ())
+            .await
+            .unwrap_err();
         assert!(e.is::<Hopeless>() && words.calls == 0, "{e:#}");
     }
 

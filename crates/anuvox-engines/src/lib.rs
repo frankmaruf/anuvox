@@ -2,6 +2,7 @@
 //! can never take Anuvox down with it.
 
 pub mod espeak;
+pub mod speakers;
 pub mod voice;
 pub mod whisper;
 

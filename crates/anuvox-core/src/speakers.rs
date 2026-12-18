@@ -15,8 +15,9 @@ pub enum Kind {
 
 /// Below this most men speak, above it most women.
 const WOMAN_FROM: f64 = 165.0;
-/// Above this, children.
-const CHILD_FROM: f64 = 265.0;
+/// Above this, children. Women's voices rise high when they are excited, and a woman taken for
+/// a child is worse than the other way round.
+const CHILD_FROM: f64 = 330.0;
 
 impl Kind {
     pub fn of(pitch: f64) -> Kind {
@@ -31,10 +32,11 @@ impl Kind {
 }
 
 /// From this similarity of voice prints on, two lines have one speaker. Measured on clips with
-/// known speakers: M3-progress.md.
-pub const SAME: f32 = 0.5;
-/// Pitches of so many lines decide a speaker's kind; later ones do not change it.
-const DECIDING: usize = 5;
+/// known speakers: M3-progress.md. Film sound, with music under it, needs it low.
+pub const SAME: f32 = 0.3;
+/// Pitches of so many lines decide a speaker's kind; later ones do not change it. A single line
+/// is often wrong.
+const DECIDING: usize = 9;
 
 /// One speaker of a film, as far as heard.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -45,6 +47,10 @@ pub struct Speaker {
     pub lines: u32,
     /// Pitches of their first lines.
     pitches: Vec<f64>,
+    /// Their place among speakers of their kind, which picks their voice. Given once they have
+    /// said enough to be sure of them, and never changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<usize>,
 }
 
 impl Speaker {
@@ -85,7 +91,7 @@ impl Cast {
             Some((similar, s)) if similar >= SAME => s,
             _ => {
                 let id = self.speakers.len() as u32 + 1;
-                self.speakers.push(Speaker { id, sum: vec![0.0; print.len()], lines: 0, pitches: vec![] });
+                self.speakers.push(Speaker { id, sum: vec![0.0; print.len()], lines: 0, pitches: vec![], place: None });
                 self.speakers.last_mut().expect("just added")
             }
         };
@@ -94,7 +100,14 @@ impl Cast {
         if let Some(p) = pitch.filter(|_| speaker.pitches.len() < DECIDING) {
             speaker.pitches.push(p);
         }
-        Some(speaker.id)
+        let (id, kind, sure) = (speaker.id, speaker.kind(), speaker.place.is_none() && speaker.lines as usize >= DECIDING);
+        if let Some(kind) = kind.filter(|_| sure) {
+            let place = self.speakers.iter().filter(|s| s.place.is_some() && s.kind() == Some(kind)).count();
+            if let Some(s) = self.speakers.iter_mut().find(|s| s.id == id) {
+                s.place = Some(place);
+            }
+        }
+        Some(id)
     }
 
     pub fn get(&self, id: u32) -> Option<&Speaker> {
@@ -102,18 +115,33 @@ impl Cast {
     }
 
     /// The kind of a speaker, and their place among those of that kind, which picks a voice.
+    /// Someone heard only a few times is most likely one of the others heard badly, with music
+    /// or a shout: they speak with the voice of the one of their kind they are most like.
     pub fn role(&self, id: u32) -> Option<(Kind, usize)> {
-        let kind = self.get(id)?.kind()?;
-        let nth = self.speakers.iter().filter(|s| s.kind() == Some(kind)).position(|s| s.id == id)?;
-        Some((kind, nth))
+        let s = self.get(id)?;
+        let kind = s.kind()?;
+        if let Some(place) = s.place {
+            return Some((kind, place));
+        }
+        let like = |o: &Speaker| dot(&unit(&o.sum), &unit(&s.sum));
+        let nearest = self.speakers.iter().filter(|o| o.place.is_some() && o.kind() == Some(kind)).max_by(|a, b| like(a).total_cmp(&like(b)));
+        Some((kind, nearest.and_then(|o| o.place).unwrap_or(0)))
     }
 }
 
 /// The middle pitch of the voiced parts of speech, in Hz; nothing when too little is voiced.
 /// Frames of 40 ms are compared with themselves a period later, as autocorrelation does.
+/// Looks at the first three seconds.
 pub fn pitch(samples: &[f32], rate: u32) -> Option<f64> {
+    // Voices are below 500 Hz: half the samples are enough, and three seconds tell it.
+    let (samples, rate): (Vec<f32>, u32) = if rate >= 16_000 {
+        (samples.as_chunks::<2>().0.iter().take(3 * rate as usize / 2).map(|p| (p[0] + p[1]) / 2.0).collect(), rate / 2)
+    } else {
+        (samples.iter().take(3 * rate as usize).copied().collect(), rate)
+    };
+    let samples = samples.as_slice();
     let rate_f = f64::from(rate);
-    let (frame, hop) = ((rate_f * 0.04) as usize, (rate_f * 0.01) as usize);
+    let (frame, hop) = ((rate_f * 0.04) as usize, (rate_f * 0.02) as usize);
     let (shortest, longest) = ((rate_f / 500.0) as usize, (rate_f / 70.0) as usize);
     let mut found = Vec::new();
     let mut at = 0;
@@ -178,15 +206,36 @@ mod tests {
         assert_eq!(cast.assign(None, Some(230.0)), Some(2), "too short for a print: the woman who said most");
         assert_eq!(cast.assign(None, None), None);
         assert_eq!(cast.assign(Some(&[0.1, 1.0, 0.0]), Some(110.0)), Some(3), "like nobody");
-        assert_eq!((cast.role(1), cast.role(2), cast.role(3)), (Some((Kind::Man, 0)), Some((Kind::Woman, 0)), Some((Kind::Man, 1))));
+        assert_eq!((cast.role(1), cast.role(2), cast.role(3)), (Some((Kind::Man, 0)), Some((Kind::Woman, 0)), Some((Kind::Man, 0))), "nobody is sure yet");
         let kept: Cast = serde_json::from_str(&serde_json::to_string(&cast).unwrap()).unwrap();
         assert_eq!(kept, cast);
     }
 
     #[test]
+    fn a_voice_of_their_own_for_those_heard_often_and_borrowed_for_the_others() {
+        let mut cast = Cast::default();
+        let (a, b, c) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.05, 1.0]);
+        // Two men speak often, one a single time; the second man's place is given when he is sure.
+        for _ in 0..DECIDING {
+            cast.assign(Some(&b), Some(130.0));
+        }
+        for _ in 0..DECIDING {
+            cast.assign(Some(&a), Some(110.0));
+        }
+        let once = cast.assign(Some(&c), Some(120.0)).unwrap();
+        assert_eq!((cast.role(1), cast.role(2), cast.role(once)), (Some((Kind::Man, 0)), Some((Kind::Man, 1)), Some((Kind::Man, 0))));
+        // More lines change nobody's place.
+        for _ in 0..20 {
+            cast.assign(Some(&c), Some(120.0));
+        }
+        assert_eq!((cast.role(1), cast.role(2), cast.role(once)), (Some((Kind::Man, 0)), Some((Kind::Man, 1)), Some((Kind::Man, 2))));
+    }
+
+    #[test]
     fn tells_men_women_and_children_by_their_pitch() {
-        for (hz, kind) in [(110.0, Kind::Man), (145.0, Kind::Man), (210.0, Kind::Woman), (320.0, Kind::Child)] {
+        for (hz, kind) in [(110.0, Kind::Man), (145.0, Kind::Man), (210.0, Kind::Woman), (290.0, Kind::Woman), (360.0, Kind::Child)] {
             let p = pitch(&voice(hz, 1.0), 16_000).unwrap();
+            assert_eq!(pitch(&voice(hz, 1.0), 16_000), pitch(&voice(hz, 5.0), 16_000), "three seconds are enough");
             assert!((p - hz).abs() < hz * 0.03, "{hz} Hz heard as {p}");
             assert_eq!(Kind::of(p), kind);
         }

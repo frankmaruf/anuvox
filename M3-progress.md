@@ -60,6 +60,7 @@ Not measured: films with much more talk. 25 lines a minute are about what voice 
 | FR-ASR-001, 002 spoken language | Found by itself and checked at up to three places when unsure. The dub menu says what it was heard as and takes a correction ("Heard as Japanese"), as `--from` does; the language named counts for the film from then on, and listening begins anew in it |
 | FR-DUB-014 versions | The dub menu lists the versions of a language with voice, source and date. One is chosen by a click and stays chosen for the film; a version made with other settings than today's is heard as far as it goes and not gone on with. "Delete the others" keeps the one that is heard. Sound shared with other versions stays |
 | FR-CACHE-002 size limit | Settings, Dubbing: at most 5 GB of dub sound by default. The dubs heard longest ago give theirs up first, whole, after a dub is finished and at each start; their words stay, so making them again costs the voice only, never Claude. A button removes all but the open film's. Sound no dub needs goes after a day |
+| FR-ASR-007, FR-DUB-008 speakers | A voice print and the pitch of each line tell speakers apart; every speaker gets a voice of their own kind (man, woman, child), kept for the film. Switchable; needs `anuvox-speakers` |
 | The dubbing guide (section 10) | The first press of the dub button, with no language chosen: language, whose Claude plan translates and whether it is logged in, what is missing, a voice to listen to. It asks Claude nothing and can be left |
 | The sound track that is heard is the one that is dubbed | Done (`--track` on the command line) |
 | FR-ASR-005, 008 subtitles as the source | Done for subtitle tracks with text inside the film and files beside it. Checked against the speech, moved and stretched to fit, refused when they belong to another cut. A setting, a choice per film in the dub menu, `prepare --subtitles` |
@@ -68,7 +69,6 @@ Found on the way: the glass of the window had shown a frozen picture since it wa
 
 ## Not done yet
 
-- **Speakers with their own voices** (FR-ASR-007, FR-DUB-008). One voice speaks everybody. Needs another model.
 - Correcting a line by hand (FR-TS-006) and a list of films to prepare: S items, which section 18.3 puts after M6.
 - **Keys in the system keyring**: in M3's list, but nothing needs one yet. It comes with the first engine that does (M5).
 - Films from the internet (M4). The button does not appear there. Their subtitles (FR-ASR-005 for sites) come with them.
@@ -93,6 +93,20 @@ Two assumptions were checked first:
 
 - **Speech can be found piece by piece.** On ten minutes of the film a piece finds partly other starts than a run over everything (18 of 135 differ). Against two clips with 160 known line starts both are equally good: 123 within 300 ms each way, so the differences are chance, not loss. Listening a few seconds before the cut changes nothing. The sound cut out of the middle of a film is the same as in the whole film to within 1 ms.
 - **Recognition and voice take turns on the graphics chip.** At the same time, beside a running film, voice needed 86 s for 27 s of speech. In turn it needs 22 s and recognition 6 s, almost as without a film. In every case no picture of the film was lost, 4K included.
+
+## Design: a voice for each speaker
+
+One woman speaking every role is the first thing anyone notices (requirements, question 9). Each line now gets a speaker, and each speaker a voice of their own, kept for the whole film.
+
+- **Who speaks** comes from a voice print of each line, made by `anuvox-speakers` (tools/speakers), a small program on sherpa-onnx with the 3D-Speaker CAM++ model (28 MB, no account). A line goes to the speaker whose prints it is most like, from a similarity of 0.3 on; otherwise a new speaker begins. A line too short for a print goes to the speaker of its kind who has said most.
+- **Man, woman or child** comes from the pitch, the middle of a speaker's first nine lines: below 165 Hz a man, from 330 Hz a child. A single line is often wrong (excited voices rise high), so a speaker's kind, and with it the voice, is decided by several.
+- **Only those heard often get a voice of their own.** Film sound splits people: in ten minutes of the drama, 183 lines fell to 18 "speakers", four of them with 11 to 61 lines and the rest with one to six, most likely the four heard badly. A speaker gets a place, and with it a voice, after nine lines; places never change. Until then, and for those who never get there, a line is spoken by the voice of the placed speaker of its kind it is most like.
+- **The voice**: OmniVoice makes voices up from a description. The voice of the settings goes to the first speaker of its kind; the others get, in turn, another of their kind (a young man, an older one, an elderly one; the same for women; two for children). Other voice engines have one voice, which then speaks everybody.
+- **The same people everywhere.** Pieces are heard in any order, so the speakers of a film are kept with it, and who says which line is kept with each piece. Watching from the middle and then preparing the whole film gives every line the same speaker as preparing from the start (tested).
+- **What it costs**: the prints of a minute of film take about half a second on the processor; a piece with three speakers starts the voice engine three times. Ten minutes of the drama into Bengali with a voice per speaker (real recognizer and voices, stand-in translator): the film waited once at the start, 24.1 s, and never again.
+- A dub made with speakers says so in what it is made with, so dubs made before go on with one voice, and the new one is another version beside them. Settings, Dubbing: "A voice for each speaker" turns it off.
+
+**Measured** with the subtitle times of the public clips of M0: three talks, each with one speaker, mixed line by line (966 lines): 99.6 % of the lines landed with their own speaker's other lines, and each speaker kept 98.8 % of their lines together. On the drama with music under the speech, 228 lines fell into 11 speakers, most of them in four, which fits the film; how right that is cannot be known without someone listening. **The owner has heard no voice but the one of the settings yet.**
 
 ## Design: subtitles as the source
 
@@ -137,7 +151,7 @@ The player knows the studio only as an interface, as it knows mpv. Tests use a s
 
 ## Tests
 
-190 automated tests, among them the pieces of a film with beeps as speech, the same with subtitles that are late, stretched, in the dub's language, inside the film or of another film, the studio with stand-ins for every program, and five new player scenarios over both connections to mpv. The tour of the window has 87 steps, 28 of them about dubs, voices, subtitles and the transcript.
+194 automated tests, among them the pieces of a film with beeps as speech, the same with subtitles that are late, stretched, in the dub's language, inside the film or of another film, the studio with stand-ins for every program, and five new player scenarios over both connections to mpv. The tour of the window has 87 steps, 28 of them about dubs, voices, subtitles and the transcript.
 
 - `tools/stand-ins/`: programs that take the place of recognition, Claude and voice. No model, no account, no cost.
 - `cargo run --release -p anuvox-studio --example first_line -- FILM bn 0 600`: how long until the first line, and whether the dub stays ahead. Uses the real settings, and so the Claude plan named there.
