@@ -164,7 +164,7 @@ Priority: **M** = must have for version 1, **S** = should have, **L** = later.
 | FR-PLAY-050 | Skip intro, recap and credits: from chapters, or marked once and then recognized in every episode of the series. | S |
 | FR-PLAY-051 | Skip or speed through silence, for lectures, talks and podcasts. | S |
 | FR-PLAY-052 | Save a part (A to B) as its own file without re-encoding, or as a short clip or GIF, with the original or the dubbed sound. | S |
-| FR-PLAY-053 | Clear speech: lifts voices over music and effects, for quiet dialogue. **Built 2026-12-18, at the owner's request** (Sound menu, kept per output): voices in the middle lifted, bass calmed, any sound made stereo first. | S |
+| FR-PLAY-053 | Clear speech: lifts voices over music and effects, for quiet dialogue. **Built 2026-12-18, at the owner's request** (Sound menu, kept per output): voices in the middle lifted, bass calmed, any sound made stereo first (so a surround output gets stereo while it is on). Whether it sounds better is the owner's ears. | S |
 | FR-PLAY-054 | Picture enhancement with simple on and off choices: sharper upscaling of old or small videos, smoother motion, less banding, HDR and Dolby Vision output where the system supports it. Off by default. | S |
 | FR-PLAY-055 | Music mode: small window with cover art, playback without gaps, lyrics. | S |
 | FR-PLAY-056 | Phone as remote control: a page served by Anuvox on the home network, opened with a QR code. No phone app needed. Off by default, paired with a code. | S |

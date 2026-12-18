@@ -43,10 +43,19 @@ fn main() -> anyhow::Result<()> {
     if sound.split_whitespace().any(|w| w == "clear") {
         player.apply(Command::ToggleClearSpeech);
     }
-    if let Some(to) = sound.split_whitespace().find_map(|w| w.parse::<f64>().ok()) {
-        player.apply(Command::Booster { to });
-    }
     player.apply(Command::Open { items: vec![film.clone()], add: false });
-    let (_keep_open, commands) = std::sync::mpsc::channel();
-    player.run(&commands, false, |_| {})
+    let (keep_open, commands) = std::sync::mpsc::channel();
+    // The booster moved in two steps while playing, as a drag does; the seek at 12 s must keep it.
+    if let Some(to) = sound.split_whitespace().find_map(|w| w.parse::<f64>().ok()) {
+        let send = keep_open.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            send.send(Command::Booster { to: (to - 100.0).max(100.0) }).ok();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            send.send(Command::Booster { to }).ok();
+        });
+    }
+    let ran = player.run(&commands, false, |_| {});
+    drop(keep_open);
+    ran
 }

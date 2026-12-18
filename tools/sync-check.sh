@@ -46,6 +46,15 @@ print(f"original in the first 100 ms after the pause: {after:.2f}")
 # At volume 50 the beeps under a line are too quiet to find, so the last line has no partner.
 starts = [v for t, v in zip(d, off) if t < 26.4 and not 11.9 < t < 12.6 and not 21.5 < t < 22.6]
 problems = [f"{len(bad)} lines off by more than 40 ms" for bad in [[v for v in starts if abs(v) > 40]] if bad]
-problems += ["the dub does not follow the volume"] * bool(abs(ratio - .125) > .02) + ["the original is loud after the pause"] * bool(after > .3) + ["too few lines"] * bool(len(starts) < 7)
+# With the booster, the original is as loud after the seek at 12 s as before it.
+import os
+loud = lambda a, b: np.percentile(tone[int(a * 1000):int(b * 1000)], 90)
+kept = 20 * np.log10(loud(13, 19.5) / loud(5, 11.5))
+boosted = any(w.replace(".", "").isdigit() for w in os.environ.get("SYNC_SOUND", "").split())
+if boosted:
+    print(f"original after the seek against before: {kept:+.1f} dB")
+    problems += ["the booster was lost at the seek"] * bool(abs(kept) > 1)
+# Boosted, the loud lines at full volume are held under full scale, so the ratio is not mpv's curve.
+problems += ["the dub does not follow the volume"] * bool(abs(ratio - .125) > .02 and not boosted) + ["the original is loud after the pause"] * bool(after > .3) + ["too few lines"] * bool(len(starts) < 7)
 sys.exit("; ".join(problems) or 0)
 PY

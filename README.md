@@ -32,7 +32,7 @@ The original file is only ever read. `--from ja` overrides the detected language
 
 Anuvox remembers for every film: position, audio and subtitle track, delays and the chosen dub, also after a crash and when the file was renamed. It remembers for every sound output: volume, delay, the sound booster and clear speech.
 
-Under Sound: **Clear speech** lifts voices over music and effects and calms the bass, for quiet dialogue; the **Sound booster** makes a quiet film louder than full volume, from 100 % up to 400 % (+18 dB), held under full scale so that it does not crackle. The dub grows with it.
+Under Sound: **Clear speech** lifts voices over music and effects and calms the bass, for quiet dialogue; the **Sound booster** makes a quiet film louder than full volume, from 100 % up to 400 % (+18 dB), held under full scale so that it does not crackle. The dub grows with it. The volume itself stops at 100 %, also for the up key, the wheel and mpv's own keys. While clear speech is on, surround sound is played as stereo.
 
 ## Keys
 

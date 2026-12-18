@@ -6,14 +6,19 @@
 use super::Controller;
 use anyhow::Result;
 use serde_json::json;
+use std::time::{Duration, Instant};
 
-/// Voices in the middle lifted, the rest calmer, bass lowered, the band of speech raised. Any
-/// sound becomes stereo first, 5.1 with its centre, where films keep the voices, 3 dB above the
-/// rest.
-/// Measured with speech in the middle over music and bass: the speech 11 dB up, the rest 6 dB
-/// down, the whole 1.6 dB louder.
-const SPEECH: &str = "@anuvox-speech:lavfi=[aresample=ochl=stereo:clev=1.414:slev=0.5,dialoguenhance=original=0.6:enhance=3:voice=4,\
-pan=stereo|FL=0.5*FL+FC|FR=0.5*FR+FC,highpass=f=80,bass=g=-8:f=180,equalizer=f=2500:t=q:w=0.8:g=4]";
+/// A booster that has stood this long is written into mpv's filter list.
+const SETTLED: Duration = Duration::from_millis(400);
+
+/// Voices in the middle lifted, the rest calmer, bass lowered, the band of speech raised, and
+/// the whole lowered again so that a voice stays about as loud as it was. Any sound becomes
+/// stereo first; 5.1 with its centre, where films keep the voices, 3 dB above the rest. So a
+/// surround output gets stereo while it is on.
+/// Measured: recorded Spanish dialogue in the middle 2.0 dB louder, its peaks held by the limiter; a
+/// stretch of a film 0.4 dB louder as a whole; a bed of bass and noise alone 14.7 dB quieter.
+const SPEECH: &str = "@anuvox-speech:lavfi=[aresample=ochl=stereo:clev=1.414:slev=0.5,dialoguenhance=original=0.6:enhance=2:voice=4,\
+pan=stereo|FL=0.5*FL+FC|FR=0.5*FR+FC,highpass=f=80,bass=g=-8:f=180,equalizer=f=2500:t=q:w=0.8:g=4,volume=-9dB]";
 const BOOST: &str = "@anuvox-boost:volume=precision=float:volume=";
 /// Keeps the loudest moments just under full scale, after clear speech and the booster.
 const LIMIT: &str = "@anuvox-limit:alimiter=limit=0.89:level=disabled";
@@ -36,11 +41,13 @@ pub fn booster_gain(percent: f64) -> f32 {
     10f64.powf(booster_db(percent) / 20.0) as f32
 }
 
-/// The filters there are now: clear speech, booster.
+/// The filters there are now: clear speech, booster; and since when the booster's gain has
+/// been changed in the running filter only.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Shape {
     speech: bool,
     boost: bool,
+    moved: Option<Instant>,
 }
 
 /// The filters for a shape, in order, with the booster's gain.
@@ -73,12 +80,12 @@ impl Controller {
         Ok(())
     }
 
-    /// Puts Anuvox's filters in place for this output. Moving the booster only changes its gain,
-    /// so that dragging it never interrupts the sound.
+    /// Puts Anuvox's filters in place for this output. Moving the booster changes the gain of
+    /// the running filter at once, so that dragging it never interrupts the sound.
     pub(super) fn shape_sound(&mut self) -> Result<()> {
         let o = &self.output;
-        let want = Shape { speech: o.clear_speech, boost: o.booster > 100.5 };
-        if want != self.shaped {
+        let want = Shape { speech: o.clear_speech, boost: o.booster > 100.5, moved: None };
+        if (want.speech, want.boost) != (self.shaped.speech, self.shaped.boost) {
             for label in LABELS {
                 self.mpv.command(&["af", "remove", label]).ok(); // not there: nothing to remove
             }
@@ -90,10 +97,24 @@ impl Controller {
             // mpv reports a failure even when the gain has changed: one filter of its own,
             // around the volume, does not know the command.
             self.mpv.command(&["af-command", "anuvox-boost", "volume", &format!("{:.2}dB", booster_db(self.output.booster))]).ok();
+            self.shaped.moved = Some(Instant::now());
         }
         (self.state.booster, self.state.clear_speech) = (self.output.booster, self.output.clear_speech);
         self.send_audio_delay(self.state.audio_delay)?;
         self.changed = true;
+        Ok(())
+    }
+
+    /// mpv builds its filters again from their list at a seek and for the next film, and the
+    /// list still has the booster's gain from before it was moved: once the booster stands, or
+    /// before another film, the list gets the gain. Putting a filter under its own label again
+    /// replaces it where it is, without a gap in the sound.
+    pub(super) fn settle_booster(&mut self, now: bool) -> Result<()> {
+        let Some(moved) = self.shaped.moved else { return Ok(()) };
+        if now || moved.elapsed() >= SETTLED {
+            self.shaped.moved = None;
+            self.mpv.command(&["af", "add", &format!("{BOOST}{:.2}dB", booster_db(self.output.booster))])?;
+        }
         Ok(())
     }
 

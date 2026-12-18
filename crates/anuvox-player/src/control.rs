@@ -8,7 +8,7 @@ use anuvox_core::pieces::Step;
 use serde::{Deserialize, Serialize};
 
 /// Raised when a command or state field changes meaning. Adding new ones does not count.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2; // 2: the volume stops at 100 %; louder is Command::Booster
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]

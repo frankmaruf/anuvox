@@ -172,11 +172,12 @@ const RELEASE: f32 = 3.0;
 
 /// Writes one buffer: the sample of each frame, at a gain going from `from` to `to`, so that a
 /// change of volume makes no click. A gain above 1 (the booster) would push loud words past
-/// full scale: then the whole buffer is held down, and let go slowly, as a limiter does.
-/// Returns the gain reached and how far it is held.
+/// full scale: then the gain is held down, already by the end of the buffer before a loud word
+/// (it looks one buffer ahead), and let go slowly, as a limiter does. `sample` is asked for up
+/// to two buffers. Returns the gain reached and how far it is held.
 fn fill(data: &mut [f32], channels: usize, sample: impl Fn(usize) -> f32, (from, to): (f32, f32), held: f32, rate: f64) -> (f32, f32) {
     let frames = (data.len() / channels).max(1);
-    let peak = (0..frames).map(|i| sample(i).abs()).fold(0.0, f32::max) * to;
+    let peak = (0..2 * frames).map(|i| sample(i).abs()).fold(0.0, f32::max) * to;
     let held = (held + RELEASE * frames as f32 / rate as f32).min(1.0).min(if peak > CEILING { CEILING / peak } else { 1.0 });
     let to = to * held;
     for (i, frame) in data.chunks_mut(channels).enumerate() {
@@ -209,11 +210,12 @@ mod tests {
 
     #[test]
     fn a_boosted_voice_is_held_under_full_scale() {
-        // Loud speech, eight times as loud: without holding, the knee would flatten it.
-        let speech = |i: usize| 0.6 * (i as f32 * 0.05).sin();
-        let (mut data, mut state) = (vec![0.0f32; 2 * 480], (0.0, 1.0));
+        // Silence, as between lines, with the gain all open; then loud speech, eight times as
+        // loud: without holding, the knee would flatten it.
+        let (mut data, mut state) = (vec![0.0f32; 2 * 480], (8.0, 1.0));
         let mut peak: f32 = 0.0;
-        for _ in 0..20 {
+        for n in 0..20 {
+            let speech = |i: usize| if n * 480 + i < 3 * 480 { 0.0 } else { 0.6 * (i as f32 * 0.05).sin() };
             let (level, held) = fill(&mut data, 2, speech, (state.0, 8.0), state.1, 48_000.0);
             state = (level, held);
             peak = data.iter().fold(peak, |p, s| p.max(s.abs()));

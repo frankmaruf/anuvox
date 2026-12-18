@@ -678,6 +678,7 @@ impl Controller {
     /// Opens the current queue entry, where it was left.
     fn load(&mut self) -> Result<()> {
         self.leave();
+        self.settle_booster(true)?;
         (self.finished, self.forgotten) = (false, false);
         let Some(entry) = self.queue.current().cloned() else { return self.stop() };
         let link = queue::is_address(&entry.source);
@@ -876,6 +877,9 @@ impl Controller {
         self.follow_dub();
         self.follow_making();
         self.follow_site();
+        if let Err(e) = self.settle_booster(false) {
+            tracing::warn!("sound booster: {e:#}");
+        }
         let speaking = self.voice.as_ref().is_some_and(|v| v.speaking) && self.state.status == Status::Playing;
         if speaking != self.state.speaking {
             (self.state.speaking, self.changed) = (speaking, true);
