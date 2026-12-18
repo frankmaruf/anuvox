@@ -221,8 +221,18 @@ impl<'a> Ear<'a> {
             },
             Origin::Subtitles(p) => (p.as_ref(), true),
         };
-        let spoken = self.media.audio_languages.get(self.media.track).cloned().flatten();
-        let mut offers = subtitles::ranked(subtitles::offers(self.media), target, spoken.as_deref());
+        let mut offers = subtitles::offers(self.media);
+        // Which language is spoken decides between the rest. The file may say, but that can
+        // be wrong; it is asked only when it matters.
+        let mut spoken = self.media.audio_languages.get(self.media.track).cloned().flatten();
+        let unusual = |o: &Offer| o.language.as_deref().is_some_and(|l| !crate::lang::same(l, target) && !crate::lang::same(l, "en"));
+        if first.is_none() && !must && offers.iter().any(unusual) {
+            spoken = self.spoken().await.or(spoken);
+        }
+        if first.is_none() && !must {
+            offers.retain(|o| subtitles::likely(o, target, spoken.as_deref()));
+        }
+        let mut offers = subtitles::ranked(offers, target, spoken.as_deref());
         if let Some(pick) = first {
             match offers.iter().position(|o| o.pick == *pick) {
                 Some(i) => offers[..=i].rotate_right(1),
@@ -238,7 +248,7 @@ impl<'a> Ear<'a> {
             match self.fit(offer, folder).await {
                 Ok(written) => {
                     if offer.language.as_deref().is_some_and(|l| crate::lang::same(l, target)) {
-                        self.not_spoken_already(&written.0, target).await?;
+                        self.not_spoken_already(target).await?;
                     }
                     tracing::info!("reading {} instead of listening", offer.name());
                     self.written = Some(written);
@@ -263,19 +273,23 @@ impl<'a> Ear<'a> {
 
     /// Subtitles in the language of the dub are spoken as written, unless the film speaks it
     /// already. The spoken language is asked for once, as when listening.
-    async fn not_spoken_already(&self, subs: &Subtitles, target: &str) -> Result<()> {
-        let Some((start, end)) = subtitles::samples(&subs.cues, self.media.seconds).first().copied() else { return Ok(()) };
-        let k = self.at((start + end) / 2.0).await?;
-        let spoken = {
-            let _turn = self.after_the_voice().await;
-            let sound = self.sound(k).await?;
-            self.find_language(k, &sound).await.ok()
-        };
-        if spoken.is_some_and(|s| crate::lang::same(&s, target)) {
+    async fn not_spoken_already(&self, target: &str) -> Result<()> {
+        if self.spoken().await.is_some_and(|s| crate::lang::same(&s, target)) {
             let name = crate::lang::name(target).unwrap_or(target);
             return Err(Hopeless(format!("the speech is already in {name}, so there is nothing to dub")).into());
         }
         Ok(())
+    }
+
+    /// The spoken language, found by listening once per film, where the film has speech.
+    async fn spoken(&self) -> Option<String> {
+        if let Some(l) = self.language.borrow().clone() {
+            return Some(l);
+        }
+        let k = self.at(self.media.seconds / 3.0).await.ok()?;
+        let _turn = self.after_the_voice().await;
+        let sound = self.sound(k).await.ok()?;
+        self.find_language(k, &sound).await.ok()
     }
 
     /// Reads subtitles and finds where they belong, once for each film.
@@ -1460,6 +1474,18 @@ mod tests {
         let bengali = Beeps { guesses: Lock::new(vec![("bn", 0.95)]), ..Default::default() };
         let e = f.from(Origin::Best, "bn", &bengali, &mut words).await.unwrap_err();
         assert!(e.is::<Hopeless>() && e.to_string().contains("already in Bengali"), "{e:#}");
+    }
+
+    #[tokio::test]
+    async fn subtitles_in_a_third_language_are_read_only_when_asked_for() {
+        let beeps = talk(300.0);
+        let f = film(300.0, &beeps);
+        f.subtitles("film.fr.srt", &beeps, Sync::SAME);
+        let (asr, mut words) = (Beeps::default(), Words::default());
+        let heard = f.from(Origin::Best, "bn", &asr, &mut words).await.unwrap();
+        assert!(heard.subtitles.is_none() && heard.source == "ja", "French for a Bengali dub of a Japanese film: listened to");
+        let read = f.from(Origin::Subtitles(None), "bn", &asr, &mut words).await.unwrap();
+        assert_eq!(read.subtitles.and_then(|s| s.language).as_deref(), Some("fr"));
     }
 
     #[tokio::test]

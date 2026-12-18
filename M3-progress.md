@@ -33,9 +33,10 @@ Ten minutes of the Japanese film into Bengali, real recognizer and voice. The tr
 
 | | Result |
 | --- | --- |
-| First line of an English dub (the subtitles are spoken as written, no Claude) | **10.1 s**; 115 lines, none more than 0.3 s late |
+| First line of an English dub (the subtitles are spoken as written) | **12.8 s**, of which 2.7 s make sure the film does not speak English already; 115 lines, none more than 0.3 s late. Claude was not started once (counted by the stand-in) |
 | First line of a Bengali dub (stand-in translator, five seconds per answer) | 18.9 s |
 | Reading the subtitles and finding where they belong, once per film | about 5 s |
+| The same in the window on the invisible screen, a film with `film.en.vtt` beside it | English dub from the subtitles, no picture lost |
 
 Not measured: thirty minutes without a gap (the test film has ten), and films with much more talk. 25 lines a minute are about what voice and recognition can do here; beyond that the film will wait now and then.
 
@@ -89,7 +90,7 @@ Two assumptions were checked first:
 
 Subtitles are text someone has already written, usually better than any recognition of film sound, and they cost nothing to read. A new dub therefore looks for them first: the film's own tracks with text, then files named after it beside it or in a folder `Subs` (`film.en.srt`, `Subs/film/2_English.srt`). Signs only (forced tracks) are never taken.
 
-- **Which ones.** Subtitles in the language of the dub first: they are spoken as written, with no translation. Then those in the spoken language, as far as the file names it, since they say what is said. Then English, the most common translation. At most three are tried.
+- **Which ones.** Subtitles in the language of the dub first: they are spoken as written, with no translation (unless the film already speaks that language: then there is nothing to dub). Then those in the spoken language, since they say what is said. Then English, the most common translation, and those whose language is not named. At most three are tried. Subtitles in any other language are read only when asked for: they would be a translation of a translation, perhaps a machine's, such as a transcript Anuvox saved beside the film. Files that name two languages, as Anuvox saves a transcript with both, are never read. The file's own word for the spoken language can be wrong (the test film says English and speaks Japanese), so where it matters the language is found by listening, once.
 - **Do they fit?** Six stretches of ninety seconds, spread over the film where most is said, are listened to with the speech detection (about four seconds). Where subtitles begin should be where speech begins after a pause. Every shift up to a minute either way and every common change of frame rate (25, 24 and 23.976 pictures a second, 30 and 29.97) is tried; the best must count at least 1.35 times as much as the best place that puts no stretch where it does. A stretch that clearly fits elsewhere means another cut, and the subtitles are refused. The result is kept, so this happens once per film and subtitle file.
 - **Measured** on the four public clips with human subtitles of M0, moved by 2.5 s, stretched from 25 to 23.976 pictures a second, drifting by a thousandth: all 30 cases found, line starts within 0.19 s of the truth; the best place came to 1.48 to 4.46 times the best elsewhere (the lowest for the fastest speech found, 15 letters a second). The subtitles of one clip held against another clip's speech: all 24 cases refused, at most 1.15 times. Measured again on the final code. The first measure tried, how much of the time subtitles and speech cover together, failed on talks where both run without a pause, and was dropped.
 - **Lines.** A subtitle belongs to the piece that holds its middle, and its line begins where its speech begins. A subtitle under which nobody speaks (credits, descriptions) is left out, and so is everything in brackets, songs, names in capitals before what is said, and styles named for signs and songs. Two people in one subtitle, each with a dash, become two lines when the speech has two beginnings there.
@@ -128,7 +129,7 @@ The player knows the studio only as an interface, as it knows mpv. Tests use a s
 
 ## Tests
 
-182 automated tests, among them the pieces of a film with beeps as speech, the same with subtitles that are late, stretched, in the dub's language, inside the film or of another film, the studio with stand-ins for every program, and five new player scenarios over both connections to mpv. The tour of the window has 81 steps, 22 of them about dubs, voices, subtitles and the transcript.
+183 automated tests, among them the pieces of a film with beeps as speech, the same with subtitles that are late, stretched, in the dub's language, inside the film or of another film, the studio with stand-ins for every program, and five new player scenarios over both connections to mpv. The tour of the window has 81 steps, 22 of them about dubs, voices, subtitles and the transcript.
 
 - `tools/stand-ins/`: programs that take the place of recognition, Claude and voice. No model, no account, no cost.
 - `cargo run --release -p anuvox-studio --example first_line -- FILM bn 0 600`: how long until the first line, and whether the dub stays ahead. Uses the real settings, and so the Claude plan named there.

@@ -112,16 +112,25 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
 
 /// What a name or title says about subtitles: language, only signs, for the deaf.
 fn read_name(text: &str) -> (Option<String>, bool, bool) {
-    let (mut language, mut forced, mut deaf) = (None, false, false);
+    let (languages, forced, deaf) = read_names(text);
+    (languages.first().cloned(), forced, deaf)
+}
+
+/// The same, with every language that is named.
+fn read_names(text: &str) -> (Vec<String>, bool, bool) {
+    let (mut languages, mut forced, mut deaf) = (Vec::<String>::new(), false, false);
     for w in words(text) {
         match w.as_str() {
             "forced" | "signs" => forced = true,
             "sdh" | "cc" => deaf = true,
-            _ if language.is_none() => language = lang::code(&w).map(String::from),
-            _ => {}
+            _ => {
+                if let Some(code) = lang::code(&w).filter(|c| !languages.iter().any(|l| l == c)) {
+                    languages.push(code.into());
+                }
+            }
         }
     }
-    (language, forced, deaf)
+    (languages, forced, deaf)
 }
 
 /// All subtitles of a film that hold text: its own tracks, then files beside it.
@@ -160,8 +169,11 @@ fn beside(film: &Path) -> Vec<Offer> {
             } else {
                 rest
             };
-            let (language, forced, hearing_impaired) = read_name(rest);
-            found.push(Offer { pick: Pick::File(path), language, forced, hearing_impaired, default: false });
+            let (languages, forced, hearing_impaired) = read_names(rest);
+            if languages.len() > 1 {
+                continue; // two languages in one, as Anuvox saves a transcript with both: "film.bn-ja.srt"
+            }
+            found.push(Offer { pick: Pick::File(path), language: languages.into_iter().next(), forced, hearing_impaired, default: false });
         }
     };
     look(dir, true);
@@ -175,6 +187,13 @@ fn beside(film: &Path) -> Vec<Offer> {
     }
     found.sort_by(|a, b| format!("{:?}", a.pick).cmp(&format!("{:?}", b.pick)));
     found
+}
+
+/// Whether subtitles are worth trying without being asked for: in the language of the dub, the
+/// spoken one or English, or in one that is not known. Others would be a translation of a
+/// translation, perhaps of a machine's.
+pub fn likely(offer: &Offer, target: &str, spoken: Option<&str>) -> bool {
+    offer.language.as_deref().is_none_or(|l| lang::same(l, target) || lang::same(l, "en") || spoken.is_some_and(|s| lang::same(l, s)))
 }
 
 /// The order to try them in. Subtitles in the language of the dub need no translation; those
@@ -678,7 +697,18 @@ mod tests {
     fn finds_files_named_after_the_film() {
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path();
-        for f in ["Film.mkv", "Film.en.srt", "Film.Bengali.forced.srt", "Film.SDH.ass", "Other.srt", "Film.txt", "Subs/Film/2_Hindi.srt", "Subs/Film.ja.vtt", "Film2.en.srt"] {
+        for f in [
+            "Film.mkv",
+            "Film.en.srt",
+            "Film.Bengali.forced.srt",
+            "Film.SDH.ass",
+            "Other.srt",
+            "Film.txt",
+            "Subs/Film/2_Hindi.srt",
+            "Subs/Film.ja.vtt",
+            "Film2.en.srt",
+            "Film.bn-ja.srt",
+        ] {
             std::fs::create_dir_all(d.join(f).parent().unwrap()).unwrap();
             std::fs::write(d.join(f), "").unwrap();
         }
@@ -703,6 +733,8 @@ mod tests {
         let ranked: Vec<Option<String>> = ranked(beside(&d.join("Film.mkv")), "hi", Some("ja")).into_iter().map(|o| o.language).collect();
         let l = |c: &str| Some(c.to_string());
         assert_eq!(ranked, [l("hi"), l("ja"), l("en"), None], "the dub's language, the spoken one, English; never signs only");
+        let likely: Vec<Option<String>> = beside(&d.join("Film.mkv")).into_iter().filter(|o| likely(o, "en", Some("fr"))).map(|o| o.language).collect();
+        assert_eq!(likely, [None, l("en")], "not Bengali, Hindi or Japanese for an English dub of a French film");
     }
 
     /// Speech every few seconds, irregular as in a film.
