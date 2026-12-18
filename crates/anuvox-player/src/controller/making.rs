@@ -54,6 +54,8 @@ pub(super) struct Dubbing {
     chosen: Option<Chosen>,
     /// The spoken language, for a film whose user named it.
     spoken: Option<(String, String)>,
+    /// A voice for each speaker or one for everybody, for a film whose user said so.
+    voices: Option<(String, bool)>,
     /// When the versions were last read, while one that is not among them grows.
     listed: Option<Instant>,
 }
@@ -77,6 +79,7 @@ fn about(dub: &Dub) -> String {
         }
     });
     let from = dub.subtitles.as_ref().map_or("by listening".to_string(), |s| format!("from {}", s.name()));
+    let voice = if dub.speakers { Some("a voice for each speaker".to_string()) } else { voice };
     [voice.unwrap_or_default(), from].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")
 }
 
@@ -97,6 +100,7 @@ impl Default for Dubbing {
             origin: None,
             chosen: None,
             spoken: None,
+            voices: None,
             listed: None,
         }
     }
@@ -145,8 +149,19 @@ impl Controller {
         };
         let version = chosen.map(|c| c.made_with.clone());
         let source = self.dubbing.spoken.as_ref().filter(|(key, _)| *key == item.key).map(|s| s.1.clone());
-        let wish =
-            Wish { film: PathBuf::from(&item.source), key: item.key.clone(), track: heard, target: language.into(), again: self.dubbing.again, origin, version, source, want };
+        let voices = self.dubbing.voices.as_ref().filter(|(key, _)| *key == item.key).map(|v| v.1);
+        let wish = Wish {
+            film: PathBuf::from(&item.source),
+            key: item.key.clone(),
+            track: heard,
+            target: language.into(),
+            again: self.dubbing.again,
+            origin,
+            version,
+            source,
+            voices,
+            want,
+        };
         maker.wish(Some(wish.clone()));
         if let Some(other) = self.dubbing.wish.take_if(|w| w.want.whole && w.key != wish.key) {
             self.dubbing.later = Some((other, std::mem::take(&mut self.dubbing.title)));
@@ -189,6 +204,19 @@ impl Controller {
         }
         self.dubbing.spoken = Some((key, code.into()));
         // By listening, as the newest version was made.
+        self.dubbing.chosen = None;
+        let making = self.state.making.as_ref().filter(|m| m.here).map(|m| (m.language.clone(), m.whole));
+        let heard = if let Sound::Dub(l) = &self.state.sound { Some((l.clone(), false)) } else { None };
+        match making.or(heard) {
+            Some((language, whole)) => self.make_dub(&language, whole),
+            None => Ok(()),
+        }
+    }
+
+    /// Another version of the dub that is heard, with a voice for each speaker or one for all.
+    pub(super) fn voices(&mut self, each: bool) -> Result<()> {
+        let key = self.item.as_ref().context("nothing is open")?.key.clone();
+        self.dubbing.voices = Some((key, each));
         self.dubbing.chosen = None;
         let making = self.state.making.as_ref().filter(|m| m.here).map(|m| (m.language.clone(), m.whole));
         let heard = if let Sound::Dub(l) = &self.state.sound { Some((l.clone(), false)) } else { None };
@@ -429,6 +457,7 @@ impl Controller {
         self.state.dub_ready = dub.ready.clone().unwrap_or_else(|| vec![(0.0, self.state.duration.max(dub.lines.last().map_or(0.0, |l| l.line.end)))]);
         self.state.dub_from = dub.subtitles.as_ref().map(|s| s.name());
         self.state.dub_spoken = (dub.subtitles.is_none() && !dub.source.is_empty()).then(|| dub.source.clone());
+        self.state.dub_each_voice = dub.speakers;
         self.dubbing.playing = Some(dub);
         self.mark_heard();
     }

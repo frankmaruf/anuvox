@@ -92,6 +92,7 @@ impl Page {
         HERE.set(Rc::downgrade(&page));
         prefer(&page.config().player.dub_language);
         page.connect(app);
+        page.know_speakers();
         (page, mistakes)
     }
 
@@ -393,6 +394,7 @@ impl Page {
                 self.player.send(for_player(&c)).ok(); // fails only when the player has ended
                 prefer(&c.player.dub_language);
                 self.config.replace(c);
+                self.know_speakers();
             }
             Err(e) => self.say(&format!("{e:#}")),
         }
@@ -452,6 +454,13 @@ impl Page {
         }
         self.sure.borrow_mut().clear();
         self.refresh();
+    }
+
+    /// Whether speakers can be told apart now: the dub menu offers it only then.
+    fn know_speakers(&self) {
+        if let Some(app) = self.app.upgrade() {
+            app.global::<Player>().set_can_tell_speakers(anuvox_studio::tells_speakers(&self.dirs, &self.config.borrow()));
+        }
     }
 
     fn count_dub_sound(&self) {

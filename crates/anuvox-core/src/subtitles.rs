@@ -157,7 +157,8 @@ fn beside(film: &Path) -> Vec<Offer> {
         for path in entries.flatten().map(|e| e.path()) {
             let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_lowercase) else { continue };
             let Some((rest, ext)) = name.rsplit_once('.') else { continue };
-            if !EXTENSIONS.contains(&ext) || !path.is_file() {
+            // What Anuvox saved itself is its own words, not the film's.
+            if !EXTENSIONS.contains(&ext) || !path.is_file() || words(&name).any(|w| w == "anuvox") {
                 continue;
             }
             let rest = if named {
@@ -708,6 +709,7 @@ mod tests {
             "Subs/Film.ja.vtt",
             "Film2.en.srt",
             "Film.bn-ja.srt",
+            "Film.anuvox.bn.srt",
         ] {
             std::fs::create_dir_all(d.join(f).parent().unwrap()).unwrap();
             std::fs::write(d.join(f), "").unwrap();

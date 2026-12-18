@@ -31,6 +31,10 @@ impl Kind {
     }
 }
 
+/// Raised when speakers are told apart or given voices differently: dubs and notes made
+/// before stay as they were.
+pub const VERSION: &str = "voices-1";
+
 /// From this similarity of voice prints on, two lines have one speaker. Measured on clips with
 /// known speakers: M3-progress.md. Film sound, with music under it, needs it low.
 pub const SAME: f32 = 0.3;

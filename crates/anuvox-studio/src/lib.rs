@@ -188,6 +188,7 @@ async fn make(dirs: &Dirs, wish: &Wish, want: watch::Receiver<Want>, tell: &Send
         subtitles: config.dub.subtitles,
         version: wish.version.clone(),
         speakers: config.dub.speakers,
+        voices: wish.voices,
     };
     let speakers = engines::prints(dirs, &config);
     let parts = Engines { asr: &asr, translator: &mut translator, tts: tts.as_ref(), prints: speakers.as_ref().map(|p| p as &dyn anuvox_core::engine::Prints) };

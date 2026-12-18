@@ -43,6 +43,10 @@ export global Player {
     in property <[Choice]> languages;
     // The versions of the dub that is heard, newest first.
     in property <[Choice]> versions;
+    // The dub that is heard gives each speaker a voice of their own.
+    in property <bool> dub-each-voice;
+    // What tells speakers apart is there.
+    in property <bool> can-tell-speakers;
     // The language the dub that is heard was made from by listening, by name; empty otherwise.
     in property <string> dub-spoken;
     in property <[Choice]> spoken-languages;

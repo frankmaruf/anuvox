@@ -60,6 +60,7 @@ impl Place {
             origin: Origin::Best,
             version: None,
             source: None,
+            voices: None,
             want,
         }
     }

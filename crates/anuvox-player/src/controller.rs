@@ -380,6 +380,7 @@ impl Controller {
             C::DubFrom { subtitles } => self.dub_from(subtitles)?,
             C::UseDub { id } => self.use_version(id)?,
             C::Spoken { language } => self.spoken(&language)?,
+            C::Voices { each } => self.voices(each)?,
             C::DeleteDub { id } => self.delete_version(id)?,
             C::GoOn => self.go_on_without(),
             C::Mode { to } => self.set_mode(to),

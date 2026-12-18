@@ -91,7 +91,7 @@ pub fn save(app: &App, what: &str) {
     let s = state();
     // Beside the film, when it is a file.
     let folder = s.queue.iter().find(|e| Some(e.id) == s.current).and_then(|e| PathBuf::from(&e.source).parent().map(PathBuf::from)).filter(|f| f.is_dir());
-    let mut dialog = rfd::AsyncFileDialog::new().set_parent(&app.window().window_handle()).set_title("Save the words").set_file_name(format!("{}.{language}.srt", s.title));
+    let mut dialog = rfd::AsyncFileDialog::new().set_parent(&app.window().window_handle()).set_title("Save the words").set_file_name(format!("{}.anuvox.{language}.srt", s.title));
     for (name, ending) in [("Subtitles (SRT)", "srt"), ("Subtitles for the web (VTT)", "vtt"), ("Plain text", "txt"), ("Markdown", "md")] {
         dialog = dialog.add_filter(name, &[ending]);
     }

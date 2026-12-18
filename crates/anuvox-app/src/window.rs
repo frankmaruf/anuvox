@@ -210,6 +210,7 @@ fn take_in(app: &App, s: State) {
     p.set_problem(s.making.as_ref().and_then(|m| m.problem.clone()).unwrap_or_default().into());
     fill(&p.get_languages(), choices(view::languages(&s)), |m| p.set_languages(m));
     fill(&p.get_versions(), choices(view::versions(&s)), |m| p.set_versions(m));
+    p.set_dub_each_voice(s.dub_each_voice);
     p.set_dub_spoken(s.dub_spoken.as_deref().and_then(anuvox_core::lang::name).unwrap_or_default().into());
     fill(&p.get_spoken_languages(), choices(view::spoken(&s)), |m| p.set_spoken_languages(m));
     p.set_volume(s.volume as f32);
@@ -303,6 +304,8 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
             "repeat-all" => Command::Repeat { mode: Repeat::All },
             "from-subtitles" => Command::DubFrom { subtitles: true },
             "from-speech" => Command::DubFrom { subtitles: false },
+            "each-voice" => Command::Voices { each: true },
+            "one-voice" => Command::Voices { each: false },
             "delete-versions" => {
                 // All of the heard language but the one that is heard.
                 let s = state();

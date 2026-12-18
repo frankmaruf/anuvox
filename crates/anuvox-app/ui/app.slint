@@ -235,6 +235,8 @@ export component App inherits Window {
                 if Player.whole-dub: Option { name: "Save a copy with this dub"; note: "For other players, beside the film"; icon: "M12 4 v10.5 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 h14"; chosen => { root.menu = ""; Player.save-copy(); } }
                 if Player.can-dub && Player.dub-from != "" && (Player.dubbed || (Player.making && Player.making-here)): Option { name: "Listen to the film instead"; note: "The words come from " + Player.dub-from + " now"; icon: Icons.sound; chosen => { Player.act("from-speech"); } }
                 if Player.can-dub && Player.dub-from == "" && Player.readable-subtitles && (Player.dubbed || (Player.making && Player.making-here)): Option { name: "Read its subtitles instead"; note: "Faster, and nothing is misheard"; icon: Icons.subtitles; chosen => { Player.act("from-subtitles"); } }
+                if Player.can-dub && Player.dubbed && !Player.dub-each-voice && Player.can-tell-speakers: Option { name: "A voice for each speaker"; note: "Another version; this one stays"; icon: Icons.people; chosen => { Player.act("each-voice"); } }
+                if Player.can-dub && Player.dubbed && Player.dub-each-voice: Option { name: "One voice for everybody"; note: "As another version; this one stays"; icon: Icons.people; chosen => { Player.act("one-voice"); } }
                 if Player.making: Option { name: "Stop"; icon: Icons.close; chosen => { Player.act("stop_dub"); } }
             }
         }

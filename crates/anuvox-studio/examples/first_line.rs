@@ -36,6 +36,7 @@ fn main() -> anyhow::Result<()> {
         origin: Default::default(),
         version: None,
         source: None,
+        voices: None,
         want: Want { position: start, ..Want::default() },
     };
     let began = Instant::now();

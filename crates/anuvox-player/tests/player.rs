@@ -847,6 +847,8 @@ fn chooses_between_versions_of_a_dub(connect: Connect) {
     assert!(wish.source.as_deref() == Some("ko") && wish.version.is_none() && wish.origin == Origin::Best, "{wish:?}");
     c.apply(C::Spoken { language: String::new() });
     assert_eq!(maker.last().unwrap().source.as_deref(), Some(""), "found by listening again");
+    c.apply(C::Voices { each: true });
+    assert_eq!(maker.last().unwrap().voices, Some(true));
 }
 
 fn never_stands_still_without_need(connect: Connect) {

@@ -109,6 +109,11 @@ pub enum Command {
     Spoken {
         language: String,
     },
+    /// A new version of the dub that is heard: with a voice for each speaker, or with one
+    /// voice for everybody. The version that is heard now stays.
+    Voices {
+        each: bool,
+    },
     /// Plays this version of a dub, by its number in `versions` (FR-DUB-014).
     UseDub {
         id: i64,
@@ -358,6 +363,8 @@ pub struct State {
     pub dub_from: Option<String>,
     /// The language the dub that is heard was made from by listening, by its code.
     pub dub_spoken: Option<String>,
+    /// The dub that is heard gives each speaker a voice of their own.
+    pub dub_each_voice: bool,
     /// Every dub of the open film, newest first. A language can have several.
     pub versions: Vec<Version>,
     pub subtitle_size: f64,
@@ -406,6 +413,7 @@ impl Default for State {
             waiting_for_dub: false,
             dub_from: None,
             dub_spoken: None,
+            dub_each_voice: false,
             versions: vec![],
             subtitle_size: 1.0,
             subtitle_position: 100.0,

@@ -264,7 +264,7 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             p.get_readable_subtitles() && p.get_dub_from().is_empty() && p.get_dubbed()
         })),
         // Its row in the menu: the film is listened to again by itself.
-        ("dub-subtitles-refused", 4000, Box::new(|app| click(app, 430.0, 487.0)), Box::new(move |_| {
+        ("dub-subtitles-refused", 4000, Box::new(|app| click(app, 430.0, if app.global::<Player>().get_can_tell_speakers() { 431.0 } else { 487.0 })), Box::new(move |_| {
             let s = state();
             s.notice.as_ref().is_some_and(|n| n.1.contains("subtitles can") && n.1.ends_with("listened to instead")) && s.making.as_ref().is_some_and(|m| m.here && m.problem.is_none())
         })),

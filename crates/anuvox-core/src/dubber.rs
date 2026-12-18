@@ -25,14 +25,16 @@ pub struct Wish {
     pub version: Option<String>,
     /// The spoken language, as the user named it.
     pub source: Option<String>,
+    /// A voice for each speaker, or one for everybody, as the user asked for this film.
+    pub voices: Option<bool>,
     pub want: Want,
 }
 
 impl Wish {
     /// Whether this is the same work, if perhaps at another place of the film.
     pub fn same(&self, other: &Wish) -> bool {
-        (&self.key, self.track, &self.target, self.again, &self.origin, &self.version, &self.source)
-            == (&other.key, other.track, &other.target, other.again, &other.origin, &other.version, &other.source)
+        (&self.key, self.track, &self.target, self.again, &self.origin, &self.version, &self.source, self.voices)
+            == (&other.key, other.track, &other.target, other.again, &other.origin, &other.version, &other.source, other.voices)
     }
 }
 

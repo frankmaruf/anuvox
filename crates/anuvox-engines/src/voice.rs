@@ -42,7 +42,8 @@ pub struct OmniVoice {
 }
 
 /// Voices OmniVoice makes up for speakers of each kind, in the order they are given out.
-const MEN: [&str; 4] = ["male, middle-aged, low pitch", "male, young adult, moderate pitch", "male, elderly, low pitch", "male, middle-aged, moderate pitch"];
+/// Men's voices are asked for low: "moderate" came out higher than some women's (M3-progress.md).
+const MEN: [&str; 4] = ["male, middle-aged, low pitch", "male, young adult, low pitch", "male, elderly, very low pitch", "male, middle-aged, very low pitch"];
 const WOMEN: [&str; 4] = ["female, young adult, moderate pitch", "female, middle-aged, moderate pitch", "female, elderly, moderate pitch", "female, young adult, high pitch"];
 const CHILDREN: [&str; 2] = ["female, child, high pitch", "male, child, high pitch"];
 
