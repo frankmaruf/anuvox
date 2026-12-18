@@ -180,8 +180,15 @@ async fn make(dirs: &Dirs, wish: &Wish, want: watch::Receiver<Want>, tell: &Send
     let hopeless = |e: anyhow::Error| Hopeless(format!("{e:#}"));
     let (asr, tts) = (engines::recognizer(dirs, &config).map_err(hopeless)?, engines::voice(dirs, &config, target).map_err(hopeless)?);
     let mut translator = Claude::new(dirs, &config, target).map_err(hopeless)?;
-    let opts =
-        Options { target, source: wish.source.clone(), max_rate: config.dub.max_rate, origin: wish.origin.clone(), subtitles: config.dub.subtitles, version: wish.version.clone() };
+    let opts = Options {
+        target,
+        source: wish.source.clone(),
+        max_rate: config.dub.max_rate,
+        origin: wish.origin.clone(),
+        subtitles: config.dub.subtitles,
+        version: wish.version.clone(),
+        speakers: config.dub.speakers,
+    };
     let speakers = engines::prints(dirs, &config);
     let parts = Engines { asr: &asr, translator: &mut translator, tts: tts.as_ref(), prints: speakers.as_ref().map(|p| p as &dyn anuvox_core::engine::Prints) };
     let (key, tell_one) = (wish.key.clone(), tell.clone());
@@ -287,9 +294,7 @@ pub fn missing(dirs: &Dirs, config: &Config, target: &str) -> Vec<String> {
 
 /// Whether speakers can be told apart with what is installed and set.
 pub fn tells_speakers(dirs: &Dirs, config: &Config) -> bool {
-    let mut c = config.clone();
-    c.dub.speakers = true;
-    engines::prints(dirs, &c).is_some()
+    engines::prints(dirs, config).is_some()
 }
 
 /// The login of a profile, for showing it in the settings. Waits, so not for the window's thread.

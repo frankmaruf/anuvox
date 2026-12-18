@@ -37,6 +37,10 @@ pub const SAME: f32 = 0.3;
 /// Pitches of so many lines decide a speaker's kind; later ones do not change it. A single line
 /// is often wrong.
 const DECIDING: usize = 9;
+/// After so many lines a speaker is sure enough to get a voice of their own. Before, and for
+/// those who never say as much, the voice is borrowed: film sound splits people, and the bits
+/// are better spoken by the voice of whom they most likely belong to.
+const PLACED_AFTER: usize = 5;
 
 /// One speaker of a film, as far as heard.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -51,11 +55,17 @@ pub struct Speaker {
     /// said enough to be sure of them, and never changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<usize>,
+    /// The kind as it was when the place was given, which it stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fixed: Option<Kind>,
 }
 
 impl Speaker {
     /// Man, woman or child, once a line with a pitch was heard.
     pub fn kind(&self) -> Option<Kind> {
+        if self.fixed.is_some() {
+            return self.fixed;
+        }
         let mut p = self.pitches.clone();
         p.sort_by(f64::total_cmp);
         p.get(p.len() / 2).map(|m| Kind::of(*m))
@@ -91,7 +101,7 @@ impl Cast {
             Some((similar, s)) if similar >= SAME => s,
             _ => {
                 let id = self.speakers.len() as u32 + 1;
-                self.speakers.push(Speaker { id, sum: vec![0.0; print.len()], lines: 0, pitches: vec![], place: None });
+                self.speakers.push(Speaker { id, sum: vec![0.0; print.len()], lines: 0, pitches: vec![], place: None, fixed: None });
                 self.speakers.last_mut().expect("just added")
             }
         };
@@ -100,11 +110,11 @@ impl Cast {
         if let Some(p) = pitch.filter(|_| speaker.pitches.len() < DECIDING) {
             speaker.pitches.push(p);
         }
-        let (id, kind, sure) = (speaker.id, speaker.kind(), speaker.place.is_none() && speaker.lines as usize >= DECIDING);
+        let (id, kind, sure) = (speaker.id, speaker.kind(), speaker.place.is_none() && speaker.lines as usize >= PLACED_AFTER);
         if let Some(kind) = kind.filter(|_| sure) {
             let place = self.speakers.iter().filter(|s| s.place.is_some() && s.kind() == Some(kind)).count();
             if let Some(s) = self.speakers.iter_mut().find(|s| s.id == id) {
-                s.place = Some(place);
+                (s.place, s.fixed) = (Some(place), Some(kind));
             }
         }
         Some(id)
@@ -216,17 +226,18 @@ mod tests {
         let mut cast = Cast::default();
         let (a, b, c) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.05, 1.0]);
         // Two men speak often, one a single time; the second man's place is given when he is sure.
-        for _ in 0..DECIDING {
+        for _ in 0..PLACED_AFTER {
             cast.assign(Some(&b), Some(130.0));
         }
-        for _ in 0..DECIDING {
+        for _ in 0..PLACED_AFTER {
             cast.assign(Some(&a), Some(110.0));
         }
         let once = cast.assign(Some(&c), Some(120.0)).unwrap();
         assert_eq!((cast.role(1), cast.role(2), cast.role(once)), (Some((Kind::Man, 0)), Some((Kind::Man, 1)), Some((Kind::Man, 0))));
-        // More lines change nobody's place.
+        // More lines change nobody's place, nor a kind once a place is given.
         for _ in 0..20 {
             cast.assign(Some(&c), Some(120.0));
+            cast.assign(Some(&b), Some(240.0));
         }
         assert_eq!((cast.role(1), cast.role(2), cast.role(once)), (Some((Kind::Man, 0)), Some((Kind::Man, 1)), Some((Kind::Man, 2))));
     }

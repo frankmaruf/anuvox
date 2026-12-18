@@ -136,7 +136,7 @@ impl Place {
             rate: 1.0,
         };
         let lines = starts.iter().enumerate().map(line).collect();
-        Dub { source: "ja".into(), target: language.into(), made_with: "test".into(), gain: 1.0, lines, ready, track: 0, subtitles: None }
+        Dub { source: "ja".into(), target: language.into(), made_with: "test".into(), gain: 1.0, lines, ready, track: 0, subtitles: None, speakers: false }
     }
 }
 
@@ -845,6 +845,8 @@ fn chooses_between_versions_of_a_dub(connect: Connect) {
     c.apply(C::Spoken { language: "ko".into() });
     let wish = maker.last().unwrap();
     assert!(wish.source.as_deref() == Some("ko") && wish.version.is_none() && wish.origin == Origin::Best, "{wish:?}");
+    c.apply(C::Spoken { language: String::new() });
+    assert_eq!(maker.last().unwrap().source.as_deref(), Some(""), "found by listening again");
 }
 
 fn never_stands_still_without_need(connect: Connect) {

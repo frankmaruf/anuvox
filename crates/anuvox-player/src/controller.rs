@@ -599,6 +599,7 @@ impl Controller {
                     ready: Some(vec![]),
                     track: 0,
                     subtitles: None,
+                    speakers: false,
                 }),
                 None => bail!("there is no dub in '{lang}' yet"),
             };

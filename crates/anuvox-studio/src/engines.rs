@@ -26,12 +26,14 @@ pub fn claude(config: &Config, profile: Option<&ClaudeProfile>) -> Result<Claude
 }
 
 /// What tells speakers apart, if it is wanted and there.
+/// What tells speakers apart, if it is there. Whether a dub uses it is for the dub to say:
+/// one that was begun with it goes on with it, also when the setting is off now.
 pub fn prints(dirs: &Dirs, config: &Config) -> Option<SpeakerPrints> {
-    if !config.dub.speakers {
-        return None;
-    }
     let s = &config.speakers;
-    let found = config::program(&s.program).and_then(|program| Ok(SpeakerPrints { program, model: config::model(dirs, &s.model)? }));
+    // Also where Anuvox keeps programs of its own, for a start without the user's PATH.
+    let own = dirs.data.join("bin").join(&s.program).with_extension(std::env::consts::EXE_EXTENSION);
+    let program = config::program(&s.program).or_else(|e| if own.is_file() { Ok(own) } else { Err(e) });
+    let found = program.and_then(|program| Ok(SpeakerPrints { program, model: config::model(dirs, &s.model)? }));
     found.map_err(|e| tracing::info!("one voice speaks everybody: {e:#}")).ok()
 }
 

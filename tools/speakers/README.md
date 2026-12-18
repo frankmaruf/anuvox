@@ -4,7 +4,7 @@ Voice prints of short sound files, so that Anuvox can tell speakers apart and gi
 
 ```
 CARGO_TARGET_DIR=~/.cache/anuvox-dev/speakers-target cargo build --release
-install -m 755 ~/.cache/anuvox-dev/speakers-target/release/anuvox-speakers ~/.local/bin/
+install -D -m 755 ~/.cache/anuvox-dev/speakers-target/release/anuvox-speakers ~/.local/share/anuvox/bin/anuvox-speakers
 ```
 
 The first build downloads sherpa-onnx's prebuilt library for the system. The model goes into Anuvox's models folder, `speakers/`:

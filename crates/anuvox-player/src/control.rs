@@ -105,7 +105,7 @@ pub enum Command {
         subtitles: bool,
     },
     /// The open film speaks this language, by its code: the dub is made by listening in it
-    /// (FR-ASR-002). It counts for the film from then on.
+    /// (FR-ASR-002). It counts for the film from then on. An empty code: found by listening.
     Spoken {
         language: String,
     },

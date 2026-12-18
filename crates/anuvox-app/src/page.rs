@@ -33,6 +33,8 @@ pub struct Page {
     accounts: RefCell<BTreeMap<String, String>>,
     /// The voice that is being tried.
     speaking: RefCell<String>,
+    /// Bytes of dub sound, counted when the dubbing settings are shown: the folder can be large.
+    dub_bytes: RefCell<Option<u64>>,
 }
 
 /// The section with everything about dubs.
@@ -85,6 +87,7 @@ impl Page {
             versions,
             accounts: RefCell::default(),
             speaking: RefCell::default(),
+            dub_bytes: RefCell::default(),
         });
         HERE.set(Rc::downgrade(&page));
         prefer(&page.config().player.dub_language);
@@ -194,6 +197,7 @@ impl Page {
         app.global::<Global>().set_search("".into());
         if section == DUBBING {
             self.look_around();
+            self.count_dub_sound();
         }
         self.refresh();
     }
@@ -288,7 +292,7 @@ impl Page {
             versions: self.versions.clone(),
             accounts: self.accounts.borrow().clone(),
             missing,
-            dub_bytes: (section == DUBBING || !words.is_empty()).then(|| cache::sound_bytes(&self.dirs.data.join("clips"))),
+            dub_bytes: *self.dub_bytes.borrow(),
             speakers: (section == DUBBING || !words.is_empty()) && anuvox_studio::tells_speakers(&self.dirs, &c),
         };
         drop(c);
@@ -450,6 +454,10 @@ impl Page {
         self.refresh();
     }
 
+    fn count_dub_sound(&self) {
+        *self.dub_bytes.borrow_mut() = Some(cache::sound_bytes(&self.dirs.data.join("clips")));
+    }
+
     /// Removes the sound of every dub but the open film's and what is being made.
     fn clear_dubs(&self) {
         let s = state();
@@ -459,6 +467,7 @@ impl Page {
             Ok(t) => self.say(&format!("The sound of {} dubs is removed, {} MB", t.dubs, t.bytes / 1_000_000)),
             Err(e) => self.say(&format!("{e:#}")),
         }
+        self.count_dub_sound();
     }
 
     fn choose_folder(self: &Rc<Self>) {

@@ -49,6 +49,9 @@ pub struct Dub {
     /// Made from these subtitles; from listening when there are none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtitles: Option<Source>,
+    /// Every speaker has a voice of their own; otherwise one voice speaks everybody.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub speakers: bool,
 }
 
 fn is_first(track: &usize) -> bool {
@@ -103,6 +106,8 @@ pub struct Options {
     pub subtitles: bool,
     /// Only this version may be gone on with, as `made_with` names it.
     pub version: Option<String>,
+    /// A new dub gives each speaker a voice of their own, if the engines can tell them apart.
+    pub speakers: bool,
 }
 
 /// Where the words of a dub come from.
@@ -281,7 +286,7 @@ mod tests {
         FakeAsr { regions: vec![r(1.0, 2.0), r(3.0, 4.0), r(10.0, 11.5), r(29.0, 29.9)], lang, runs: AtomicUsize::new(0) }
     }
     async fn go(s: &mut Setup, asr: &FakeAsr, tr: &mut FakeTranslator, tts: &FakeTts) -> Result<Dub> {
-        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false, version: None };
+        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false, version: None, speakers: true };
         prepare(&s.media, &mut s.cache, Engines { asr, translator: tr, tts, prints: None }, &opts, &mut |_, _, _| {}).await
     }
 
@@ -334,7 +339,7 @@ mod tests {
             }
         }
         let mut s = setup();
-        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false, version: None };
+        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false, version: None, speakers: true };
         let engines = Engines { asr: &asr("ja"), translator: &mut translator(8, 4), tts: &Miscounts, prints: None };
         assert!(prepare(&s.media, &mut s.cache, engines, &opts, &mut |_, _, _| {}).await.is_err());
         assert!(!s.cache.clips().join(Cache::clip_name(&key(&["miscounts", "bn", "00000001"]))).exists());
@@ -364,7 +369,7 @@ mod tests {
             }
         }
         let mut s = setup();
-        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false, version: None };
+        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false, version: None, speakers: true };
         let engines = Engines { asr: &asr("ja"), translator: &mut translator(8, 4), tts: &Mute, prints: None };
         let dub = prepare(&s.media, &mut s.cache, engines, &opts, &mut |_, _, _| {}).await.unwrap();
         assert_eq!(dub.lines.iter().filter(|l| l.clip.is_none()).map(|l| l.line.id).collect::<Vec<_>>(), [2]);

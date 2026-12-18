@@ -31,7 +31,7 @@ fn main() -> anyhow::Result<()> {
         let line = Line { id: i, start, end: start + 0.6, text: String::new(), speaker: None };
         DubLine { line, translation: String::new(), clip: Some("clip.wav".into()), start, seconds: 0.6, rate: 1.0 }
     });
-    let dub = Dub { source: "x".into(), target: "en".into(), made_with: String::new(), gain: 1.0, lines: lines.collect(), ready: None, track: 0, subtitles: None };
+    let dub = Dub { source: "x".into(), target: "en".into(), made_with: String::new(), gain: 1.0, lines: lines.collect(), ready: None, track: 0, subtitles: None, speakers: false };
     cache.save_dub(&media::identity(Path::new(film))?, &dub)?;
 
     let mut mpv = vec![format!("--audio-device=pulse/{}", args[2])];

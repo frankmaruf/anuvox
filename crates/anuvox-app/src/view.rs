@@ -136,7 +136,11 @@ pub fn languages(s: &State) -> Vec<Choice> {
 pub fn spoken(s: &State) -> Vec<Choice> {
     let heard = s.dub_spoken.as_deref().unwrap_or_default();
     let row = |(i, (code, name)): (usize, (&str, &str))| Choice { id: i as i32, name: name.into(), note: String::new(), on: anuvox_core::lang::same(code, heard), voice: false };
-    if heard.is_empty() { vec![] } else { anuvox_core::lang::all().enumerate().map(row).collect() }
+    if heard.is_empty() {
+        return vec![];
+    }
+    let found = Choice { id: -1, name: "Find it by listening".into(), note: "As at first. What was heard so is found again".into(), on: false, voice: false };
+    std::iter::once(found).chain(anuvox_core::lang::all().enumerate().map(row)).collect()
 }
 
 /// The versions of the dub that is heard, newest first.

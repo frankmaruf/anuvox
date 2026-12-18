@@ -383,7 +383,17 @@ mod tests {
     #[test]
     fn a_dub_with_another_voice_does_not_replace_the_first() {
         let c = cache();
-        let dub = |with: &str, gain| Dub { source: "ja".into(), target: "bn".into(), made_with: with.into(), gain, lines: vec![], ready: None, track: 0, subtitles: None };
+        let dub = |with: &str, gain| Dub {
+            source: "ja".into(),
+            target: "bn".into(),
+            made_with: with.into(),
+            gain,
+            lines: vec![],
+            ready: None,
+            track: 0,
+            subtitles: None,
+            speakers: false,
+        };
         for (with, gain) in [("voice A", 1.0), ("voice B", 1.0), ("voice A", 2.0)] {
             c.save_dub("m", &dub(with, gain)).unwrap();
         }
@@ -421,6 +431,7 @@ mod tests {
             ready: None,
             track: 0,
             subtitles: None,
+            speakers: false,
         };
         clip("aa/old.wav", 1000, 9);
         clip("aa/old.x1100.wav", 900, 9);

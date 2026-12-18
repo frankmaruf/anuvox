@@ -40,6 +40,8 @@ const WINDOWS_PER_RUN: usize = 4;
 /// A jump makes the voice turn to the new place when that needs words within this time.
 const NEEDED_SOON: f64 = 60.0;
 const NOTE_EVERY: Duration = Duration::from_secs(5);
+/// So many lines of a piece are spoken in the order of the film, whoever says them.
+const FIRST_IN_TURN: usize = 4;
 /// Below this a clip is silence: voice engines sometimes fail on one-letter lines.
 const SILENT_DB: f64 = -40.0;
 /// From this on the recognizer is believed when it names the language.
@@ -176,14 +178,15 @@ impl<'a> Ear<'a> {
         // A language named once counts for the film from then on, so that its pieces are all
         // heard in it and found again under the same name.
         let named = format!("spoken {}/{}", media.id, media.track);
+        // Named as nothing: found by listening again, as before it was named.
         let source = match source {
             Some(s) => {
                 if cache.recall::<String>(&named)?.as_deref() != Some(s) {
                     cache.keep(&named, &s.to_string())?;
                 }
-                Some(s.to_string())
+                Some(s.to_string()).filter(|s| !s.is_empty())
             }
-            None => cache.recall(&named)?,
+            None => cache.recall::<String>(&named)?.filter(|s| !s.is_empty()),
         };
         let ear = Ear {
             media,
@@ -627,11 +630,21 @@ struct Work<'a> {
 pub async fn make(media: &Media, cache: &Cache, engines: Engines<'_>, opts: &Options, want: watch::Receiver<Want>, tell: Tell<'_>) -> Result<Dub> {
     let Engines { asr, translator, tts, prints } = engines;
     let mut ear = Ear::new(media, cache, asr, opts.source.as_deref())?;
+    // A dub that exists is gone on with as it was begun: with or without subtitles, with one
+    // voice or one for each speaker.
+    let before = cache.dubs(&media.id)?.into_iter().map(|d| d.dub).find(|d| d.target == opts.target.code && d.track == media.track);
+    let prints = match &before {
+        Some(d) if !d.speakers => None,
+        Some(_) if prints.is_none() => {
+            let why = "this dub gives each speaker a voice of their own, and what tells speakers apart (anuvox-speakers) is not found now";
+            return Err(Hopeless(why.into()).into());
+        }
+        Some(_) => prints,
+        None => prints.filter(|_| opts.speakers),
+    };
     if let Some(p) = prints {
         ear.tell_speakers(p)?;
     }
-    // A dub that exists is gone on with as it was begun: with or without subtitles.
-    let before = cache.dubs(&media.id)?.into_iter().map(|d| d.dub).find(|d| d.target == opts.target.code && d.track == media.track);
     ear.take_subtitles(opts, before.as_ref().map(|d| d.subtitles.as_ref().map(|s| &s.pick)), &cache.folder("subtitles")).await?;
     let mut as_written = AsWritten;
     let reads_target = ear.subtitles().is_some_and(|s| s.offer.language.as_deref().is_some_and(|l| crate::lang::same(l, opts.target.code)));
@@ -653,7 +666,7 @@ pub async fn make(media: &Media, cache: &Cache, engines: Engines<'_>, opts: &Opt
     }
     let mut known = cache.dubs(&media.id)?.into_iter().map(|d| d.dub).find(|d| {
         let same = d.target == opts.target.code && d.made_with == made_with;
-        same && opts.source.as_ref().is_none_or(|s| *s == d.source)
+        same && opts.source.as_deref().filter(|s| !s.is_empty()).is_none_or(|s| s == d.source)
     });
     let lost = |l: &DubLine| l.clip.as_ref().is_some_and(|c| !cache.clips().join(c).exists());
     if let Some(d) = &mut known {
@@ -680,6 +693,7 @@ pub async fn make(media: &Media, cache: &Cache, engines: Engines<'_>, opts: &Opt
         ready: Some(vec![]),
         track: media.track,
         subtitles,
+        speakers: prints.is_some(),
     });
     translator.learn(cache.recall(&format!("terms {} {}", media.id, opts.target.code))?.unwrap_or_default());
     translator.warm_up();
@@ -1044,8 +1058,13 @@ impl Work<'_> {
     async fn say(&self, heard: &Heard, order: &[&Line], texts: &HashMap<u32, Translation>, slots: &HashMap<u32, f64>) -> Result<()> {
         let mut by_name: HashMap<String, Vec<u32>> = HashMap::new();
         let mut names: HashMap<u32, String> = HashMap::new();
-        // What is to be spoken, by the voice that speaks it.
+        // What is to be spoken, by the voice that speaks it. The first lines go in the order
+        // of the film, a voice for each turn, so that the film need not wait for all lines of
+        // one speaker before the next one says something; the rest by voice, since every
+        // turn of voices starts the engine anew.
         let mut groups: Vec<(Voice<'_>, Vec<(u32, String)>)> = Vec::new();
+        // Groups before this one hold the first lines, turn by turn; those after it, by voice.
+        let (mut turns_end, mut queued) = (0, 0);
         let mut there = Vec::new();
         for l in order {
             let Some(t) = texts.get(&l.id) else {
@@ -1063,10 +1082,16 @@ impl Work<'_> {
             if self.cache.clips().join(&name).exists() {
                 there.push(l.id);
             } else if same.len() == 1 {
-                let id = voice.id();
-                match groups.iter_mut().find(|(v, _)| v.id() == id) {
-                    Some((_, todo)) => todo.push((l.id, t.text.clone())),
-                    None => groups.push((voice, vec![(l.id, t.text.clone())])),
+                let (id, item) = (voice.id(), (l.id, t.text.clone()));
+                let early = queued < FIRST_IN_TURN;
+                queued += 1;
+                let open = if early { groups.last_mut().filter(|(v, _)| v.id() == id) } else { groups[turns_end..].iter_mut().find(|(v, _)| v.id() == id) };
+                match open {
+                    Some((_, todo)) => todo.push(item),
+                    None => groups.push((voice, vec![item])),
+                }
+                if early {
+                    turns_end = groups.len();
                 }
             }
         }
@@ -1367,12 +1392,12 @@ mod tests {
 
     impl Film {
         async fn make(&self, words: &mut Words, voice: &Voice, want: watch::Receiver<Want>, tell: Tell<'_>) -> Result<Dub> {
-            let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false, version: None };
+            let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false, version: None, speakers: true };
             make(&self.media, &self.cache, Engines { asr: &Beeps::default(), translator: words, tts: voice, prints: None }, &opts, want, tell).await
         }
         /// The whole film, with the words from where they are asked for.
         async fn from(&self, origin: Origin, target: &str, asr: &Beeps, words: &mut Words) -> Result<Dub> {
-            let opts = Options { target: lang::target(target).unwrap(), source: None, max_rate: 1.25, origin, subtitles: true, version: None };
+            let opts = Options { target: lang::target(target).unwrap(), source: None, max_rate: 1.25, origin, subtitles: true, version: None, speakers: true };
             let want = watch::channel(Want { whole: true, ..Want::default() }).1;
             make(&self.media, &self.cache, Engines { asr, translator: words, tts: &Voice::default(), prints: None }, &opts, want, &mut |_, _| ()).await
         }
@@ -1692,7 +1717,7 @@ mod tests {
     async fn each_speaker_has_a_voice_of_their_own_wherever_the_film_was_begun() {
         let beeps = talk(300.0);
         let man_and_woman = |i: usize| if i.is_multiple_of(2) { 120.0 } else { 220.0 };
-        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false, version: None };
+        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false, version: None, speakers: true };
         let said = std::sync::Arc::new(Lock::new(Vec::new()));
         let chosen = Voices { name: "chosen".into(), said: said.clone() };
         let run = |f: &'static Film, want: watch::Receiver<Want>, tell: Tell<'static>| {
@@ -1725,6 +1750,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_dub_begun_with_one_voice_goes_on_with_one_voice() {
+        let beeps = talk(300.0);
+        let f = voiced(300.0, &beeps, |i| if i.is_multiple_of(2) { 120.0 } else { 220.0 });
+        let said = std::sync::Arc::new(Lock::new(Vec::new()));
+        let chosen = Voices { name: "chosen".into(), said: said.clone() };
+        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false, version: None, speakers: true };
+        // Begun before speakers could be told apart, and left half done.
+        let (send, want) = watch::channel(Want { position: 100.0, ..Want::default() });
+        let mut words = Words::default();
+        let mut tell = |_: &Dub, _: Step| ();
+        let ear = Beeps::default();
+        let begun = make(&f.media, &f.cache, Engines { asr: &ear, translator: &mut words, tts: &chosen, prints: None }, &opts, want, &mut tell);
+        assert!(tokio::time::timeout(Duration::from_secs(3), begun).await.is_err());
+        drop(send);
+        let whole = watch::channel(Want { whole: true, ..Want::default() }).1;
+        let dub = make(&f.media, &f.cache, Engines { asr: &Beeps::default(), translator: &mut words, tts: &chosen, prints: Some(&Ears) }, &opts, whole, &mut tell).await.unwrap();
+        assert!(!dub.speakers && dub.lines.iter().all(|l| l.line.speaker.is_none()));
+        assert!(said.lock().unwrap().iter().all(|(v, _)| v == "chosen"));
+        assert_eq!(f.cache.dubs(&f.media.id).unwrap().len(), 1, "the same dub, gone on with");
+        // One with voices for speakers is not gone on with one voice.
+        let other = voiced(300.0, &beeps, |_| 150.0);
+        let whole = watch::channel(Want { whole: true, ..Want::default() }).1;
+        make(&other.media, &other.cache, Engines { asr: &Beeps::default(), translator: &mut words, tts: &chosen, prints: Some(&Ears) }, &opts, whole, &mut tell).await.unwrap();
+        let whole = watch::channel(Want { whole: true, ..Want::default() }).1;
+        let e =
+            make(&other.media, &other.cache, Engines { asr: &Beeps::default(), translator: &mut words, tts: &chosen, prints: None }, &opts, whole, &mut tell).await.unwrap_err();
+        assert!(e.is::<Hopeless>() && e.to_string().contains("anuvox-speakers"), "{e:#}");
+    }
+
+    #[tokio::test]
     async fn a_named_language_counts_for_the_film_from_then_on() {
         let f = film(100.0, &[10.0, 40.0]);
         let asr = Beeps::default();
@@ -1734,13 +1789,26 @@ mod tests {
         assert_eq!((later.language().as_deref(), later.transcript_key(0)), (Some("ko"), named.transcript_key(0)));
         later.hear(0).await.unwrap();
         assert_eq!(asr.heard.load(SeqCst), 1, "found again, not heard again");
+        // Back to listening for it: what was heard so before is found again.
+        let auto = Ear::new(&f.media, &f.cache, &asr, None).unwrap().transcript_key(0);
+        let again = Ear::new(&f.media, &f.cache, &asr, Some("")).unwrap();
+        assert_ne!(again.transcript_key(0), named.transcript_key(0));
+        assert_eq!(Ear::new(&f.media, &f.cache, &asr, None).unwrap().transcript_key(0), again.transcript_key(0));
+        let _ = auto;
     }
 
     #[tokio::test]
     async fn a_chosen_version_is_gone_on_with_only_as_it_was_made() {
         let f = film(100.0, &[10.0]);
-        let opts =
-            Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false, version: Some("words + other voice".into()) };
+        let opts = Options {
+            target: lang::target("bn").unwrap(),
+            source: None,
+            max_rate: 1.25,
+            origin: Origin::Speech,
+            subtitles: false,
+            version: Some("words + other voice".into()),
+            speakers: false,
+        };
         let want = watch::channel(Want { whole: true, ..Want::default() }).1;
         let mut words = Words::default();
         let e = make(&f.media, &f.cache, Engines { asr: &Beeps::default(), translator: &mut words, tts: &Voice::default(), prints: None }, &opts, want, &mut |_, _| ())

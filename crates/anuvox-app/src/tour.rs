@@ -85,7 +85,7 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
     let (dark, bright) = (send.clone(), send.clone());
     let (open, close, typed, count) = (send.clone(), send.clone(), items.last().cloned().unwrap_or_default(), items.len());
     // The last film has no dub, so its dub button asks for a language when none is chosen.
-    let (undubbed, guided) = (items.last().cloned().unwrap_or_default(), send.clone());
+    let (undubbed, guided, stop) = (items.last().cloned().unwrap_or_default(), send.clone(), send.clone());
     // Name, how long to wait before looking, what to do, what must be true then.
     #[rustfmt::skip]
     let steps: Vec<Step> = vec![
@@ -331,7 +331,17 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             let g = app.global::<Guide>();
             g.get_chosen() == 2 && g.get_needs().is_empty()
         })),
-        ("guide-closed", 400, Box::new(|app| app.global::<Guide>().invoke_close()), Box::new(move |app| !app.global::<Guide>().get_shown() && state().sound == Sound::Original)),
+        ("guide-not-now", 400, Box::new(|app| app.global::<Guide>().invoke_close()), Box::new(move |app| !app.global::<Guide>().get_shown() && state().sound == Sound::Original)),
+        ("guide-again", 600, Box::new(|app| { app.global::<Player>().invoke_dub(); }), Box::new(|app| app.global::<Guide>().get_shown() && app.global::<Guide>().get_chosen() == -1)),
+        ("guide-started", 1500, Box::new(|app| {
+            let g = app.global::<Guide>();
+            g.invoke_choose(2);
+            g.invoke_start();
+        }), Box::new(move |app| {
+            let s = state();
+            !app.global::<Guide>().get_shown() && s.making.is_some() && s.sound == Sound::Dub("en".into()) && file().contains("dub_language = \"en\"")
+        })),
+        ("guide-stopped", 500, Box::new(move |_| drop(stop.send(Command::StopDub))), Box::new(move |_| state().making.is_none())),
         ("closed", 1500, Box::new(move |_| drop(send.send(Command::Close))), Box::new(move |_| state().status == Status::Idle)),
     ];
     let (weak, n, failed) = (app.as_weak(), RefCell::new(0), Rc::new(RefCell::new(0)));

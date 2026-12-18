@@ -372,10 +372,9 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
     let send = to_player.clone();
     p.on_choose_version(move |id| send(Command::UseDub { id: i64::from(id) }));
     let send = to_player.clone();
-    p.on_choose_spoken(move |n| {
-        if let Some((code, _)) = anuvox_core::lang::all().nth(n as usize) {
-            send(Command::Spoken { language: code.into() });
-        }
+    p.on_choose_spoken(move |n| match usize::try_from(n).ok().and_then(|n| anuvox_core::lang::all().nth(n)) {
+        Some((code, _)) => send(Command::Spoken { language: code.into() }),
+        None => send(Command::Spoken { language: String::new() }),
     });
     let (send, settings, weak) = (to_player.clone(), page.clone(), app.as_weak());
     p.on_prepare_dub(move || match view::to_prepare(&state(), &settings.config().player.dub_language) {
