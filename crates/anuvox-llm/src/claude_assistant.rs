@@ -80,6 +80,12 @@ fn new_id() -> String {
     format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
 }
 
+/// A folder whose name an allow-rule can hold for certain. Spaces, commas and brackets are not
+/// proven against the real program yet, so such folders are not given to it.
+pub fn plain_folder(dir: &Path) -> bool {
+    !dir.display().to_string().contains([' ', ',', '(', ')'])
+}
+
 /// A folder as an allow-rule takes it: `//` before an absolute path.
 fn rule(tool: &str, dir: &Path) -> String {
     format!("{tool}(/{}/**)", dir.display())
@@ -107,11 +113,15 @@ fn working(tool: &str, input: &Value) -> String {
 impl ClaudeAssistant {
     pub fn new(claude: ClaudeCode, access: Access, allowed: Vec<PathBuf>, guard: bool, work: PathBuf) -> Self {
         let profile = claude.config_dir.as_ref().map(|d| d.display().to_string()).unwrap_or_default();
+        let (allowed, refused): (Vec<PathBuf>, Vec<PathBuf>) = allowed.into_iter().partition(|d| plain_folder(d));
+        for d in refused {
+            tracing::warn!("{} is not given to Claude Code: its name has a space, comma or bracket", d.display());
+        }
         ClaudeAssistant { claude, profile, access, allowed, guard, work, running: None, session: None, known: 0 }
     }
 
     /// Everything Claude Code is told, besides where the session is.
-    fn flags(&self) -> Vec<String> {
+    pub fn flags(&self) -> Vec<String> {
         let mut f: Vec<String> =
             ["--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--safe-mode"].map(String::from).into();
         if !self.claude.model.is_empty() {
@@ -251,6 +261,15 @@ impl Backend for ClaudeAssistant {
                     };
                     Self::send(&mut r, json!({"type": "control_response", "response": {"subtype": "success", "request_id": id, "response": response}})).await?;
                 }
+                Some("control_request") => {
+                    // A question Anuvox cannot answer: it is told so, and this answer ends, so that
+                    // nothing waits for ever.
+                    let (id, what) = (e["request_id"].as_str().unwrap_or_default().to_string(), e["request"]["subtype"].as_str().unwrap_or("unknown").to_string());
+                    Self::send(&mut r, json!({"type": "control_response", "response": {"subtype": "error", "request_id": id, "error": format!("Anuvox does not handle {what}")}}))
+                        .await
+                        .ok();
+                    bail!("Claude Code asked something Anuvox does not handle ({what})");
+                }
                 Some("result") => {
                     self.running = Some(r);
                     if let Some(id) = e["session_id"].as_str().filter(|id| !id.is_empty()) {
@@ -316,6 +335,8 @@ mod tests {
                 }
             }
         }
+        let odd = ClaudeAssistant::new(claude(), Access::Ask, vec!["/films/My Films".into(), "/a,b".into(), "/ok".into()], true, "/w".into()).flags();
+        assert!(odd.contains(&"/ok".to_string()) && !odd.iter().any(|f| f.contains("My Films") || f.contains("/a,b")), "{odd:?}");
         let id = new_id();
         assert!(id.len() == 36 && id.as_bytes()[14] == b'4' && id != new_id(), "{id}");
         assert_eq!(wish("Bash", &json!({"command": "rm -rf /"})), (Risk::Command, "rm -rf /".into()));

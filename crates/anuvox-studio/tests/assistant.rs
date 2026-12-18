@@ -153,6 +153,24 @@ fn one_conversation_goes_on_through_every_backend() {
 }
 
 #[test]
+fn forgetting_starts_anew_and_broken_settings_are_not_read_as_none() {
+    let p = Place::new();
+    let a = p.assistant();
+    question(&a, "Who is she?");
+    answer(&a);
+    question(&a, "And him?");
+    assert!(answer(&a).ends_with("Earlier questions: 1."));
+    a.ask(Ask::Forget { key: "film".into() });
+    question(&a, "Who?");
+    assert!(answer(&a).ends_with("Earlier questions: 0."), "the process that held it is gone too");
+    let file = p.dirs.config.join("config.toml");
+    let good = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("{good}\n[assistant\n")).unwrap();
+    question(&a, "Again?");
+    assert!(matches!(end(&a, Decision::Deny).0, News::Failed { why, .. } if why.contains("settings cannot be read")));
+}
+
+#[test]
 fn a_wish_reaches_the_window_and_a_no_is_kept() {
     let p = Place::new();
     p.behave("one", "write");

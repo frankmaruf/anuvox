@@ -116,10 +116,7 @@ impl Backend for OpenAi {
         messages.push(json!({"role": "user", "content": format!("{}\n{question}", film.context())}));
         let tools = json!([{"type": "function", "function": {"name": TRANSCRIPT_TOOL, "description": TRANSCRIPT_TOOL_ABOUT, "parameters": transcript_tool_schema()}}]);
         for _ in 0..TOOL_ROUNDS {
-            let mut body = json!({"model": self.model, "messages": messages, "stream": true, "tools": tools});
-            if self.provider.usage_in_stream {
-                body["stream_options"] = json!({"include_usage": true});
-            }
+            let body = json!({"model": self.model, "messages": messages, "stream": true, "tools": tools});
             let r = self.request(self.http.post(self.url("/chat/completions"))).json(&body).send().await.map_err(|e| anyhow!("cannot reach {} ({e})", self.provider.name))?;
             let status = r.status().as_u16();
             if status >= 300 {

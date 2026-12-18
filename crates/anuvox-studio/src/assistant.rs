@@ -197,6 +197,10 @@ async fn work(dirs: &Dirs, secrets: &dyn Secrets, mut asks: UnboundedReceiver<As
                 continue;
             }
             Ask::Forget { key } => {
+                // A Claude Code process of that film holds the conversation too.
+                if current.as_ref().is_some_and(|(_, k, _)| *k == key) {
+                    current = None;
+                }
                 if let Ok(l) = Library::open(&dirs.data.join("anuvox.db")) {
                     l.save_conversation(&key, &Conversation::default()).ok();
                 }
@@ -205,7 +209,14 @@ async fn work(dirs: &Dirs, secrets: &dyn Secrets, mut asks: UnboundedReceiver<As
             Ask::Decide { .. } | Ask::Stop => continue, // nothing is being answered
             Ask::Question { key, text, film } => (key, text, film),
         };
-        let config = Config::load(dirs).unwrap_or_default();
+        // A broken settings file is not read as "nothing set": that would be another account.
+        let config = match Config::load(dirs) {
+            Ok(c) => c,
+            Err(e) => {
+                tell.send(News::Failed { key, question: text, why: format!("the settings cannot be read: {e:#}"), others: vec![] }).ok();
+                continue;
+            }
+        };
         let failed = |why: String, backend: &str| News::Failed { key: key.clone(), question: text.clone(), why, others: others(&config, backend) };
         let library = match Library::open(&dirs.data.join("anuvox.db")) {
             Ok(l) => l,
@@ -232,6 +243,7 @@ async fn work(dirs: &Dirs, secrets: &dyn Secrets, mut asks: UnboundedReceiver<As
         let Some((_, _, backend)) = current.as_mut() else { continue };
         let (events, mut seen) = unbounded_channel();
         let (decide, mut decisions) = unbounded_channel();
+        let mut forget = false;
         let result = {
             let answering = backend.answer(&conversation, &film, &events, &mut decisions);
             tokio::pin!(answering);
@@ -245,7 +257,10 @@ async fn work(dirs: &Dirs, secrets: &dyn Secrets, mut asks: UnboundedReceiver<As
                         Some(Ask::Choose(c)) => choice = c,
                         Some(Ask::Question { key, text, film }) => waiting.push_back((key, text, film)),
                         Some(Ask::Forget { key: k }) if k != key => drop(library.save_conversation(&k, &Conversation::default())),
-                        Some(Ask::Forget { .. }) => break None,
+                        Some(Ask::Forget { .. }) => {
+                            forget = true;
+                            break None;
+                        }
                     },
                 }
             }
@@ -271,6 +286,9 @@ async fn work(dirs: &Dirs, secrets: &dyn Secrets, mut asks: UnboundedReceiver<As
             None => {
                 // Stopped: what was running ends with the backend, which comes back for the next question.
                 current = None;
+                if forget {
+                    library.save_conversation(&key, &Conversation::default()).ok();
+                }
                 tell.send(failed("stopped".into(), &want.backend)).ok();
             }
         }

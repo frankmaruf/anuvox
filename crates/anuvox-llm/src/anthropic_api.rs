@@ -7,7 +7,7 @@ use crate::chat::{Answer, Backend, Decision, End, Event, Film, SYSTEM, TRANSCRIP
 use anthropic::{
     Client,
     types::messages::{ContentBlock, EffortLevel, MessageCreateParams, MessageParam, OutputConfig, StopDetails, StopReason, Tool, ToolInputSchema},
-    types::models::{ModelInfo, ModelListParams},
+    types::models::{ModelInfo, ModelListParams, ModelRetrieveParams},
 };
 use anuvox_core::{
     chat::{Conversation, Role},
@@ -70,17 +70,22 @@ impl AnthropicApi {
         Ok(self.list().await?.into_iter().map(|m| m.id).collect())
     }
 
+    /// Every page of the list.
     async fn list(&self) -> Result<Vec<ModelInfo>> {
-        let page = self.client.models().list(ModelListParams::default()).await.map_err(|e| plain(&self.provider.name, e))?;
-        Ok(page.data)
+        let first = self.client.models().list(ModelListParams::default()).await.map_err(|e| plain(&self.provider.name, e))?;
+        let (mut all, mut pager) = (vec![], first.into_auto_pager());
+        while let Some(m) = pager.try_next().await.map_err(|e| plain(&self.provider.name, e))? {
+            all.push(m);
+        }
+        Ok(all)
     }
 
     /// The effort to send: the chosen one, where the model has it.
     async fn effort(&mut self) -> Option<EffortLevel> {
         let level = effort(&self.effort)?;
         if self.info.is_none() {
-            let found = self.list().await.ok().and_then(|all| all.into_iter().find(|m| m.id == self.model));
-            self.info = Some(found);
+            let found = self.client.models().retrieve(ModelRetrieveParams::new(self.model.clone())).await;
+            self.info = Some(found.map_err(|e| tracing::info!("{}: no capabilities known for {}: {e}", self.provider.name, self.model)).ok());
         }
         let caps = self.info.as_ref()?.as_ref()?.capabilities.as_ref()?;
         let e = &caps.effort;

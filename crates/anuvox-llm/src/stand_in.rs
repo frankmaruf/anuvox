@@ -166,7 +166,11 @@ fn answer(r: &Request) -> (&'static str, &'static str, String) {
             return ("401 Unauthorized", "application/json", json!({"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}).to_string());
         }
         return match (r.method.as_str(), rest) {
-            ("GET", "/v1/models") => ("200 OK", "application/json", anthropic_models()),
+            ("GET", "/v1/models") => ("200 OK", "application/json", anthropic_models(r.path.contains("after_id"))),
+            ("GET", one) if one.starts_with("/v1/models/") => match one.trim_start_matches("/v1/models/") {
+                id @ ("stand-in-large" | "stand-in-small") => ("200 OK", "application/json", anthropic_model(id).to_string()),
+                _ => ("404 Not Found", "application/json", json!({"type": "error", "error": {"type": "not_found_error", "message": "model not found"}}).to_string()),
+            },
             ("POST", "/v1/messages") => ("200 OK", "text/event-stream", anthropic(&body, &model)),
             _ => ("404 Not Found", "application/json", json!({"type": "error", "error": {"type": "not_found_error", "message": "no such route"}}).to_string()),
         };
@@ -198,13 +202,16 @@ fn openai(body: &Value, model: &str) -> String {
         }
         Reply::Refuse => out.push((None, chunk(json!({}), json!("content_filter")))),
     }
-    if body["stream_options"]["include_usage"] == true {
-        out.push((None, json!({"id": "chatcmpl-1", "object": "chat.completion.chunk", "choices": [], "usage": {"prompt_tokens": 50, "completion_tokens": 9, "total_tokens": 59}})));
-    }
     sse(&out) + "data: [DONE]\n\n"
 }
 
-fn anthropic_models() -> String {
+/// The models, a page at a time as the Models API gives them: the large one, then the small.
+fn anthropic_models(second: bool) -> String {
+    let (id, more) = if second { ("stand-in-small", false) } else { ("stand-in-large", true) };
+    json!({"data": [anthropic_model(id)], "has_more": more, "first_id": id, "last_id": id}).to_string()
+}
+
+fn anthropic_model(id: &str) -> Value {
     // As the Models API answers: every capability, each with `supported`. The small model knows
     // no effort levels, so it is never sent one.
     let yes = |s: bool| json!({"supported": s});
@@ -214,11 +221,8 @@ fn anthropic_models() -> String {
             "effort": {"supported": effort, "low": yes(effort), "medium": yes(effort), "high": yes(effort), "max": yes(false)},
             "thinking": {"supported": true, "types": {"adaptive": yes(true), "enabled": yes(false)}}})
     };
-    let model = |id: &str, effort: bool| {
-        json!({"type": "model", "id": id, "display_name": id, "created_at": "2026-01-01T00:00:00Z", "deprecated_at": null, "lifecycle": "active", "line": null,
-            "max_input_tokens": 200000, "max_tokens": 64000, "retires_at": null, "capabilities": caps(effort)})
-    };
-    json!({"data": [model("stand-in-large", true), model("stand-in-small", false)], "has_more": false, "first_id": "stand-in-large", "last_id": "stand-in-small"}).to_string()
+    json!({"type": "model", "id": id, "display_name": id, "created_at": "2026-01-01T00:00:00Z", "deprecated_at": null, "lifecycle": "active", "line": null,
+        "max_input_tokens": 200000, "max_tokens": 64000, "retires_at": null, "capabilities": caps(id == "stand-in-large")})
 }
 
 fn anthropic(body: &Value, model: &str) -> String {

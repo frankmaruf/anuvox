@@ -163,6 +163,12 @@ async fn an_error_is_told_and_a_stop_leaves_the_session_usable() {
     let e = answer(&mut b, &mut c, Decision::Deny).await.unwrap_err();
     assert!(e.to_string().contains("Not logged in"), "{e:#}");
     c.said.pop();
+    // Asked something it does not handle, Anuvox says so and the answer ends: nothing waits.
+    p.behave("one", "odd");
+    ask(&mut c, "Odd one");
+    let e = tokio::time::timeout(std::time::Duration::from_secs(5), answer(&mut b, &mut c, Decision::Deny)).await.expect("no wait").unwrap_err();
+    assert!(e.to_string().contains("hook_callback"), "{e:#}");
+    c.said.pop();
     p.behave("one", "slow");
     ask(&mut c, "Long one");
     let stopped = tokio::time::timeout(std::time::Duration::from_millis(500), answer(&mut b, &mut c, Decision::Deny)).await;

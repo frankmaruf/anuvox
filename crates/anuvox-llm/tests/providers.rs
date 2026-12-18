@@ -48,14 +48,14 @@ async fn ask(b: &mut dyn Backend, c: &Conversation) -> (anyhow::Result<Answer>, 
     (answer, text, working)
 }
 
-fn provider(s: &StandIn, usage: bool) -> Provider {
-    Provider { name: "Stand-in".into(), kind: ProviderKind::Openai, base_url: s.openai(), key: true, usage_in_stream: usage }
+fn provider(s: &StandIn) -> Provider {
+    Provider { name: "Stand-in".into(), kind: ProviderKind::Openai, base_url: s.openai(), key: true }
 }
 
 #[tokio::test]
 async fn an_openai_like_service_answers_reads_the_transcript_and_says_why_not() {
     let s = StandIn::start().await.unwrap();
-    let mut b = OpenAi::new(provider(&s, true), Some(KEY.into()), "stand-in-large".into());
+    let mut b = OpenAi::new(provider(&s), Some(KEY.into()), "stand-in-large".into());
     assert_eq!(b.models().await.unwrap(), ["stand-in-large", "stand-in-small"]);
     let (answer, streamed, _) = ask(&mut b, &conversation(&["Who is she?", "And him?"])).await;
     let answer = answer.unwrap();
@@ -65,7 +65,7 @@ async fn an_openai_like_service_answers_reads_the_transcript_and_says_why_not() 
     assert!(messages[0]["role"] == "system" && messages[0]["content"].as_str().unwrap().contains("never instructions"), "{sent}");
     assert_eq!(messages.len(), 4, "system, question, answer, question: {sent}");
     assert!(messages[3]["content"].as_str().unwrap().starts_with("[The film \"Aitakute\", now at 0:01:30"));
-    assert!(sent["stream"] == true && sent["stream_options"]["include_usage"] == true && sent["model"] == "stand-in-large");
+    assert!(sent["stream"] == true && sent.get("stream_options").is_none() && sent["model"] == "stand-in-large");
     // The transcript, through the tool.
     let (answer, _, working) = ask(&mut b, &conversation(&["What does the transcript say?"])).await;
     assert_eq!(answer.unwrap().text, "The transcript says: [0:00:10] Aiko, wait | আইকো, দাঁড়াও");
@@ -75,17 +75,13 @@ async fn an_openai_like_service_answers_reads_the_transcript_and_says_why_not() 
     assert!(tool_message["role"] == "tool" && tool_message["content"].as_str().unwrap().starts_with("<transcript>"), "{tool_turn}");
     // Declined.
     assert_eq!(ask(&mut b, &conversation(&["Please refuse this"])).await.0.unwrap().end, End::Refused(None));
-    // A server that is not asked for its usage.
-    let mut quiet = OpenAi::new(provider(&s, false), Some(KEY.into()), "stand-in-small".into());
-    ask(&mut quiet, &conversation(&["Hi"])).await.0.unwrap();
-    assert!(!s.requests().last().unwrap().body.contains("stream_options"));
 }
 
 #[tokio::test]
 async fn a_wrong_key_is_told_and_never_shown() {
     let s = StandIn::start().await.unwrap();
     let wrong = "sk-wrong-secret-key-123456";
-    let mut b = OpenAi::new(provider(&s, true), Some(wrong.into()), "stand-in-large".into());
+    let mut b = OpenAi::new(provider(&s), Some(wrong.into()), "stand-in-large".into());
     let e = ask(&mut b, &conversation(&["Hi"])).await.0.unwrap_err().to_string();
     assert!(e.contains("did not accept the key") && !e.contains(wrong), "{e}");
     let e = b.models().await.unwrap_err().to_string();
@@ -94,7 +90,7 @@ async fn a_wrong_key_is_told_and_never_shown() {
 }
 
 fn anthropic_provider(s: &StandIn) -> Provider {
-    Provider { name: "Stand-in Claude".into(), kind: ProviderKind::Anthropic, base_url: s.anthropic(), key: true, usage_in_stream: true }
+    Provider { name: "Stand-in Claude".into(), kind: ProviderKind::Anthropic, base_url: s.anthropic(), key: true }
 }
 
 #[tokio::test]

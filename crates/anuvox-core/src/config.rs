@@ -381,9 +381,6 @@ pub struct Provider {
     /// It needs a key; a server on this computer may not.
     #[serde(default = "yes")]
     pub key: bool,
-    /// It reports the tokens used in a stream when asked to; some servers refuse to be asked.
-    #[serde(default = "yes")]
-    pub usage_in_stream: bool,
 }
 
 fn yes() -> bool {
