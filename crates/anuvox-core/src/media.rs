@@ -17,6 +17,8 @@ use std::{
 /// How long a site may give nothing before reading from it is given up, in microseconds as
 /// ffmpeg takes it.
 const SITE_SILENT_FOR: &str = "10000000";
+/// Where nothing takes over, a site that says nothing is waited for longer, but not for ever.
+const SITE_GONE_AFTER: &str = "60000000";
 
 /// Makes every stream start at the media's time zero, also when a stream starts late.
 const FROM_ZERO: &str = "aresample=async=1:first_pts=0";
@@ -152,12 +154,10 @@ impl Media {
         match &self.stream {
             Some(address) if !self.path.is_file() => {
                 let mut args: Vec<OsString> = self.agent.iter().flat_map(|a| ["-user_agent".into(), a.into()]).collect();
-                // A site that stops giving anything is given up on after a while, where the file
-                // being fetched can take over. Without one, a slow site is waited for.
-                if self.fetching() {
-                    args.extend(["-rw_timeout".into(), SITE_SILENT_FOR.into()]);
-                }
-                args.extend(["-i".into(), address.into()]);
+                // A site that stops giving anything is given up on soon where the file being
+                // fetched can take over; without one, after a minute.
+                let limit = if self.fetching() { SITE_SILENT_FOR } else { SITE_GONE_AFTER };
+                args.extend(["-rw_timeout".into(), limit.into(), "-i".into(), address.into()]);
                 args
             }
             _ => vec!["-i".into(), input(&self.path)],
@@ -182,15 +182,17 @@ impl Media {
     /// they are not there yet. Says whether there is a new file.
     pub fn fetch_site_subtitles(&self, language: &str) -> bool {
         let (Some(folder), Some(stem)) = (self.path.parent(), self.path.file_stem()) else { return false };
-        let missing = |l: &str| self.site_subtitles.iter().any(|(s, _, ext)| crate::lang::same(s, l) && !folder.join(format!("{}.{s}.{ext}", stem.to_string_lossy())).is_file());
-        if !self.site || !missing(language) {
+        let stem = stem.to_string_lossy();
+        // Variants of a language, such as es and es-419, are one language: one of them is fetched.
+        let there = || self.site_subtitles.iter().filter(|(s, _, ext)| crate::lang::same(s, language) && folder.join(format!("{stem}.{s}.{ext}")).is_file()).count();
+        if !self.site || there() > 0 || !self.site_subtitles.iter().any(|(s, ..)| crate::lang::same(s, language)) {
             return false;
         }
-        let failed = crate::online::fetch_subtitle_files(&self.site_subtitles, &[language], folder, &stem.to_string_lossy());
+        let failed = crate::online::fetch_subtitle_files(&self.site_subtitles, &[language], folder, &stem);
         if !failed.is_empty() {
             tracing::warn!("subtitles of the site could not be fetched: {}", failed.join("; "));
         }
-        !missing(language)
+        there() > 0
     }
 
     /// Listens to another audio track, if there is one with this number.

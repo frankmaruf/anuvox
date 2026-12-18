@@ -169,6 +169,12 @@ pub(crate) struct Heard {
 
 impl<'a> Ear<'a> {
     pub fn new(media: &'a Media, cache: &'a Cache, asr: &'a dyn Asr, source: Option<&'a str>) -> Result<Ear<'a>> {
+        Ear::hearing(media, cache, asr, source, true)
+    }
+
+    /// As `new`; a language named with `keep` false counts for this run only, as when an older
+    /// version is gone on with: choosing it does not undo what the film was last said to speak.
+    pub fn hearing(media: &'a Media, cache: &'a Cache, asr: &'a dyn Asr, source: Option<&'a str>, keep: bool) -> Result<Ear<'a>> {
         if media.audio_tracks == 0 {
             return Err(Hopeless(format!("{} has no sound, so there is nothing to dub", media.path.display())).into());
         }
@@ -186,7 +192,7 @@ impl<'a> Ear<'a> {
         // Named as nothing: found by listening again, as before it was named.
         let source = match source {
             Some(s) => {
-                if cache.recall::<String>(&named)?.as_deref() != Some(s) {
+                if keep && cache.recall::<String>(&named)?.as_deref() != Some(s) {
                     cache.keep(&named, &s.to_string())?;
                 }
                 Some(s.to_string()).filter(|s| !s.is_empty())
@@ -678,7 +684,7 @@ struct Work<'a> {
 /// that was finished.
 pub async fn make(media: &Media, cache: &Cache, engines: Engines<'_>, opts: &Options, want: watch::Receiver<Want>, tell: Tell<'_>) -> Result<Dub> {
     let Engines { asr, translator, tts, prints } = engines;
-    let mut ear = Ear::new(media, cache, asr, opts.source.as_deref())?;
+    let mut ear = Ear::hearing(media, cache, asr, opts.source.as_deref(), opts.version.is_none())?;
     // A dub that exists is gone on with as it was begun: with or without subtitles, with one
     // voice or one for each speaker.
     // That is the chosen version, if there is one, or else the newest.
@@ -1750,14 +1756,16 @@ mod tests {
                 s.write_all(&body).ok();
             }
         });
-        // The site names no language; it offers Japanese and Korean subtitles made by people.
+        // The site names no language; it offers Japanese (twice: ja and ja-JP) and Korean
+        // subtitles made by people.
         f.media.site = true;
-        f.media.site_subtitles = vec![("ko".into(), format!("{address}?ko"), "srt".into()), ("ja".into(), address, "srt".into())];
+        f.media.site_subtitles = vec![("ko".into(), format!("{address}?ko"), "srt".into()), ("ja".into(), address.clone(), "srt".into()), ("ja-JP".into(), address, "srt".into())];
         let (asr, mut words) = (Beeps::default(), Words::default());
         let dub = f.from(Origin::Best, "bn", &asr, &mut words).await.unwrap();
         assert_eq!(dub.subtitles.and_then(|s| s.language).as_deref(), Some("ja"), "read the Japanese, once it was heard to be Japanese");
         assert_eq!((dub.source.as_str(), asr.heard.load(SeqCst)), ("ja", 0));
         assert!(f.dir.path().join("film.ja.srt").is_file() && !f.dir.path().join("film.ko.srt").exists(), "only what is used is fetched");
+        assert!(!f.dir.path().join("film.ja-JP.srt").exists(), "one of a language");
     }
 
     /// A film whose beeps have these pitches: voices of people.
@@ -1904,10 +1912,18 @@ mod tests {
         assert_eq!(f.cache.dubs(&f.media.id).unwrap().len(), 2, "beside the first, not over it");
         let calls = words.calls;
         let back = make(&f.media, &f.cache, Engines { asr: &asr, translator: &mut words, tts: &voice, prints: None }, &run(Some("")), whole(), &mut |_, _| ()).await.unwrap();
-        assert_eq!((back, words.calls), (first, calls), "the first again, as it was, at no cost");
+        assert_eq!((&back, words.calls), (&first, calls), "the first again, as it was, at no cost");
         // Naming the language it was found to speak is the same: nothing new.
         let same = make(&f.media, &f.cache, Engines { asr: &asr, translator: &mut words, tts: &voice, prints: None }, &run(Some("ja")), whole(), &mut |_, _| ()).await.unwrap();
         assert_eq!((same.made_with.contains("spoken"), words.calls, f.cache.dubs(&f.media.id).unwrap().len()), (false, calls, 2));
+        // Said to speak Korean; then the first version chosen and gone on with, in the language
+        // it was made in. The film still speaks Korean for what is made next.
+        make(&f.media, &f.cache, Engines { asr: &asr, translator: &mut words, tts: &voice, prints: None }, &run(Some("ko")), whole(), &mut |_, _| ()).await.unwrap();
+        let chosen = Options { version: Some(first.made_with.clone()), ..run(Some("")) };
+        let again = make(&f.media, &f.cache, Engines { asr: &asr, translator: &mut words, tts: &voice, prints: None }, &chosen, whole(), &mut |_, _| ()).await.unwrap();
+        assert_eq!(again, first);
+        let next = make(&f.media, &f.cache, Engines { asr: &asr, translator: &mut words, tts: &voice, prints: None }, &run(None), whole(), &mut |_, _| ()).await.unwrap();
+        assert!(next.made_with.ends_with(" + spoken ko"), "{}", next.made_with);
     }
 
     #[tokio::test]

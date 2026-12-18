@@ -181,7 +181,7 @@ fn run(cmd: &mut Command) -> Result<Vec<u8>> {
 pub const SOUND: &str = "bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio/best[ext=mp4]/best";
 
 /// How long a site that asks to wait ("429 Too Many Requests") is given before subtitles are
-/// asked for again, once.
+/// asked for again. Each is asked again once; the pause comes once for all.
 const SUBTITLES_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Fetches subtitles in these languages, in this order, into a folder, as `stem.LANG.EXT`,
@@ -200,7 +200,7 @@ fn fetch_subtitles_pausing(files: &[(String, String, String)], languages: &[&str
             .stdin(Stdio::null())
             .output()
     };
-    let mut failed = Vec::new();
+    let (mut failed, mut paused) = (Vec::new(), false);
     for want in languages {
         let Some((lang, address, ext)) = files.iter().find(|(l, ..)| crate::lang::same(want, l)) else { continue };
         let to = folder.join(format!("{stem}.{lang}.{ext}"));
@@ -210,7 +210,10 @@ fn fetch_subtitles_pausing(files: &[(String, String, String)], languages: &[&str
         let tmp = folder.join(format!("{stem}.{lang}.part"));
         let mut got = once(address, ext, &tmp);
         if got.as_ref().is_ok_and(|out| !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("429")) {
-            std::thread::sleep(pause);
+            tracing::info!("the site asks to wait before giving the {lang} subtitles; they are asked for again");
+            if !std::mem::replace(&mut paused, true) {
+                std::thread::sleep(pause);
+            }
             got = once(address, ext, &tmp);
         }
         match got {
