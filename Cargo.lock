@@ -341,6 +341,7 @@ name = "anuvox-app"
 version = "0.1.0"
 dependencies = [
  "anuvox-core",
+ "anuvox-llm",
  "anuvox-player",
  "anuvox-studio",
  "anyhow",
@@ -359,6 +360,7 @@ dependencies = [
  "slint-build",
  "smithay-clipboard",
  "tempfile",
+ "tokio",
  "toml",
  "toml_edit",
  "tracing",

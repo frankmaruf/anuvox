@@ -1,5 +1,6 @@
 #!/bin/sh
 # Prints settings that use the stand-ins. usage: settings.sh <folder for a profile and the models>
+# With STAND_IN=http://127.0.0.1:PORT (anuvox-llm's example api_stand_in), services with a key too.
 here=$(cd "$(dirname "$0")" && pwd); mkdir -p "$1/profile" "$1/other"; : > "$1/model"
 cat <<END
 schema = 1
@@ -37,3 +38,16 @@ engine = "tone"
 ytdlp = "$here/yt-dlp"
 keep_current = false
 END
+if [ -n "${STAND_IN:-}" ]; then cat <<END
+
+[[providers]]
+name = "Stand-in"
+kind = "openai"
+base_url = "$STAND_IN/openai/v1"
+
+[[providers]]
+name = "Stand-in Claude"
+kind = "anthropic"
+base_url = "$STAND_IN/anthropic"
+END
+fi

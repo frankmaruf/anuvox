@@ -344,6 +344,9 @@ pub struct Picture {
 pub struct State {
     pub version: u32,
     pub status: Status,
+    /// What the open item is known by: the library's key, also for its conversation.
+    #[serde(default)]
+    pub key: String,
     pub title: String,
     pub position: f64,
     /// Zero when unknown, as for live streams.
@@ -414,6 +417,7 @@ impl Default for State {
         State {
             version: VERSION,
             status: Status::Idle,
+            key: String::new(),
             title: String::new(),
             position: 0.0,
             duration: 0.0,

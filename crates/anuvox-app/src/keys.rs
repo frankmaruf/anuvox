@@ -53,6 +53,7 @@ fn actions() -> Vec<(&'static str, Action, &'static [&'static str])> {
         ("Open a file", W("browse"), &["Ctrl+o"]),
         ("Show the queue", W("queue"), &["Ctrl+l"]),
         ("What is said", W("transcript"), &["Ctrl+t"]),
+        ("Ask about the film", W("assistant"), &["Ctrl+k"]),
         ("Picture facts", W("facts"), &["i"]),
         ("Settings", W("settings"), &["Ctrl+,"]),
         ("Close the film", P(Command::Close), &["Ctrl+w"]),

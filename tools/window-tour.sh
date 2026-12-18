@@ -6,11 +6,15 @@ set -eu
 OUT=$(realpath "$1"); shift; mkdir -p "$OUT"; SINK=anuvox_window_tour; W=$(mktemp -d); mkdir "$W/films"
 # Copies, because the tour also saves a dubbed film beside the original.
 for f in "$@"; do cp -L "$f" "${f%.*}".*.srt "$W/films/" 2>/dev/null || cp -L "$f" "$W/films/"; set -- "$@" "$W/films/$(basename "$f")"; shift; done
-cd "$(dirname "$0")/.."; cargo build -q --release -p anuvox-app
+cd "$(dirname "$0")/.."; cargo build -q --release -p anuvox-app; cargo build -q --release -p anuvox-llm --example api_stand_in
 BIN=$(cargo metadata --format-version 1 --no-deps | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')/release/anuvox-app
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}/anuvox; mkdir -p "$W/data/anuvox"; cp -r "$DATA/anuvox.db" "$DATA/clips" "$W/data/anuvox/"
 MOD=$(pactl load-module module-null-sink sink_name=$SINK)
-trap 'pactl unload-module "$MOD"; rm -rf "$W"' EXIT
+# The services with a key, answered on this computer.
+"${BIN%/anuvox-app}/examples/api_stand_in" > "$W/stand-in" & SP=$!
+trap 'kill $SP 2>/dev/null; pactl unload-module "$MOD"; rm -rf "$W"' EXIT
+for _ in $(seq 50); do [ -s "$W/stand-in" ] && break; sleep 0.1; done
+export STAND_IN=$(head -1 "$W/stand-in")
 rm -f "$OUT"/*.ppm "$OUT"/*.png
 mkdir -p "$W/config/anuvox"; tools/stand-ins/settings.sh "$W/stand-ins" > "$W/config/anuvox/config.toml"; echo 13 2 | tee "$W/stand-ins/profile/behave" > "$W/stand-ins/other/behave"   # dubs cost nothing here
 run() { XDG_DATA_HOME="$W/data" XDG_CONFIG_HOME="$W/config" XDG_CACHE_HOME="$W/cache" XDG_PICTURES_DIR="$W" "$BIN" --audio-device "pulse/$SINK" "$@"; }

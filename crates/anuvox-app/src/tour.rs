@@ -2,7 +2,7 @@
 //! (`--tour FOLDER`). For checking by eye that everything looks right, and by itself that the
 //! buttons do what they say.
 
-use crate::{App, Guide, Player, Script, Settings, view};
+use crate::{App, Chat, Guide, Player, Script, Settings, view};
 use anuvox_core::config::{Config, Dirs};
 use anuvox_player::control::{Command, Sound, State, Status};
 use slint::{
@@ -35,6 +35,15 @@ fn island(app: &App, from_middle: f32, y: f32) -> (f32, f32) {
 fn key(app: &App, text: &str) {
     app.window().dispatch_event(WindowEvent::KeyPressed { text: text.into() });
     app.window().dispatch_event(WindowEvent::KeyReleased { text: text.into() });
+}
+
+/// How the stand-in Claude Code that answers questions behaves (tools/stand-ins/claude).
+fn behave(how: &str) {
+    let Ok(config) = Dirs::system().and_then(|d| Config::load(&d)) else { return };
+    let profile = if config.assistant.profile.is_empty() { &config.translation.profile } else { &config.assistant.profile };
+    if let Some(p) = config.claude_profiles.iter().find(|p| p.name == *profile) {
+        std::fs::write(p.config_dir.join("behave"), how).ok();
+    }
 }
 
 fn image_size(file: &str) -> Option<(u32, u32)> {
@@ -204,7 +213,15 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         ("settings-profile", 1200, Box::new(|app| app.global::<Settings>().invoke_pick("profile".into(), 2)), Box::new(|_| file().contains("profile = \"other\""))),
         ("settings-voice-tried", 250, Box::new(|app| app.global::<Settings>().invoke_press("voice:bn".into())), Box::new(move |app| voice_button(app) == "One moment")),
         ("settings-voice-heard", 3000, Box::new(|_| ()), Box::new(move |app| voice_button(app) == "Listen" && state().notice.is_none_or(|n| !n.1.contains("voice")))),
-        ("settings-key-removed", 600, Box::new(|app| { click(app, 100.0, 339.0); click(app, 1119.0, 118.0) }), Box::new(|_| file().contains("p = \"none\""))),
+        ("settings-assistant", 900, Box::new(|app| click(app, 100.0, 339.0)), Box::new(|app| {
+            app.global::<Settings>().get_rows().iter().any(|r| r.id == "assistant_with" && r.options.row_count() == 3 && r.at == 0)
+        })),
+        // A service chosen: its key is asked for, and shown only by its end.
+        ("settings-assistant-key", 1200, Box::new(|app| app.global::<Settings>().invoke_pick("assistant_with".into(), 1)), Box::new(|app| {
+            file().contains("backend = \"Stand-in\"") && app.global::<Settings>().get_rows().iter().any(|r| r.id == "assistant_key" && r.kind == "secret" && r.text == "••••cdef")
+        })),
+        ("settings-assistant-back", 700, Box::new(|app| app.global::<Settings>().invoke_pick("assistant_with".into(), 0)), Box::new(|_| !file().contains("backend ="))),
+        ("settings-key-removed", 600, Box::new(|app| { click(app, 100.0, 385.0); click(app, 1119.0, 118.0) }), Box::new(|_| file().contains("p = \"none\""))),
         ("settings-shortcuts", 600, Box::new(|app| {
             app.global::<Settings>().set_waiting("key:9".into());
             key(app, "m");
@@ -218,16 +235,16 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             click(app, 1160.0, 152.0);
             key(app, "x");
         }), Box::new(|app| app.global::<Settings>().get_search() == "pause" && file().contains("x = { do = \"toggle_pause\" }"))),
-        ("settings-privacy", 600, Box::new(|app| { click(app, 100.0, 385.0); app.global::<Settings>().invoke_press("forget".into()) }), Box::new(|app| app.global::<Settings>().get_rows().row_data(1).is_some_and(|r| r.text == "Really?"))),
+        ("settings-privacy", 600, Box::new(|app| { click(app, 100.0, 431.0); app.global::<Settings>().invoke_press("forget".into()) }), Box::new(|app| app.global::<Settings>().get_rows().row_data(1).is_some_and(|r| r.text == "Really?"))),
         ("settings-typed-and-left", 900, Box::new(|app| {
-            click(app, 100.0, 431.0);
+            click(app, 100.0, 477.0);
             click(app, 700.0, 175.0);
             "deband=yes".chars().for_each(|c| key(app, &c.to_string()));
             click(app, 100.0, 109.0);
         }), Box::new(|app| app.global::<Settings>().get_section() == 0 && file().contains("deband = \"yes\""))),
         ("settings-escape-after-typing", 700, special(Key::Escape), Box::new(|app| !app.get_settings())),
         ("settings-again", 700, Box::new(move |app| { point(app, 640.0, 300.0); click(app, app.get_stage_width() - 96.0, 50.0) }), Box::new(|app| app.get_settings())),
-        ("settings-advanced", 500, Box::new(|app| click(app, 100.0, 431.0)), Box::new(|app| app.global::<Settings>().get_rows().row_count() == 4)),
+        ("settings-advanced", 500, Box::new(|app| click(app, 100.0, 477.0)), Box::new(|app| app.global::<Settings>().get_rows().row_count() == 4)),
         ("settings-search", 600, Box::new(|app| {
             click(app, 140.0, 46.0);
             "wheel".chars().for_each(|c| key(app, &c.to_string()));
@@ -279,7 +296,7 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             p.get_dub_spoken() == "Japanese" && rows.row_count() > 30 && rows.iter().filter(|r| r.on).count() == 1 && rows.iter().any(|r| r.on && r.name == "Japanese")
         })),
         ("controls-back", 400, Box::new(|app| { app.set_menu("".into()); point(app, 640.0, 300.0) }), Box::new(|app| app.get_glass())),
-        ("transcript", 900, Box::new(|app| { click(app, app.get_stage_width() - 184.0, 50.0) }), Box::new(|app| {
+        ("transcript", 900, Box::new(|app| { click(app, app.get_stage_width() - 228.0, 50.0) }), Box::new(|app| {
             app.get_side() == "transcript" && app.global::<Script>().get_now() >= 0 && app.get_stage_width() < 1000.0
         })),
         ("transcript-clicked", 900, Box::new(|app| click(app, 1100.0, 260.0)), Box::new(move |app| {
@@ -296,6 +313,65 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         })),
         ("transcript-none", 500, Box::new(|app| key(app, "x")), Box::new(|app| app.global::<Script>().get_rows().row_count() == 0)),
         ("transcript-again", 700, special(Key::Escape), Box::new(|app| app.get_side() == "transcript" && app.global::<Script>().get_rows().row_count() > 10)),
+        // The assistant, with the stand-ins: Claude Code, and services with a key on this computer.
+        ("assistant-awake", 400, Box::new(|app| point(app, 400.0, 300.0)), Box::new(|app| app.get_glass())),
+        ("assistant", 900, Box::new(|app| click(app, app.get_stage_width() - 184.0, 50.0)), Box::new(|app| {
+            let fine = app.get_side() == "assistant" && app.global::<Chat>().get_about().contains("Claude Code");
+            if !fine {
+                eprintln!("assistant: side {:?}, stage {}, about {:?}", app.get_side(), app.get_stage_width(), app.global::<Chat>().get_about());
+            }
+            fine
+        })),
+        // Keys of the film are words in the question box: nothing quits, mutes or goes full screen.
+        ("assistant-keys-are-words", 700, Box::new(|app| {
+            // Never typed at the film: "q" would end it.
+            if app.get_side() != "assistant" {
+                return;
+            }
+            for k in ["q", "m", "f", " "] {
+                key(app, k);
+            }
+            key(app, &SharedString::from(Key::UpArrow));
+        }), Box::new(move |app| {
+            let s = state();
+            app.global::<Chat>().get_draft() == "qmf " && !s.muted && s.status == Status::Playing && !s.fullscreen
+        })),
+        ("assistant-answer", 5000, Box::new(|app| {
+            app.global::<Chat>().set_draft("".into());
+            "Who speaks?".chars().for_each(|c| key(app, &c.to_string()));
+            key(app, &SharedString::from(Key::Return));
+        }), Box::new(|app| {
+            let g = app.global::<Chat>();
+            !g.get_answering() && g.get_turns().iter().any(|t| t.who == "answer" && t.text.starts_with("You asked: Who speaks?"))
+        })),
+        // Another backend in the middle of the conversation: it is told what was said.
+        ("assistant-other-backend", 5000, Box::new(|app| {
+            let g = app.global::<Chat>();
+            g.invoke_choose_backend(1);
+            g.invoke_choose_model("stand-in-large".into());
+            g.invoke_send("And now?".into());
+        }), Box::new(|app| {
+            let g = app.global::<Chat>();
+            g.get_backend() == 1 && g.get_turns().iter().any(|t| t.who == "answer" && t.text == "You asked: And now? Earlier questions: 1.")
+        })),
+        // A tool wants to write: the panel comes back by itself, and asks.
+        ("assistant-wish", 6000, Box::new(|app| {
+            let g = app.global::<Chat>();
+            g.invoke_choose_backend(0);
+            behave("write");
+            app.set_side("".into());
+            g.invoke_send("Save the names".into());
+        }), Box::new(|app| app.get_side() == "assistant" && app.global::<Chat>().get_turns().iter().any(|t| t.who == "wish" && !t.id.is_empty()))),
+        ("assistant-refused", 5000, Box::new(|app| {
+            let g = app.global::<Chat>();
+            if let Some(t) = g.get_turns().iter().find(|t| t.who == "wish" && !t.id.is_empty()) {
+                g.invoke_decide(t.id, false);
+            }
+        }), Box::new(|app| app.global::<Chat>().get_turns().iter().any(|t| t.who == "answer" && t.text == "I was not allowed to write the file."))),
+        ("assistant-closed", 500, Box::new(|app| {
+            behave("13 2");
+            app.set_side("".into());
+        }), Box::new(|app| app.get_side().is_empty())),
         ("dub-whole", 1500, Box::new(|app| {
             app.set_side("".into());
             point(app, 640.0, 300.0);

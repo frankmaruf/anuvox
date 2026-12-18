@@ -4,6 +4,7 @@ import { Tap, Hint, Focus, Menu, Options, Option, Stepper, Slider, Gap } from "p
 import { Island } from "island.slint";
 import { Queue } from "queue.slint";
 import { Transcript, Script, Said } from "script.slint";
+import { Assistant, Chat, Turn } from "chat.slint";
 import { Start } from "start.slint";
 import { Settings, SettingsPage, Setting, Cap } from "settings.slint";
 import { Guide, GuideCard } from "guide.slint";
@@ -17,7 +18,7 @@ import "../fonts/NotoSansDevanagari-Regular.ttf";
 import "../fonts/NotoSansDevanagari-Medium.ttf";
 import "../fonts/NotoSansDevanagari-SemiBold.ttf";
 
-export { Player, Choice, Queued, Recent, Stretch, Script, Said, Settings, Setting, Cap, Theme, Guide }
+export { Player, Choice, Queued, Recent, Stretch, Script, Said, Settings, Setting, Cap, Theme, Guide, Chat, Turn }
 
 // The film, drawn by mpv into a texture, and its blurred copy for the glass.
 export global Film {
@@ -37,7 +38,7 @@ export component App inherits Window {
     out property <length> stage-width: side != "" ? root.width - min(400px, root.width * 0.45) : root.width;
     out property <length> stage-height: root.height;
     out property <bool> glass: Player.open && !settings && (awake || menu != "" || flash.shown || toast.shown || figures || Player.waiting-for-dub);
-    // Open menu: "volume", "sound", "dub", "subtitles", "speed", "more", "chapters". Open panel: "queue", "transcript".
+    // Open menu: "volume", "sound", "dub", "subtitles", "speed", "more", "chapters". Open panel: "queue", "transcript", "assistant".
     in-out property <string> menu;
     in-out property <string> side;
     in-out property <bool> figures;
@@ -66,7 +67,11 @@ export component App inherits Window {
     // A button that vanishes under the pointer cannot take its hint back itself.
     property <int> rows: Player.queue.length;
     changed rows => { Hint.text = ""; }
-    changed side => { Hint.text = ""; }
+    // The question box had the keys; when its panel goes, by whichever way, the film has them again.
+    changed side => { Hint.text = ""; if (root.side != "assistant") { keys.focus(); } }
+    // The assistant wants a yes or a no: it is shown, also when its panel was closed.
+    property <int> attention: Chat.attention;
+    changed attention => { if (Player.open) { root.side = "assistant"; } }
 
     property <string> does;
     // The film waits behind the settings, and goes on afterwards if it was running.
@@ -113,6 +118,7 @@ export component App inherits Window {
             if (root.does == "facts" && Player.open) { root.figures = !root.figures; }
             if (root.does == "chapters" && Player.open) { root.show-chapters(); }
             if (root.does == "transcript" && Player.open) { root.side = root.side == "transcript" ? "" : "transcript"; }
+            if (root.does == "assistant" && Player.open) { root.side = root.side == "assistant" ? "" : "assistant"; }
             if (root.does == "dub" && Player.open && (Player.can-dub || Player.has-dub) && Player.dub()) { root.wake(); root.menu = root.menu == "dub" ? "" : "dub"; }
             if (root.does == "queue" && Player.open) { root.side = root.side == "queue" ? "" : "queue"; }
             root.does == "" ? reject : accept
@@ -152,17 +158,18 @@ export component App inherits Window {
             visible: self.opacity > 0;
             animate opacity { duration: Theme.quick; easing: ease-out; }
             Glass {
-                x: 24px; y: 24px; width: min(name-label.preferred-width + 48px, root.stage-width - 348px); height: 52px; border-radius: 26px;
+                x: 24px; y: 24px; width: min(name-label.preferred-width + 48px, root.stage-width - 392px); height: 52px; border-radius: 26px;
                 blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
                 name-label := Label { x: 24px; width: parent.width - 48px; height: 100%; text: Player.title; font-weight: 500; overflow: elide; }
             }
             Glass {
-                x: parent.width - self.width - 24px; y: 24px; width: 4 * 44px + 12px; height: 52px; border-radius: 26px;
+                x: parent.width - self.width - 24px; y: 24px; width: 5 * 44px + 12px; height: 52px; border-radius: 26px;
                 blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
                 Tap { x: 8px; y: 6px; icon: Icons.transcript; label: "What is said"; on: root.side == "transcript"; tapped => { root.side = root.side == "transcript" ? "" : "transcript"; } }
-                Tap { x: 52px; y: 6px; icon: Icons.queue; label: "Queue"; on: root.side == "queue"; tapped => { root.side = root.side == "queue" ? "" : "queue"; } }
-                Tap { x: 96px; y: 6px; icon: Icons.settings; label: "Settings"; tapped => { root.open-settings(); } }
-                Tap { x: 140px; y: 6px; solid: true; icon: "M4 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0 M10.5 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0 M17 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0"; label: "More"; on: root.menu == "more"; tapped => { more.at-x = root.stage-width - 24px; more.at-y = 84px; root.menu = root.menu == "more" ? "" : "more"; } }
+                Tap { x: 52px; y: 6px; icon: "M4 5.5 h16 v10.5 h-9 l-4.5 3.5 v-3.5 h-2.5 Z M8 9.5 h8 M8 12.5 h5"; label: "Ask about the film"; on: root.side == "assistant"; tapped => { root.side = root.side == "assistant" ? "" : "assistant"; } }
+                Tap { x: 96px; y: 6px; icon: Icons.queue; label: "Queue"; on: root.side == "queue"; tapped => { root.side = root.side == "queue" ? "" : "queue"; } }
+                Tap { x: 140px; y: 6px; icon: Icons.settings; label: "Settings"; tapped => { root.open-settings(); } }
+                Tap { x: 184px; y: 6px; solid: true; icon: "M4 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0 M10.5 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0 M17 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0"; label: "More"; on: root.menu == "more"; tapped => { more.at-x = root.stage-width - 24px; more.at-y = 84px; root.menu = root.menu == "more" ? "" : "more"; } }
             }
             if Hint.text != "": Glass {
                 x: (parent.width - self.width) / 2; y: island.y - 44px; width: hint-label.preferred-width + 28px; height: 32px; border-radius: 16px;
@@ -372,6 +379,8 @@ export component App inherits Window {
     start := Start { visible: !Player.open; can-drop: root.can-drop; settings => { root.open-settings(); } width: 100%; height: 100%; }
 
     if Player.open && root.side == "queue": Queue { x: root.stage-width; width: root.width - root.stage-width; height: 100%; close => { root.side = ""; } }
+
+    if Player.open && root.side == "assistant": Assistant { x: root.stage-width; width: root.width - root.stage-width; height: 100%; close => { root.side = ""; keys.focus(); } init => { self.ask(); } }
 
     if Player.open && root.side == "transcript": Transcript { x: root.stage-width; width: root.width - root.stage-width; height: 100%; close => { root.side = ""; } dub => { root.wake(); root.menu = "dub"; } }
 

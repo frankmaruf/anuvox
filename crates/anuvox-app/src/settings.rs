@@ -6,13 +6,14 @@ use crate::{
     view,
 };
 use anuvox_core::{
-    config::{Config, DubConfig, PlayerConfig, Quality, Wheel},
+    config::{Config, DubConfig, Level, PlayerConfig, Quality, Wheel},
     lang::TARGETS,
 };
 use std::{collections::BTreeMap, path::PathBuf};
 use toml_edit::Value;
 
-pub const SECTIONS: [&str; 8] = ["Playback", "Picture", "Sound", "Subtitles", "Dubbing", "Shortcuts", "Privacy", "Advanced"];
+pub const SECTIONS: [&str; 9] = ["Playback", "Picture", "Sound", "Subtitles", "Dubbing", "Assistant", "Shortcuts", "Privacy", "Advanced"];
+pub const ASSISTANT: usize = 5;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -36,6 +37,10 @@ pub enum Kind {
     Voice(Vec<String>, Option<usize>),
     /// Nothing to change, only to know.
     Fact,
+    /// A key for a service: entered, never shown again but by its end. It goes to the keyring.
+    Secret(String),
+    /// Folders, each one removable, and a way to add one.
+    Folders(Vec<String>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -75,6 +80,8 @@ pub struct About {
     pub dub_bytes: Option<u64>,
     /// What tells speakers apart is there.
     pub speakers: bool,
+    /// The end of each provider's key as the keyring has it, or what is known of it.
+    pub keys: BTreeMap<String, String>,
 }
 
 /// How OmniVoice is told what kind of voice to make up.
@@ -199,6 +206,37 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
     );
 
     section += 1;
+    let a = &c.assistant;
+    let key_of = |name: &str| about.keys.get(name).cloned().unwrap_or_else(|| "One moment".into());
+    let mut who = vec![("Claude Code".to_string(), "Your Claude login, with its own tools".to_string())];
+    who.extend(c.providers.iter().map(|p| (p.name.clone(), if p.key { format!("{} · key {}", p.base_url, key_of(&p.name)) } else { format!("{} · needs no key", p.base_url) })));
+    let at = c.providers.iter().position(|p| p.name == a.backend).map_or(0, |i| i + 1);
+    add(section, "assistant_with", "Who answers", "Claude Code, or a service reached with a key. The panel can change it too".into(), Kind::Profiles(who, at));
+    if let Some(p) = c.providers.iter().find(|p| p.name == a.backend) {
+        add(section, "assistant_address", &format!("Address of {}", p.name), "Where its OpenAI-like or Anthropic interface is".into(), Kind::Text(p.base_url.clone()));
+        if p.key {
+            let note = format!("Kept in the system's keyring, never in the settings file. Now: {}", key_of(&p.name));
+            add(section, "assistant_key", &format!("Key for {}", p.name), note, Kind::Secret(key_of(&p.name)));
+        }
+    }
+    let model_note = if a.backend.is_empty() { "Empty: Claude Code's own choice, for example sonnet or haiku" } else { "The name the service gives it; the panel lists them" };
+    add(section, "assistant_model", "Model", model_note.into(), Kind::Text(a.model.clone()));
+    if a.backend.is_empty() && !c.claude_profiles.is_empty() {
+        let names: Vec<String> = std::iter::once("As for translating".to_string()).chain(c.claude_profiles.iter().map(|p| p.name.clone())).collect();
+        let at = c.claude_profiles.iter().position(|p| p.name == a.profile).map_or(0, |i| i + 1);
+        add(section, "assistant_profile", "Claude profile for questions", "Whose plan answers".into(), Kind::Pick(names, at));
+    }
+    let level = usize::from(a.level == Level::ReadOnly);
+    let level_note = "What Claude Code may do without asking. Trusted is chosen in the panel, for one run of Anuvox only";
+    add(section, "assistant_level", "Claude Code may", level_note.into(), Kind::Pick(vec!["Ask first".into(), "Only read".into()], level));
+    let folders = a.allowed_dirs.iter().map(|d| d.display().to_string()).collect();
+    let folders_note = "Besides the film's transcript, these folders may be read. Nothing else, unless you allow it when asked";
+    add(section, "assistant_folders", "Folders the assistant may read", folders_note.into(), Kind::Folders(folders));
+    let guard = "While words from a film are in the conversation, writing files, running commands and the internet always ask you first. \
+        Switched off, a sentence spoken in a film could steer the assistant without your yes";
+    add(section, "guard_transcript", "Words from a film always ask", guard.into(), Kind::Switch(a.guard_transcript));
+
+    section += 1;
     for (n, line) in keys.lines().into_iter().enumerate() {
         add(section, &format!("key:{n}"), &line.name, String::new(), Kind::Keys(line.keys));
     }
@@ -207,7 +245,9 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
     section += 1;
     add(section, "remember", "Remember what you played", "Places, chosen tracks and the films on the start screen. Kept only on this computer".into(), Kind::Switch(p.remember));
     add(section, "forget", "Forget everything played", "Places, chosen tracks, the queue and the pictures on the start screen. Dubs stay".into(), Kind::Button("Forget".into()));
-    let cloud = "Films, sound and pictures never do. Only when a film is dubbed, the spoken words go to Claude as text, to be translated. Films from the internet are fetched from their site by yt-dlp, and with \"Keep yt-dlp current\" yt-dlp itself from its makers";
+    let cloud = "Films, sound and pictures never do. Only when a film is dubbed, the spoken words go to Claude as text, to be translated. \
+        A question to the assistant goes to the backend chosen for it, with the film's title, the place it is at and the words said in it so far. \
+        Films from the internet are fetched from their site by yt-dlp, and with \"Keep yt-dlp current\" yt-dlp itself from its makers";
     add(section, "leaves", "What leaves this computer", cloud.into(), Kind::Fact);
 
     section += 1;
@@ -311,6 +351,21 @@ pub fn edit(c: &Config, id: &str, input: Input) -> Vec<Edit> {
         ("duck_level", Input::Level(x)) => level(x, usual.1.duck_level),
         ("mixed_level", Input::Level(x)) => level(x, usual.1.mixed_level),
         ("screenshots", Input::Text(folder)) => put("player", folder.as_str().into(), folder.is_empty()),
+        ("assistant_with", Input::Pick(n)) => {
+            let name = n.checked_sub(1).and_then(|i| c.providers.get(i)).map(|p| p.name.clone());
+            if name.as_deref().unwrap_or_default() == c.assistant.backend {
+                return vec![];
+            }
+            // A model of one service is no model of another.
+            vec![(vec!["assistant".to_string(), "backend".into()], name.map(Into::into)), (vec!["assistant".to_string(), "model".into()], None)]
+        }
+        ("assistant_model", Input::Text(m)) => vec![(vec!["assistant".to_string(), "model".into()], (!m.trim().is_empty()).then(|| m.trim().into()))],
+        ("assistant_profile", Input::Pick(n)) => {
+            let name = n.checked_sub(1).and_then(|i| c.claude_profiles.get(i)).map(|p| p.name.as_str());
+            vec![(vec!["assistant".to_string(), "profile".into()], name.map(Into::into))]
+        }
+        ("assistant_level", Input::Pick(n)) => vec![(vec!["assistant".to_string(), "level".into()], (n == 1).then(|| "read-only".into()))],
+        ("guard_transcript", Input::On(on)) => vec![(vec!["assistant".to_string(), "guard_transcript".into()], (!on).then(|| false.into()))],
         ("mpv", Input::Text(text)) => {
             let new: Vec<(&str, &str)> =
                 text.split(';').filter_map(|o| o.trim().trim_start_matches('-').split_once('=')).map(|(k, v)| (k.trim(), v.trim())).filter(|(k, _)| !k.is_empty()).collect();
@@ -369,7 +424,7 @@ mod tests {
                 Kind::Languages(_) => [Input::Languages(vec!["ja".into(), "en".into()]), Input::Languages(vec![])],
                 Kind::Text(_) => [Input::Text("sub-font=Noto Sans; --deband=yes".into()), Input::Text(String::new())],
                 Kind::Voice(_, at) => [Input::Pick(2), Input::Pick(at.unwrap())],
-                Kind::Button(_) | Kind::Fact | Kind::Keys(_) | Kind::Profiles(..) => continue,
+                Kind::Button(_) | Kind::Fact | Kind::Keys(_) | Kind::Profiles(..) | Kind::Secret(_) | Kind::Folders(_) => continue,
             };
             let [there, back] = inputs;
             p.change(&s.id, there);

@@ -13,6 +13,8 @@ workspace = true
 anuvox-core.workspace = true
 anuvox-player = { workspace = true, features = ["libmpv"] }
 anuvox-studio.workspace = true
+anuvox-llm.workspace = true
+tokio.workspace = true
 anyhow.workspace = true
 arboard = { version = "3.7", features = ["wayland-data-control"] }
 clap.workspace = true

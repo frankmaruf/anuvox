@@ -39,6 +39,22 @@ fn fits(l: &anuvox_core::prepare::DubLine, words: &str) -> bool {
     words.to_lowercase().split_whitespace().all(|w| text.contains(w))
 }
 
+/// The lines of the film as the assistant reads them: what is said, and its translation.
+pub fn film_lines() -> Vec<anuvox_llm::chat::FilmLine> {
+    SHOWN.with_borrow(|s| {
+        let Some(dub) = &s.dub else { return vec![] };
+        dub.lines
+            .iter()
+            .map(|l| anuvox_llm::chat::FilmLine {
+                start: l.line.start,
+                end: l.line.end,
+                said: l.line.text.clone(),
+                translated: (!l.translation.is_empty() && l.translation != l.line.text).then(|| l.translation.clone()),
+            })
+            .collect()
+    })
+}
+
 pub fn show(app: &App, dub: Option<Arc<Dub>>) {
     SHOWN.with_borrow_mut(|s| s.dub = dub);
     find(app);

@@ -1,0 +1,173 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, Icon, Icons, Label, Wave } from "theme.slint";
+import { Tap, Focus, Panel } from "parts.slint";
+
+// One thing in a conversation. who: "you", "answer", "working", "wish", "failed", "note".
+// A wish with an id waits for a yes or a no.
+export struct Turn { who: string, text: string, note: string, id: string, others: [string] }
+
+export global Chat {
+    in property <[Turn]> turns;
+    in property <bool> answering;
+    in property <[string]> backends;
+    in property <int> backend;
+    in property <string> model;
+    in property <[string]> models;
+    // Claude Code is chosen: Claude profiles and the levels belong to it.
+    in property <bool> claude;
+    in property <[string]> profiles;
+    in property <int> profile;
+    in property <[string]> levels;
+    in property <int> level;
+    in property <string> about;
+    in-out property <string> draft;
+    // Grows when something needs the user: the panel opens.
+    in-out property <int> attention;
+    // Grows with every change of the turns: the newest is shown.
+    in property <int> version;
+    callback send(string);
+    callback stop();
+    callback decide(string, bool);
+    callback choose-backend(int);
+    callback choose-model(string);
+    callback choose-profile(int);
+    callback choose-level(int);
+    callback try-with(string);
+    callback forget();
+}
+
+component Pills inherits Flickable {
+    in property <[string]> options;
+    in property <int> at;
+    callback chosen(int);
+    height: 34px;
+    content-width: row.preferred-width;
+    row := HorizontalLayout {
+        spacing: 6px;
+        for o[i] in root.options: Rectangle {
+            height: 32px; width: t.preferred-width + 26px; border-radius: 16px;
+            background: i == root.at ? rgba(255, 255, 255, 0.16) : (touch.has-hover ? Theme.hover : Theme.raised);
+            accessible-role: button; accessible-label: o; accessible-checked: i == root.at;
+            t := Label { x: 13px; height: 100%; text: o; font-size: Theme.small; font-weight: i == root.at ? 600 : 400; color: i == root.at ? Theme.text : Theme.text2; }
+            touch := TouchArea { mouse-cursor: pointer; clicked => { root.chosen(i); } }
+        }
+    }
+}
+
+component Button inherits Rectangle {
+    in property <string> text;
+    in property <bool> strong;
+    callback clicked();
+    height: 34px; width: t.preferred-width + 30px; border-radius: 17px;
+    background: strong ? (touch.has-hover ? #ffc04d : Theme.accent) : (touch.has-hover ? rgba(255, 255, 255, 0.16) : Theme.raised);
+    accessible-role: button; accessible-label: text;
+    accessible-action-default => { root.clicked(); }
+    t := Label { x: 15px; height: 100%; text: root.text; font-size: Theme.small; font-weight: 600; color: root.strong ? Theme.on-accent : Theme.text; }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component Assistant inherits Panel {
+    title: "Ask about the film";
+    Tap { x: parent.width - 108px; y: 18px; icon: "M5 7 h14 M9 7 v-2 h6 v2 M7 7 l1 13 h8 l1 -13"; label: "Forget this conversation"; enabled: Chat.turns.length > 0; tapped => { Chat.forget(); } }
+
+    property <length> top: 68px;
+    choices := VerticalLayout {
+        x: 24px; y: root.top; width: parent.width - 48px; spacing: 8px;
+        Pills { options: Chat.backends; at: Chat.backend; chosen(i) => { Chat.choose-backend(i); } }
+        Rectangle {
+            height: 36px; border-radius: 18px; background: Theme.raised; border-width: 1px; border-color: model.has-focus ? Theme.accent : transparent;
+            model := TextInput {
+                x: 16px; width: parent.width - 32px; height: 100%; vertical-alignment: center; single-line: true;
+                text: Chat.model; color: Theme.text; font-family: Theme.font; font-size: Theme.small;
+                selection-background-color: Theme.accent; selection-foreground-color: Theme.on-accent;
+                accessible-role: text-input; accessible-label: "Model";
+                accepted => { Chat.choose-model(self.text); Focus.given-back += 1; }
+                key-pressed(e) => { if (e.text == Key.Escape) { self.text = Chat.model; Focus.given-back += 1; return accept; } return reject; }
+            }
+            if model.text == "": Label { x: 16px; height: 100%; text: Chat.claude ? "Model: Claude Code's own choice" : "Model: type one, or pick below"; color: Theme.text2; font-size: Theme.small; }
+        }
+        if Chat.models.length > 0: Pills { options: Chat.models; at: -1; chosen(i) => { Chat.choose-model(Chat.models[i]); } }
+        if Chat.claude && Chat.profiles.length > 1: Pills { options: Chat.profiles; at: Chat.profile; chosen(i) => { Chat.choose-profile(i); } }
+        if Chat.claude: Pills { options: Chat.levels; at: Chat.level; chosen(i) => { Chat.choose-level(i); } }
+    }
+
+    property <length> input-height: max(56px, min(140px, draft.preferred-height + 24px));
+    property <int> version: Chat.version;
+    changed version => { latest.running = true; }
+    // After the new turn is laid out.
+    latest := Timer { interval: 30ms; running: true; triggered => { self.running = false; list.viewport-y = min(0px, list.visible-height - list.viewport-height); } }
+    list := ListView {
+        x: 8px; y: choices.y + choices.preferred-height + 12px; width: parent.width - 16px; height: parent.height - self.y - root.input-height - 24px;
+        horizontal-scrollbar-policy: always-off;
+        for t[i] in Chat.turns: Rectangle {
+            height: words.preferred-height;
+            words := VerticalLayout {
+                padding-left: 16px; padding-right: 16px; padding-top: 8px; padding-bottom: 8px; spacing: 6px;
+                if t.who == "you": HorizontalLayout {
+                    alignment: end;
+                    Rectangle {
+                        border-radius: 16px; background: Theme.raised; max-width: list.width * 0.82; preferred-width: you.preferred-width + 28px;
+                        VerticalLayout { padding: 10px; padding-left: 14px; padding-right: 14px; you := Text { text: t.text; color: Theme.text; font-family: Theme.font; font-size: Theme.body; wrap: word-wrap; } }
+                    }
+                }
+                if t.who == "answer": Text { text: t.text == "" ? "…" : t.text; color: Theme.text; font-family: Theme.font; font-size: Theme.body; wrap: word-wrap; }
+                if t.who == "answer" && t.note != "": Text { text: t.note; color: Theme.text2; font-family: Theme.font; font-size: Theme.small; wrap: word-wrap; }
+                if t.who == "working": HorizontalLayout {
+                    spacing: 10px;
+                    Wave { size: 16px; alive: Chat.answering && i == Chat.turns.length - 1; tint: Theme.text2; }
+                    Text { text: t.text; color: Theme.text2; font-family: Theme.font; font-size: Theme.small; wrap: word-wrap; horizontal-stretch: 1; }
+                }
+                if t.who == "note": Text { text: t.text; color: Theme.text2; font-family: Theme.font; font-size: Theme.small; wrap: word-wrap; horizontal-alignment: center; }
+                if t.who == "failed": Text { text: t.text; color: #ff9b8a; font-family: Theme.font; font-size: Theme.small; wrap: word-wrap; }
+                if t.who == "failed" && t.others.length > 0: HorizontalLayout {
+                    alignment: start; spacing: 6px;
+                    for o in t.others: Button { text: "Try " + o; clicked => { Chat.try-with(o); } }
+                }
+                if t.who == "wish": Rectangle {
+                    border-radius: 16px; background: #2a1f0b; border-width: 1px; border-color: t.id != "" ? Theme.accent : Theme.edge;
+                    height: card.preferred-height;
+                    card := VerticalLayout {
+                        padding: 14px; spacing: 8px;
+                        Text { text: t.note; color: Theme.accent; font-family: Theme.font; font-size: Theme.small; font-weight: 600; wrap: word-wrap; }
+                        // The whole command, file or address: what is allowed is what is seen.
+                        Text { text: t.text; color: Theme.text; font-family: "monospace"; font-size: Theme.small; wrap: word-wrap; }
+                        if t.id != "": HorizontalLayout {
+                            alignment: start; spacing: 8px;
+                            Button { text: "Allow once"; strong: true; clicked => { Chat.decide(t.id, true); } }
+                            Button { text: "Refuse"; clicked => { Chat.decide(t.id, false); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if Chat.turns.length == 0: Text {
+        x: 32px; y: list.y + 12px; width: parent.width - 64px;
+        text: Chat.about; color: Theme.text2; font-family: Theme.font; font-size: Theme.small; wrap: word-wrap;
+    }
+
+    Rectangle {
+        x: 16px; y: parent.height - root.input-height - 16px; width: parent.width - 32px; height: root.input-height;
+        border-radius: 22px; background: Theme.raised; border-width: 1px; border-color: draft.has-focus ? Theme.accent : transparent;
+        draft := TextInput {
+            x: 18px; y: 12px; width: parent.width - 80px; height: parent.height - 24px;
+            text <=> Chat.draft; wrap: word-wrap; single-line: false;
+            color: Theme.text; font-family: Theme.font; font-size: Theme.body;
+            selection-background-color: Theme.accent; selection-foreground-color: Theme.on-accent;
+            accessible-role: text-input; accessible-label: "Your question";
+            key-pressed(e) => {
+                // Enter asks; Shift and Enter begins a new line.
+                if (e.text == Key.Return && !e.modifiers.shift) {
+                    if (!Chat.answering && self.text != "") { Chat.send(self.text); }
+                    return accept;
+                }
+                if (e.text == Key.Escape) { Focus.given-back += 1; return accept; }
+                return reject;
+            }
+        }
+        if draft.text == "": Label { x: 18px; y: 12px; height: 24px; text: "Ask about the film"; color: Theme.text2; }
+        if !Chat.answering: Tap { x: parent.width - 52px; y: (parent.height - self.height) / 2; size: 40px; icon: "M5 12 h13 M13 6.5 L18.5 12 L13 17.5"; label: "Ask"; enabled: draft.text != ""; tapped => { Chat.send(draft.text); } }
+        if Chat.answering: Tap { x: parent.width - 52px; y: (parent.height - self.height) / 2; size: 40px; icon: "M8 8 h8 v8 h-8 Z"; label: "Stop"; tapped => { Chat.stop(); } }
+    }
+    public function ask() { draft.focus(); }
+}

@@ -5,6 +5,7 @@
 //! the player waits for the window only once, at the end.
 
 mod awake;
+mod chat;
 mod check;
 mod clipboard;
 mod copy;
@@ -110,11 +111,25 @@ fn main() -> Result<()> {
             Err(e) => tracing::warn!("yt-dlp could not be kept current: {e:#}"),
         });
     }
-    let (page, wrong_keys) = page::Page::new(&app, &dirs, config, new_settings, versions);
+    let providers: Vec<String> = config.providers.iter().map(|p| p.name.clone()).collect();
+    // Keys of paid services: the system's keyring. Walks through the window and its checks use
+    // the stand-in's key, in memory: the hidden screen has no keyring, and the owner's is not touched.
+    let secrets: std::sync::Arc<dyn anuvox_core::secrets::Secrets> = if args.tour.is_some() || args.check.is_some() {
+        use anuvox_core::secrets::Secrets;
+        let m = anuvox_core::secrets::Memory::default();
+        for p in &providers {
+            m.set(&anuvox_core::secrets::provider_key(p), anuvox_llm::stand_in::KEY).ok();
+        }
+        std::sync::Arc::new(m)
+    } else {
+        std::sync::Arc::new(anuvox_core::secrets::Keyring)
+    };
+    let (page, wrong_keys) = page::Page::new(&app, &dirs, config, new_settings, versions, secrets.clone());
     mistakes.extend(wrong_keys);
     if !mistakes.is_empty() {
         window::tell(&app, &mistakes.join("\n"));
     }
+    chat::start(&app, &dirs, secrets.clone());
     let check = args.check.map(|file| check::Check::start(file, send.clone()));
     let state = window::connect(&app, handle, &dirs, &page, &send, window::Signals { can_draw, freed }, check)?;
 

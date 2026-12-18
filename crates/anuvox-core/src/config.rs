@@ -530,6 +530,61 @@ impl Config {
     }
 
     /// Takes a profile off the list. Its folder is not touched.
+    /// Adds a provider as a preset describes it, under a name of its own: "OpenAI 2" when there
+    /// is an "OpenAI" already. Its key goes into the keyring, never here.
+    pub fn add_provider(dirs: &Dirs, preset: &Provider) -> Result<(Config, String)> {
+        let known = Self::load(dirs)?;
+        let base = preset.name.trim();
+        let name = (1..).map(|n| if n == 1 { base.to_string() } else { format!("{base} {n}") }).find(|n| !known.providers.iter().any(|p| p.name == *n)).unwrap_or_default();
+        let c = Self::edit(dirs, |file| {
+            let list = file.entry("providers").or_insert(toml_edit::Item::ArrayOfTables(toml_edit::ArrayOfTables::new()));
+            let list = list.as_array_of_tables_mut().context("'providers' is written in a way that cannot be added to")?;
+            let mut new = toml_edit::Table::new();
+            new.insert("name", toml_edit::value(name.as_str()));
+            new.insert("kind", toml_edit::value(if preset.kind == ProviderKind::Anthropic { "anthropic" } else { "openai" }));
+            new.insert("base_url", toml_edit::value(preset.base_url.as_str()));
+            if !preset.key {
+                new.insert("key", toml_edit::value(false));
+            }
+            list.push(new);
+            Ok(())
+        })?;
+        Ok((c, name))
+    }
+
+    /// Removes a provider; the assistant goes back to Claude Code if it used it. Its key is the
+    /// caller's to delete from the keyring.
+    pub fn remove_provider(dirs: &Dirs, name: &str) -> Result<Config> {
+        let known = Self::load(dirs)?;
+        Self::edit(dirs, |file| {
+            let list = file.get_mut("providers").and_then(|i| i.as_array_of_tables_mut()).with_context(|| format!("no provider named '{name}'"))?;
+            let at = list.iter().position(|t| t.get("name").and_then(|n| n.as_str()) == Some(name)).with_context(|| format!("no provider named '{name}'"))?;
+            list.remove(at);
+            if list.is_empty() {
+                file.remove("providers");
+            }
+            if known.assistant.backend == name {
+                set(file.as_table_mut(), &["assistant", "backend"], None)?;
+                set(file.as_table_mut(), &["assistant", "model"], None)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Changes where a provider is reached.
+    pub fn set_provider_address(dirs: &Dirs, name: &str, base_url: &str) -> Result<Config> {
+        let url = base_url.trim();
+        if !(url.starts_with("https://") || url.starts_with("http://")) {
+            bail!("an address begins with https:// (or http:// for a server on this computer)");
+        }
+        Self::edit(dirs, |file| {
+            let list = file.get_mut("providers").and_then(|i| i.as_array_of_tables_mut()).with_context(|| format!("no provider named '{name}'"))?;
+            let t = list.iter_mut().find(|t| t.get("name").and_then(|n| n.as_str()) == Some(name)).with_context(|| format!("no provider named '{name}'"))?;
+            t.insert("base_url", toml_edit::value(url));
+            Ok(())
+        })
+    }
+
     pub fn remove_profile(dirs: &Dirs, name: &str) -> Result<Config> {
         let known = Self::load(dirs)?;
         Self::edit(dirs, |file| {
@@ -752,8 +807,25 @@ mod tests {
         c.translation.profile = "work".into();
         assert!(c.translation_profile().is_err());
         c.claude_profiles.push(ClaudeProfile { name: "work".into(), config_dir: "/x".into(), binary: None });
+        assert_eq!(c.translation_profile().unwrap().unwrap().config_dir, PathBuf::from("/x"));
+    }
+
+    #[test]
+    fn providers_are_added_named_moved_and_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |p: &str| dir.path().join(p);
+        let dirs = Dirs { config: at("c"), data: at("d"), cache: at("k") };
+        let (c, first) = Config::add_provider(&dirs, &provider_presets()[1]).unwrap();
+        let (c2, second) = Config::add_provider(&dirs, &provider_presets()[1]).unwrap();
+        assert_eq!((first.as_str(), second.as_str(), c.providers.len(), c2.providers.len()), ("OpenAI", "OpenAI 2", 1, 2));
+        Config::change(&dirs, &[(&["assistant", "backend"], Some("OpenAI 2".into())), (&["assistant", "model"], Some("m".into()))]).unwrap();
+        let c = Config::set_provider_address(&dirs, "OpenAI 2", "http://127.0.0.1:9/v1").unwrap();
+        assert_eq!(c.providers[1].base_url, "http://127.0.0.1:9/v1");
+        assert!(Config::set_provider_address(&dirs, "OpenAI 2", "file:///etc").is_err());
+        let c = Config::remove_provider(&dirs, "OpenAI 2").unwrap();
+        assert_eq!((c.providers.len(), c.assistant.backend.as_str(), c.assistant.model.as_str()), (1, "", ""), "back to Claude Code");
+        assert!(!std::fs::read_to_string(Config::path(&dirs)).unwrap().contains("sk-"), "no key in the file");
         let presets = provider_presets();
         assert!(presets.len() >= 6 && presets.iter().any(|p| p.kind == ProviderKind::Anthropic) && presets.iter().any(|p| !p.key), "{presets:?}");
-        assert_eq!(c.translation_profile().unwrap().unwrap().config_dir, PathBuf::from("/x"));
     }
 }

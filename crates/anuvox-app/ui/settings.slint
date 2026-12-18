@@ -6,7 +6,7 @@ export struct Cap { key: string, shown: string }
 export struct Setting {
     id: string, name: string, note: string,
     // "switch", "pick", "cards", "step", "level", "keys", "text", "languages", "button",
-    // "profiles", "voice", "fact"
+    // "profiles", "voice", "fact", "secret", "folders"
     kind: string,
     on: bool, at: int, level: float, text: string,
     options: [string], notes: [string], keys: [Cap],
@@ -36,8 +36,10 @@ export global Settings {
     // While it is being typed, so that leaving the field by any way loses nothing.
     callback typing(string, string);
     callback press(string);
-    // A profile, by its place in the list.
-    callback remove(int);
+    // A row of a list taken away, by the setting and its place: a profile, a provider, a folder.
+    callback remove(string, int);
+    // A key entered for a service: it goes to the keyring, never into the settings file.
+    callback secret(string, string);
     callback choose-in-list(int);
     callback remove-key(string);
     // The keys that were pressed: text, control, alt, shift
@@ -128,9 +130,35 @@ component Profiles inherits VerticalLayout {
         name: o; note: s.notes[i]; on: i == s.at;
         chosen => { Settings.pick(s.id, i); }
         // The first one is Claude Code itself, which cannot be taken away.
-        if i > 0: Tap { x: parent.width - 84px; y: (parent.height - self.height) / 2; size: 36px; icon: Icons.close; label: "Remove " + o; tapped => { Settings.remove(i); } }
+        if i > 0: Tap { x: parent.width - 84px; y: (parent.height - self.height) / 2; size: 36px; icon: Icons.close; label: "Remove " + o; tapped => { Settings.remove(s.id, i); } }
     }
-    HorizontalLayout { alignment: start; padding-top: 6px; Pill { text: "Add a profile"; clicked => { Settings.press(s.id); } } }
+    HorizontalLayout { alignment: start; padding-top: 6px; Pill { text: s.id == "assistant_with" ? "Add a provider" : "Add a profile"; clicked => { Settings.press(s.id); } } }
+}
+
+component Folders inherits VerticalLayout {
+    in property <Setting> s;
+    spacing: 4px;
+    for o[i] in s.options: Rectangle {
+        height: 42px; border-radius: 14px; background: touch.has-hover ? Theme.hover : transparent;
+        Label { x: 18px; width: parent.width - 80px; height: 100%; text: o; font-size: Theme.small; overflow: elide; }
+        touch := TouchArea { }
+        Tap { x: parent.width - 48px; y: (parent.height - self.height) / 2; size: 36px; icon: Icons.close; label: "Remove " + o; tapped => { Settings.remove(s.id, i); } }
+    }
+    HorizontalLayout { alignment: start; padding-top: 6px; Pill { text: "Add a folder"; clicked => { Settings.press(s.id); } } }
+}
+
+// A key is typed here and leaves at once for the keyring; the field forgets it.
+component Secret inherits Rectangle {
+    in property <Setting> s;
+    height: 40px; border-radius: 20px; background: Theme.raised; border-width: 1px; border-color: input.has-focus ? Theme.accent : transparent; clip: true;
+    input := TextInput {
+        x: 18px; width: parent.width - 36px; height: 100%; vertical-alignment: center; single-line: true; input-type: password;
+        color: Theme.text; font-family: Theme.font; font-size: Theme.small;
+        accessible-role: text-input; accessible-label: s.name;
+        accepted => { Settings.secret(s.id, self.text); self.text = ""; Focus.given-back += 1; }
+        key-pressed(e) => { if (e.text == Key.Escape) { self.text = ""; Focus.given-back += 1; return accept; } return reject; }
+    }
+    if input.text == "": Label { x: 18px; height: 100%; text: "Paste the key and press Enter"; color: Theme.text2; font-size: Theme.small; }
 }
 
 component Row inherits Rectangle {
@@ -138,7 +166,7 @@ component Row inherits Rectangle {
     in property <bool> last;
     // A switch and the like stand beside the words; wide things go below them in a narrow window.
     property <bool> narrow: self.width < 620px;
-    property <bool> wide: s.kind == "text" || s.kind == "profiles" || (s.kind == "voice" && self.width < 800px) || (narrow && (s.kind == "keys" || s.kind == "pick"));
+    property <bool> wide: s.kind == "text" || s.kind == "profiles" || s.kind == "secret" || s.kind == "folders" || (s.kind == "voice" && self.width < 800px) || (narrow && (s.kind == "keys" || s.kind == "pick"));
     background: transparent;
 
     layout := VerticalLayout {
@@ -166,6 +194,8 @@ component Row inherits Rectangle {
         }
         if root.wide && s.kind == "text": Field { value: s.text; label: s.name; written(t) => { Settings.write(s.id, t); } typed(t) => { Settings.typing(s.id, t); } }
         if s.kind == "profiles": Profiles { s: root.s; }
+        if s.kind == "secret": Secret { s: root.s; }
+        if s.kind == "folders": Folders { s: root.s; }
         if root.wide && s.kind == "voice": HorizontalLayout { alignment: start; VoiceChoice { s: root.s; } }
         if root.wide && s.kind == "pick": HorizontalLayout { alignment: start; Segments { s: root.s; } }
         if root.wide && s.kind == "keys": HorizontalLayout { alignment: start; Caps { s: root.s; } }

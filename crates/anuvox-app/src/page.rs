@@ -11,10 +11,17 @@ use anuvox_core::{
     cache::{self, Cache},
     config::{Config, Dirs},
     lang, media,
+    secrets::{Secrets, masked, provider_key},
 };
 use anuvox_player::controller::Settings as ForPlayer;
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::mpsc::Sender, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    rc::Rc,
+    sync::{Arc, mpsc::Sender},
+    time::Duration,
+};
 
 pub struct Page {
     app: slint::Weak<App>,
@@ -35,6 +42,10 @@ pub struct Page {
     speaking: RefCell<String>,
     /// Bytes of dub sound, counted when the dubbing settings are shown: the folder can be large.
     dub_bytes: RefCell<Option<u64>>,
+    /// Where keys of services are kept, and the end of each as far as it was looked up: the
+    /// keyring is asked only when the assistant's settings are shown.
+    secrets: Arc<dyn Secrets>,
+    keys_seen: RefCell<BTreeMap<String, String>>,
 }
 
 /// The section with everything about dubs.
@@ -72,7 +83,7 @@ pub fn for_player(dirs: &Dirs, c: &Config) -> ForPlayer {
 }
 
 impl Page {
-    pub fn new(app: &App, dirs: &Dirs, config: Config, player: Sender<ForPlayer>, versions: String) -> (Rc<Page>, Vec<String>) {
+    pub fn new(app: &App, dirs: &Dirs, config: Config, player: Sender<ForPlayer>, versions: String, secrets: Arc<dyn Secrets>) -> (Rc<Page>, Vec<String>) {
         let (keys, mistakes) = Keys::new(&config.shortcuts);
         let page = Rc::new(Page {
             app: app.as_weak(),
@@ -88,6 +99,8 @@ impl Page {
             accounts: RefCell::default(),
             speaking: RefCell::default(),
             dub_bytes: RefCell::default(),
+            secrets,
+            keys_seen: RefCell::default(),
         });
         HERE.set(Rc::downgrade(&page));
         prefer(&page.config().player.dub_language);
@@ -122,8 +135,9 @@ impl Page {
         on!(on_write, |me, id, text| me.input(&id, Input::Text(text.into())));
         on!(on_typing, |me, id, text| me.later(&id, Input::Text(text.into())));
         on!(on_press, |me, id| me.press(&id));
-        on!(on_remove, |me, n| me.remove_profile(n as usize));
-        on!(on_choose_in_list, |me, n| me.choose_language(n as usize));
+        on!(on_remove, |me, id, n| me.remove_from(&id, n as usize));
+        on!(on_secret, |me, id, text| me.take_secret(&id, &text));
+        on!(on_choose_in_list, |me, n| me.choose_in_list(n as usize));
         on!(on_remove_key, |me, key| me.set_key(&key, None));
         on!(on_take_key, |me, text, ctrl, alt, shift| me.take_key(&text, ctrl, alt, shift));
         let guide = app.global::<Guide>();
@@ -199,6 +213,141 @@ impl Page {
         if section == DUBBING {
             self.look_around();
             self.count_dub_sound();
+        }
+        if section == settings::ASSISTANT {
+            self.look_up_keys();
+        }
+        self.refresh();
+    }
+
+    /// The end of every provider's key, from the keyring, beside the window.
+    fn look_up_keys(&self) {
+        let providers: Vec<String> = self.config.borrow().providers.iter().filter(|p| p.key).map(|p| p.name.clone()).collect();
+        let (secrets, app) = (self.secrets.clone(), self.app.clone());
+        std::thread::spawn(move || {
+            let seen: BTreeMap<String, String> = providers
+                .into_iter()
+                .map(|name| {
+                    let shown = match secrets.get(&provider_key(&name)) {
+                        Ok(Some(key)) => masked(&key),
+                        Ok(None) => "none yet".into(),
+                        Err(e) => format!("{e:#}"),
+                    };
+                    (name, shown)
+                })
+                .collect();
+            later_on_page(&app, move |page| {
+                page.keys_seen.replace(seen);
+                page.refresh();
+            });
+        });
+    }
+
+    /// A key entered for the chosen provider: into the keyring, nowhere else, not even the
+    /// settings page's memory.
+    fn take_secret(&self, id: &str, key: &str) {
+        let key = key.trim().to_string();
+        if id != "assistant_key" || key.is_empty() {
+            return;
+        }
+        let name = self.config.borrow().assistant.backend.clone();
+        let (secrets, app) = (self.secrets.clone(), self.app.clone());
+        std::thread::spawn(move || {
+            let done = secrets.set(&provider_key(&name), &key).map(|()| masked(&key));
+            later_on_page(&app, move |page| match done {
+                Ok(shown) => {
+                    page.keys_seen.borrow_mut().insert(name, shown);
+                    page.say("The key is kept in the system's keyring");
+                    page.refresh();
+                }
+                Err(e) => page.say(&format!("{e:#}")),
+            });
+        });
+    }
+
+    /// A row of a list taken away: a Claude profile, a provider (and its key), a folder.
+    fn remove_from(&self, id: &str, n: usize) {
+        match id {
+            "profile" => self.remove_profile(n),
+            "assistant_with" => {
+                let Some(name) = n.checked_sub(1).and_then(|i| self.config.borrow().providers.get(i).map(|p| p.name.clone())) else { return };
+                self.take_in(Config::remove_provider(&self.dirs, &name));
+                let secrets = self.secrets.clone();
+                std::thread::spawn(move || {
+                    if let Err(e) = secrets.delete(&provider_key(&name)) {
+                        tracing::warn!("the key of {name} stays in the keyring: {e:#}");
+                    }
+                });
+                self.refresh();
+            }
+            "assistant_folders" => {
+                let mut folders = self.config.borrow().assistant.allowed_dirs.clone();
+                if n < folders.len() {
+                    folders.remove(n);
+                    self.set_folders(&folders);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn set_folders(&self, folders: &[std::path::PathBuf]) {
+        let list: toml_edit::Array = folders.iter().map(|f| f.display().to_string()).collect();
+        self.take_in(Config::change(&self.dirs, &[(&["assistant", "allowed_dirs"], (!folders.is_empty()).then(|| list.into()))]));
+        self.refresh();
+    }
+
+    fn add_folder(self: &Rc<Self>) {
+        let Some(app) = self.app.upgrade() else { return };
+        let dialog = rfd::AsyncFileDialog::new().set_parent(&app.window().window_handle()).set_title("A folder the assistant may read");
+        let me = self.clone();
+        let opened = slint::spawn_local(async move {
+            let Some(f) = dialog.pick_folder().await else { return };
+            let folder = f.path().to_path_buf();
+            if !anuvox_llm::claude_assistant::plain_folder(&folder) {
+                me.say("A folder whose name has a space, comma or bracket cannot be given to Claude Code safely yet");
+                return;
+            }
+            let mut folders = me.config.borrow().assistant.allowed_dirs.clone();
+            if !folders.contains(&folder) {
+                folders.push(folder);
+                me.set_folders(&folders);
+            }
+        });
+        if let Err(e) = opened {
+            tracing::error!("no folder dialog: {e}");
+        }
+    }
+
+    /// The providers one can add, as presets/providers.toml lists them.
+    fn open_presets(&self) {
+        let Some(app) = self.app.upgrade() else { return };
+        let g = app.global::<Global>();
+        let rows = anuvox_core::config::provider_presets()
+            .into_iter()
+            .enumerate()
+            .map(|(i, p)| Choice { id: i as i32, name: p.name.into(), note: p.base_url.into(), on: false, voice: false })
+            .collect();
+        fill(&g.get_list_rows(), rows, |m| g.set_list_rows(m));
+        g.set_list_name("Add a provider".into());
+        g.set_list("assistant_with".into());
+    }
+
+    fn choose_in_list(&self, n: usize) {
+        let Some(app) = self.app.upgrade() else { return };
+        if app.global::<Global>().get_list() != "assistant_with" {
+            return self.choose_language(n);
+        }
+        app.global::<Global>().set_list("".into());
+        let Some(preset) = anuvox_core::config::provider_presets().into_iter().nth(n) else { return };
+        match Config::add_provider(&self.dirs, &preset) {
+            Ok((c, name)) => {
+                self.take_in(Ok(c));
+                // Chosen at once: its key is asked for next.
+                self.input("assistant_with", Input::Pick(self.config.borrow().providers.iter().position(|p| p.name == name).map_or(0, |i| i + 1)));
+                self.look_up_keys();
+            }
+            Err(e) => self.say(&format!("{e:#}")),
         }
         self.refresh();
     }
@@ -294,6 +443,7 @@ impl Page {
             accounts: self.accounts.borrow().clone(),
             missing,
             dub_bytes: *self.dub_bytes.borrow(),
+            keys: self.keys_seen.borrow().clone(),
             speakers: (section == DUBBING || !words.is_empty()) && anuvox_studio::tells_speakers(&self.dirs, &c),
         };
         drop(c);
@@ -370,6 +520,14 @@ impl Page {
                 row.text = if *self.speaking.borrow() == row.id.as_str() { "One moment".into() } else { "Listen".into() };
             }
             Kind::Fact => kind("fact"),
+            Kind::Secret(now) => {
+                kind("secret");
+                row.text = now.into();
+            }
+            Kind::Folders(list) => {
+                kind("folders");
+                row.options = words(list);
+            }
         }
         row
     }
@@ -408,6 +566,11 @@ impl Page {
 
     pub fn input(&self, id: &str, input: Input) {
         self.sure.borrow_mut().clear();
+        if let ("assistant_address", Input::Text(url)) = (id, &input) {
+            let name = self.config.borrow().assistant.backend.clone();
+            self.take_in(Config::set_provider_address(&self.dirs, &name, url));
+            return self.refresh();
+        }
         let edits = settings::edit(&self.config.borrow(), id, input);
         self.save(edits);
     }
@@ -447,6 +610,8 @@ impl Page {
             "clear_dubs" => self.clear_dubs(),
             "screenshots" => self.choose_folder(),
             "profile" => self.add_profile(),
+            "assistant_with" => self.open_presets(),
+            "assistant_folders" => self.add_folder(),
             voice if voice.starts_with("voice:") => self.try_voice(voice),
             "file" => self.open_file(),
             "audio_languages" | "subtitle_languages" => self.open_list(id),

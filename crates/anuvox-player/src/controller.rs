@@ -715,6 +715,7 @@ impl Controller {
         self.mpv.set("pause", json!(false))?;
         let s = &mut self.state;
         (s.status, s.title, s.position, s.duration) = (Status::Loading, entry.title, item.position, 0.0);
+        s.key.clone_from(&item.key);
         (s.audio_delay, s.subtitle_delay) = (item.audio_delay, item.subtitle_delay);
         self.item = Some(item);
         self.settled = false;
@@ -744,6 +745,7 @@ impl Controller {
         self.leave();
         (self.state.status, self.state.position, self.state.duration) = (Status::Idle, 0.0, 0.0);
         self.state.title.clear();
+        self.state.key.clear();
         self.show_queue();
         self.mpv.command(&["stop"])
     }
