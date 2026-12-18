@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Measures dub sync and ducking of the real player on a silent, temporary virtual sink.
 # Needs PipeWire or PulseAudio tools, ffmpeg, mpv, and a python3 with numpy (PYTHON=...).
+# SYNC_SOUND="clear 250" measures with clear speech and the sound booster on.
 set -eu
 cd "$(dirname "$0")/.."
 PYTHON=${PYTHON:-python3}; W=$(mktemp -d); SINK=anuvox_sync_check

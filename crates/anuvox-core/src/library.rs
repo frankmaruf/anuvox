@@ -53,14 +53,19 @@ impl Item {
 /// Settings of one sound output, for example a Bluetooth headset.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Output {
+    /// Percent, up to 100.
     pub volume: f64,
     /// Sound later (positive) or earlier than the picture, in seconds.
     pub delay: f64,
+    /// Louder than full volume, in percent from 100 (as it is) to 400.
+    pub booster: f64,
+    /// Voices lifted, bass calmed.
+    pub clear_speech: bool,
 }
 
 impl Default for Output {
     fn default() -> Self {
-        Output { volume: 100.0, delay: 0.0 }
+        Output { volume: 100.0, delay: 0.0, booster: 100.0, clear_speech: false }
     }
 }
 
@@ -131,12 +136,17 @@ impl Library {
     }
 
     pub fn output(&self, name: &str) -> Result<Output> {
-        let row = self.db.query_row("SELECT volume, delay FROM output WHERE name = ?", [name], |r| Ok(Output { volume: r.get(0)?, delay: r.get(1)? }));
+        let row = self.db.query_row("SELECT volume, delay, booster, clear_speech FROM output WHERE name = ?", [name], |r| {
+            Ok(Output { volume: r.get(0)?, delay: r.get(1)?, booster: r.get(2)?, clear_speech: r.get(3)? })
+        });
         Ok(row.optional()?.unwrap_or_default())
     }
 
     pub fn save_output(&self, name: &str, o: &Output) -> Result<()> {
-        self.db.execute("INSERT OR REPLACE INTO output VALUES (?, ?, ?)", params![name, o.volume, o.delay])?;
+        self.db.execute(
+            "INSERT OR REPLACE INTO output (name, volume, delay, booster, clear_speech) VALUES (?, ?, ?, ?, ?)",
+            params![name, o.volume, o.delay, o.booster, o.clear_speech],
+        )?;
         Ok(())
     }
 
@@ -187,18 +197,39 @@ mod tests {
         let film = Item { audio: Some(2), subtitle: Some(0), sound: Some("bn".into()), added: vec![Added { subtitle: true, file: "/a.srt".into() }], ..at(100.0, 600.0) };
         l.save_item(&film).unwrap();
         l.save_item(&Item { key: "later".into(), ..at(1.0, 2.0) }).unwrap();
-        l.save_output("headset", &Output { volume: 60.0, delay: 0.18 }).unwrap();
+        l.save_output("headset", &Output { volume: 60.0, delay: 0.18, booster: 250.0, clear_speech: true }).unwrap();
         l.save_session(&vec!["a", "b"]).unwrap();
 
         let l = Library::open(&path).unwrap();
         assert_eq!(l.item("k").unwrap().unwrap(), film);
         assert_eq!(l.recent(9).unwrap().iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["later", "k"]);
-        assert_eq!(l.output("headset").unwrap().delay, 0.18);
+        assert_eq!(l.output("headset").unwrap(), Output { volume: 60.0, delay: 0.18, booster: 250.0, clear_speech: true });
         assert_eq!(l.output("speakers").unwrap(), Output::default());
         assert_eq!(l.session::<Vec<String>>().unwrap().unwrap(), ["a", "b"]);
         assert_eq!(l.session::<u32>().unwrap(), None, "a session in an unknown form is ignored");
         l.clear_history().unwrap();
         assert!(l.recent(9).unwrap().is_empty());
         assert_eq!(l.output("headset").unwrap().volume, 60.0, "outputs are settings, not history");
+    }
+
+    #[test]
+    fn a_volume_above_full_becomes_the_booster() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.db");
+        drop(Library::open(&path).unwrap());
+        // As an earlier Anuvox left it: mpv's own boost up to 200 %.
+        let db = rusqlite::Connection::open(&path).unwrap();
+        let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        db.execute_batch(&format!(
+            "DROP TABLE output; CREATE TABLE output (name TEXT PRIMARY KEY, volume REAL NOT NULL, delay REAL NOT NULL);
+             INSERT INTO output VALUES ('loud', 150, 0.1), ('quiet', 70, 0), ('loudest', 200, 0); PRAGMA user_version = {};",
+            version - 1
+        ))
+        .unwrap();
+        drop(db);
+        let l = Library::open(&path).unwrap();
+        assert_eq!(l.output("loud").unwrap(), Output { volume: 100.0, delay: 0.1, booster: 225.0, clear_speech: false });
+        assert_eq!(l.output("quiet").unwrap(), Output { volume: 70.0, ..Output::default() });
+        assert_eq!((l.output("loudest").unwrap().volume, l.output("loudest").unwrap().booster), (100.0, 400.0));
     }
 }

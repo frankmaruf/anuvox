@@ -54,7 +54,8 @@ pub(crate) const OPTIONS: &[(&str, &str)] = &[
     ("resume-playback", "no"),
     ("save-position-on-quit", "no"),
     ("keep-open", "no"),
-    ("volume-max", "200"),
+    // Above full, mpv's volume comes after every filter and clips; louder is the booster's.
+    ("volume-max", "100"),
     ("sub-auto", "fuzzy"),
     ("audio-file-auto", "no"),
     ("audio-pitch-correction", "yes"),

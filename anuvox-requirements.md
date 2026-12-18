@@ -132,7 +132,7 @@ Priority: **M** = must have for version 1, **S** = should have, **L** = later.
 | FR-PLAY-018 | Playlist and queue: add several files or a folder, reorder, shuffle, repeat one or all, and automatically continue with the next file in the same folder (for series). | M |
 | FR-PLAY-019 | Resume where playback stopped, per item, and a watch history that can be cleared or disabled. | M |
 | FR-PLAY-020 | Frame-by-frame stepping, screenshot to file and clipboard (with or without subtitles). | M |
-| FR-PLAY-021 | Audio output device selection, and volume boost above 100%. | M |
+| FR-PLAY-021 | Audio output device selection, and volume boost above 100%. **Changed 2026-12-18:** the volume stops at 100 %; louder is the sound booster in the Sound menu, 100 % to 400 % (+18 dB, as loud as mpv's own 200 % was), with a limiter, since mpv's own boost clipped. Kept per output. | M |
 | FR-PLAY-022 | Screen sleep and screensaver are inhibited during playback. | M |
 | FR-PLAY-023 | Every shortcut is customizable. Mouse: double-click for fullscreen, wheel for volume or seek (configurable), right-click context menu. | M |
 | FR-PLAY-024 | For URLs: choose stream quality (for example 1080p, 720p, audio only) with a default in settings. Network streams that mpv supports (HLS, DASH, RTSP, direct HTTP) also play. | M |
@@ -164,7 +164,7 @@ Priority: **M** = must have for version 1, **S** = should have, **L** = later.
 | FR-PLAY-050 | Skip intro, recap and credits: from chapters, or marked once and then recognized in every episode of the series. | S |
 | FR-PLAY-051 | Skip or speed through silence, for lectures, talks and podcasts. | S |
 | FR-PLAY-052 | Save a part (A to B) as its own file without re-encoding, or as a short clip or GIF, with the original or the dubbed sound. | S |
-| FR-PLAY-053 | Clear speech: lifts voices over music and effects, for quiet dialogue. | S |
+| FR-PLAY-053 | Clear speech: lifts voices over music and effects, for quiet dialogue. **Built 2026-12-18, at the owner's request** (Sound menu, kept per output): voices in the middle lifted, bass calmed, any sound made stereo first. | S |
 | FR-PLAY-054 | Picture enhancement with simple on and off choices: sharper upscaling of old or small videos, smoother motion, less banding, HDR and Dolby Vision output where the system supports it. Off by default. | S |
 | FR-PLAY-055 | Music mode: small window with cover art, playback without gaps, lyrics. | S |
 | FR-PLAY-056 | Phone as remote control: a page served by Anuvox on the home network, opened with a QR code. No phone app needed. Off by default, paired with a code. | S |

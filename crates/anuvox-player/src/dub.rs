@@ -45,6 +45,8 @@ pub struct Voice {
     pub levels: (f32, f32),
     /// A line is being spoken at this moment.
     pub speaking: bool,
+    /// The booster's factor: the voice grows with the original.
+    pub boost: f32,
     /// Without a real output, as in tests.
     silent: bool,
 }
@@ -90,6 +92,7 @@ impl Voice {
             retry: Instant::now(),
             levels: (config.duck_level, config.mixed_level),
             speaking: false,
+            boost: 1.0,
             silent,
         }
     }
@@ -143,7 +146,7 @@ impl Voice {
             self.retry = Instant::now() + Duration::from_millis(500);
         }
         let heard = mode != Mode::Original && (self.stream.is_some() || self.silent);
-        self.gain.set(if heard { loudness(volume, muted) } else { 0.0 });
+        self.gain.set(if heard { loudness(volume, muted) * self.boost } else { 0.0 });
         let level = if mode == Mode::Mixed { self.levels.1 } else { self.levels.0 };
         // Also while paused, so that the original is already low when playback goes on.
         let at = if heard { self.clock().dub_position(Instant::now()) } else { None };

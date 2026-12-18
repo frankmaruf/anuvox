@@ -2,6 +2,7 @@
 
 mod making;
 mod online;
+mod sound;
 
 pub use making::ScriptReader;
 
@@ -91,6 +92,10 @@ pub struct Controller {
     /// Where the next film starts, whatever was saved for it: a new quality goes on from here.
     restart_at: Option<f64>,
     refused: online::Refused,
+    /// Anuvox's own audio filters in mpv now.
+    shaped: sound::Shape,
+    /// Audio delays told to mpv lately, with the film's own delay in each.
+    delays_sent: std::collections::VecDeque<(f64, f64)>,
     saved: Instant,
     looked: Instant,
     /// Until the picture is at the new place, positions mpv reports are old ones.
@@ -172,6 +177,8 @@ impl Controller {
             answered: None,
             restart_at: None,
             refused: online::Refused::default(),
+            shaped: sound::Shape::default(),
+            delays_sent: std::collections::VecDeque::new(),
             saved: now,
             looked: now,
             seeking: None,
@@ -369,6 +376,8 @@ impl Controller {
                 self.set_volume(now + by)?;
             }
             C::ToggleMute => self.toggle("mute")?,
+            C::Booster { to } => self.set_booster(to)?,
+            C::ToggleClearSpeech => self.toggle_clear_speech()?,
             C::Audio { track } => {
                 self.mpv.set("aid", track_value(track))?;
                 self.choose_sound(Sound::Original)?;
@@ -386,7 +395,7 @@ impl Controller {
             }
             C::NextSubtitle => self.mpv.command(&["cycle", "sub"])?,
             C::AddSubtitle { file } => self.add_file(Added { subtitle: true, file }, "select")?,
-            C::AudioDelay { to } => self.mpv.set("audio-delay", json!(to + self.output.delay))?,
+            C::AudioDelay { to } => self.send_audio_delay(to)?,
             C::SubtitleDelay { to } => self.mpv.set("sub-delay", json!(to))?,
             C::SubtitleSize { to } => self.mpv.set("sub-scale", json!(to.clamp(0.2, 5.0)))?,
             C::SubtitlePosition { to } => self.mpv.set("sub-pos", json!(to.clamp(0.0, 150.0)))?,
@@ -446,7 +455,7 @@ impl Controller {
                 let own = self.state.audio_delay;
                 self.output.delay = to;
                 self.state.output_delay = to;
-                self.mpv.set("audio-delay", json!(own + to))?;
+                self.send_audio_delay(own)?;
                 self.library.save_output(&self.state.heard_on, &self.output)?;
             }
             C::ToggleFullscreen => self.toggle("fullscreen")?,
@@ -483,7 +492,10 @@ impl Controller {
     }
 
     fn set_volume(&mut self, to: f64) -> Result<()> {
-        self.mpv.set("volume", json!(to.clamp(0.0, 200.0).round()))
+        if to > 100.5 && self.state.volume >= 99.5 {
+            self.notice("Full volume. Louder still: Sound, Sound booster");
+        }
+        self.mpv.set("volume", json!(to.clamp(0.0, 100.0).round()))
     }
 
     /// The new place is shown at once, before mpv is there.
@@ -694,7 +706,7 @@ impl Controller {
         let choice = |id: Option<i64>| id.filter(|_| item.added.is_empty()).map_or(json!("auto"), track_value);
         self.mpv.set("aid", choice(item.audio))?;
         self.mpv.set("sid", choice(item.subtitle))?;
-        self.mpv.set("audio-delay", json!(item.audio_delay + self.output.delay))?;
+        self.send_audio_delay(item.audio_delay)?;
         self.mpv.set("sub-delay", json!(item.subtitle_delay))?;
         if p.remember_speed && item.speed > 0.0 {
             self.mpv.set("speed", json!(item.speed))?;
@@ -831,9 +843,10 @@ impl Controller {
         self.output = self.library.output(&name)?;
         self.state.heard_on = name;
         self.state.output_delay = self.output.delay;
-        self.mpv.set("volume", json!(self.output.volume))?;
-        self.mpv.set("audio-delay", json!(self.state.audio_delay + self.output.delay))?;
+        self.mpv.set("volume", json!(self.output.volume.min(100.0)))?;
         self.state.volume = self.output.volume;
+        // Also sets the delay, which the filters change.
+        self.shape_sound()?;
         self.changed = true;
         Ok(())
     }
@@ -877,7 +890,9 @@ impl Controller {
 
     fn follow_dub(&mut self) {
         let (mode, volume, muted) = (self.state.mode, self.state.volume, self.state.muted);
+        let boost = sound::booster_gain(self.output.booster);
         let Some(voice) = &mut self.voice else { return };
+        voice.boost = boost;
         if self.state.status == Status::Playing && voice.needs_clock(mode) {
             // The sound position, not the picture's: the dub must match what is heard.
             if let Some(at) = self.mpv.get("audio-pts").ok().and_then(|v| v.as_f64()) {
@@ -983,6 +998,7 @@ impl Controller {
             self.saw_ytdl_answer(v);
             return Ok(());
         }
+        let own_delay = if name == "audio-delay" { v.as_f64().map(|x| self.own_delay(x)) } else { None };
         let s = &mut self.state;
         let number = v.as_f64();
         let now = Instant::now();
@@ -1015,7 +1031,7 @@ impl Controller {
                 }
             }
             ("audio-delay", Some(x)) => {
-                s.audio_delay = x - self.output.delay;
+                s.audio_delay = own_delay.unwrap_or(x);
                 if let Some(i) = self.item.as_mut().filter(|_| self.settled) {
                     i.audio_delay = s.audio_delay;
                 }

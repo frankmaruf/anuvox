@@ -38,6 +38,7 @@ fn actions() -> Vec<(&'static str, Action, &'static [&'static str])> {
         ("A little louder", P(Command::VolumeBy { by: 2.0 }), &["0", "*"]),
         ("A little quieter", P(Command::VolumeBy { by: -2.0 }), &["9", "/"]),
         ("Sound off and on", P(Command::ToggleMute), &["m"]),
+        ("Clear speech on and off", P(Command::ToggleClearSpeech), &[]),
         ("Next sound track or dub", P(Command::NextAudio), &[]),
         ("Dub on and off", W("dub"), &["Ctrl+d"]),
         ("Dub, dub with original, original", P(Command::NextMode), &[]),

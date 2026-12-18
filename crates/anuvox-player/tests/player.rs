@@ -327,15 +327,25 @@ fn keeps_settings_per_output(connect: Connect) {
     *p.output.lock().unwrap() = "headset".into();
     until(&mut c, 3.0, "headset", |s| s.heard_on == "headset" && s.volume == 100.0);
     c.apply(C::OutputDelay { to: 0.15 });
-    c.apply(C::VolumeBy { by: 35.0 });
-    until(&mut c, 2.0, "boost", |s| s.volume == 135.0);
-    assert_eq!((c.state().audio_delay, c.state().output_delay), (0.0, 0.15), "the film itself is in time");
+    c.apply(C::VolumeBy { by: -35.0 });
+    until(&mut c, 2.0, "quieter", |s| s.volume == 65.0);
+    // Louder than full is the booster's, and clear speech: both kept for this output.
+    c.apply(C::VolumeBy { by: 135.0 });
+    until(&mut c, 2.0, "full, no more", |s| s.volume == 100.0);
+    c.apply(C::Booster { to: 250.0 });
+    c.apply(C::ToggleClearSpeech);
+    until(&mut c, 2.0, "boosted, voices clear", |s| s.booster == 250.0 && s.clear_speech);
+    assert_eq!((c.state().audio_delay, c.state().output_delay), (0.0, 0.15), "the film itself is in time, whatever the filters hold back");
+    run(&mut c, 0.5);
+    assert_eq!(c.state().status, Status::Playing, "the sound goes on through the filters");
+    c.apply(C::Booster { to: 300.0 });
+    until(&mut c, 2.0, "more boost", |s| s.booster == 300.0);
     *p.output.lock().unwrap() = "speakers".into();
-    until(&mut c, 3.0, "speakers", |s| s.heard_on == "speakers" && s.volume == 40.0 && s.output_delay == 0.0);
+    until(&mut c, 3.0, "speakers", |s| s.heard_on == "speakers" && s.volume == 40.0 && s.output_delay == 0.0 && s.booster == 100.0 && !s.clear_speech);
     close(c);
     *p.output.lock().unwrap() = "headset".into();
     let c = p.player();
-    assert_eq!((c.state().volume, c.state().output_delay), (135.0, 0.15));
+    assert_eq!((c.state().volume, c.state().output_delay, c.state().booster, c.state().clear_speech), (100.0, 0.15, 300.0, true));
 }
 
 fn obeys_keys_and_reports_mistakes(connect: Connect) {

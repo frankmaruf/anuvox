@@ -190,7 +190,7 @@ export component App inherits Window {
             title: Player.muted ? "Volume, switched off" : "Volume " + round(Player.volume) + " %";
             blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
             most: parent.menu-bottom - 12px; x: parent.under(202px, self.width); y: parent.menu-bottom - self.height;
-            HorizontalLayout { padding-left: 24px; padding-right: 24px; padding-bottom: 8px; Slider { value: Player.volume; maximum: 200; mark: 100; changed-to(v) => { Player.set-volume(v); } } }
+            HorizontalLayout { padding-left: 24px; padding-right: 24px; padding-bottom: 8px; Slider { value: Player.volume; maximum: 100; changed-to(v) => { Player.set-volume(v); } } }
             HorizontalLayout { padding-left: 10px; padding-right: 10px; Option { name: "Sound off"; on: Player.muted; chosen => { Player.act("toggle_mute"); } } }
             Gap { }
             Options { rows: Player.outputs; chosen(id) => { Player.choose-output(id); } }
@@ -201,6 +201,14 @@ export component App inherits Window {
             most: parent.menu-bottom - 12px; x: parent.under(160px, self.width); y: parent.menu-bottom - self.height;
             if Player.sounds.length == 0: Label { height: 42px; text: "This film has no sound"; horizontal-alignment: center; color: Theme.text2; }
             Options { rows: Player.sounds; icon: Icons.tracks; chosen(id) => { Player.choose-sound(id); } }
+            Gap { }
+            HorizontalLayout { padding-left: 10px; padding-right: 10px;
+                Option { name: "Clear speech"; note: "Voices clearer, bass calmer"; on: Player.clear-speech; chosen => { Player.act("toggle_clear_speech"); } } }
+            Rectangle { height: 26px;
+                Label { x: 24px; height: 20px; text: "Sound booster"; font-size: Theme.small; color: Theme.text2; }
+                Label { x: parent.width - 124px; width: 100px; height: 20px; text: Player.booster < 100.5 ? "As it is" : round(Player.booster) + " %"; font-size: Theme.small; horizontal-alignment: right; } }
+            HorizontalLayout { padding-left: 24px; padding-right: 24px; padding-bottom: 4px;
+                Slider { value: Player.booster - 100; maximum: 300; changed-to(v) => { Player.set-booster(v + 100); } } }
             if Player.dubbed: VerticalLayout {
                 Gap { }
                 Rectangle { height: 26px;

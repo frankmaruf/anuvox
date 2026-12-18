@@ -50,7 +50,7 @@ pub enum Command {
     SpeedBy {
         by: f64,
     },
-    /// Percent; above 100 is a boost.
+    /// Percent, up to 100. Louder is the booster's.
     Volume {
         to: f64,
     },
@@ -58,6 +58,13 @@ pub enum Command {
         by: f64,
     },
     ToggleMute,
+    /// Louder than full volume, for a quiet film: percent from 100 (as it is) to 400. Kept for
+    /// the sound output, as its volume is.
+    Booster {
+        to: f64,
+    },
+    /// Voices lifted over music and effects, bass calmed. Kept for the sound output.
+    ToggleClearSpeech,
     /// Track number as in the state; 0 switches off.
     Audio {
         track: i64,
@@ -345,6 +352,9 @@ pub struct State {
     pub speed: f64,
     pub volume: f64,
     pub muted: bool,
+    /// Percent from 100 to 400; see Command::Booster.
+    pub booster: f64,
+    pub clear_speech: bool,
     pub fullscreen: bool,
     pub tracks: Vec<Track>,
     pub chapters: Vec<Chapter>,
@@ -411,6 +421,8 @@ impl Default for State {
             speed: 1.0,
             volume: 100.0,
             muted: false,
+            booster: 100.0,
+            clear_speech: false,
             fullscreen: false,
             tracks: vec![],
             chapters: vec![],

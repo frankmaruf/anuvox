@@ -220,6 +220,8 @@ fn take_in(app: &App, s: State) {
     fill(&p.get_spoken_languages(), choices(view::spoken(&s)), |m| p.set_spoken_languages(m));
     p.set_volume(s.volume as f32);
     p.set_muted(s.muted);
+    p.set_booster(s.booster as f32);
+    p.set_clear_speech(s.clear_speech);
     p.set_speed(s.speed as f32);
     p.set_speed_text(view::speed(s.speed).into());
     p.set_under_dub(s.under_dub);
@@ -335,6 +337,8 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
     p.on_choose_chapter(move |n| send(Command::Chapter { to: n as usize }));
     let send = to_player.clone();
     p.on_set_volume(move |v| send(Command::Volume { to: snap(v, 100.0, 4.0) }));
+    let send = to_player.clone();
+    p.on_set_booster(move |v| send(Command::Booster { to: snap(v, 100.0, 6.0) }));
     let send = to_player.clone();
     p.on_set_speed(move |x| send(Command::Speed { to: f64::from(x) }));
     let send = to_player.clone();

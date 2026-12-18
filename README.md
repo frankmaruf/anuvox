@@ -30,7 +30,9 @@ Addresses work like files: paste one (Ctrl+V) to play it, choose its quality und
 
 The original file is only ever read. `--from ja` overrides the detected language. Each language keeps its own dub; `play --to hi` or `--to original` chooses one, and the choice is remembered for that film.
 
-Anuvox remembers for every film: position, audio and subtitle track, delays and the chosen dub, also after a crash and when the file was renamed. It remembers for every sound output: volume and delay.
+Anuvox remembers for every film: position, audio and subtitle track, delays and the chosen dub, also after a crash and when the file was renamed. It remembers for every sound output: volume, delay, the sound booster and clear speech.
+
+Under Sound: **Clear speech** lifts voices over music and effects and calms the bass, for quiet dialogue; the **Sound booster** makes a quiet film louder than full volume, from 100 % up to 400 % (+18 dB), held under full scale so that it does not crackle. The dub grows with it.
 
 ## Keys
 

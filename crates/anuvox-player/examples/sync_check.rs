@@ -38,6 +38,14 @@ fn main() -> anyhow::Result<()> {
     mpv.extend_from_slice(&args[3..]);
     let settings = Settings { player: PlayerConfig::default(), dub: DubConfig::default(), show_notices: false, silent: false, ytdlp: Default::default() };
     let mut player = Controller::new(Box::new(MpvProcess::start(&mpv)?), Library::open(&database)?, cache, settings, Box::new(|| None))?;
+    // SYNC_SOUND="clear 250": with clear speech and the booster, whose filters hold the sound back.
+    let sound = std::env::var("SYNC_SOUND").unwrap_or_default();
+    if sound.split_whitespace().any(|w| w == "clear") {
+        player.apply(Command::ToggleClearSpeech);
+    }
+    if let Some(to) = sound.split_whitespace().find_map(|w| w.parse::<f64>().ok()) {
+        player.apply(Command::Booster { to });
+    }
     player.apply(Command::Open { items: vec![film.clone()], add: false });
     let (_keep_open, commands) = std::sync::mpsc::channel();
     player.run(&commands, false, |_| {})

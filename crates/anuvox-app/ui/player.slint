@@ -57,6 +57,9 @@ export global Player {
     in property <string> voice;
     in property <float> volume;
     in property <bool> muted;
+    // Percent from 100 to 400: louder than full volume.
+    in property <float> booster: 100;
+    in property <bool> clear-speech;
     in property <float> speed: 1;
     in property <string> speed-text: "1.0x";
     in property <[Choice]> sounds;
@@ -83,6 +86,7 @@ export global Player {
     callback seek(float, bool);
     callback time-at(float) -> string;
     callback set-volume(float);
+    callback set-booster(float);
     callback set-speed(float);
     callback set-under-dub(float);
     callback choose-sound(int);

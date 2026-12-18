@@ -36,6 +36,11 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE dub ADD COLUMN used INTEGER;",
     // The quality chosen for a film from the internet.
     "ALTER TABLE item ADD COLUMN quality TEXT;",
+    // The sound booster and clear speech of each output. A volume above 100 % was mpv's own
+    // boost, which clipped; it becomes as loud a booster (see Output::booster).
+    "ALTER TABLE output ADD COLUMN booster REAL NOT NULL DEFAULT 100;
+     ALTER TABLE output ADD COLUMN clear_speech INTEGER NOT NULL DEFAULT 0;
+     UPDATE output SET booster = MIN(400, 100 * (volume / 100) * (volume / 100)), volume = 100 WHERE volume > 100;",
 ];
 
 pub struct Cache {
