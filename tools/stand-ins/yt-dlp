@@ -3,11 +3,12 @@
 #   .../unsupported, .../unavailable, .../drm   fail as yt-dlp does (texts of yt-dlp 2026.12.06)
 #   ...?f=FILE&d=SECONDS&lang=LANG&subs=LANG    a film whose sound and picture are FILE
 #   ...&refuse=ID   the site refuses its format ID, the first one chosen, and gives the others
-url=""; out=""; json=""; skip=""; format=""; print=""
+url=""; out=""; json=""; skip=""; format=""; print=""; again=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -J|-j|--dump-json|--dump-single-json) json=1 ;;
     --skip-download) skip=1 ;;
+    --no-continue) again=1 ;;
     -o|--output) out=$2; shift ;;
     -f|--format) format=$2; shift ;;
     -O|--print) print=$2; shift ;;
@@ -48,7 +49,13 @@ if [ "$id" != good ]; then
   [ -n "$out" ] && echo "a beginning" > "$out.part"
   echo "ERROR: unable to download video data: HTTP Error 403: Forbidden" >&2; exit 1
 fi
+# As yt-dlp, it goes on from what a stopped fetch left, unless told --no-continue.
+[ -n "$again" ] && rm -f "$out.part"
 case "$file" in
   http*) [ -n "$out" ] && curl -fsS -o "$out.part" "$file" && mv "$out.part" "$out" ;;
-  *) [ -n "$out" ] && cp "$file" "$out.part" && mv "$out.part" "$out" ;;
+  *) if [ -n "$out" ] && [ -f "$out.part" ]; then
+       tail -c +$(( $(wc -c < "$out.part") + 1 )) "$file" >> "$out.part" && mv "$out.part" "$out"
+     elif [ -n "$out" ]; then
+       cp "$file" "$out.part" && mv "$out.part" "$out"
+     fi ;;
 esac

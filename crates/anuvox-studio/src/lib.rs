@@ -186,7 +186,7 @@ async fn make(dirs: &Dirs, wish: &Wish, want: watch::Receiver<Want>, tell: &Send
     let cache = Cache::open(&dirs.data.join("anuvox.db"), &dirs.data.join("clips"))?;
     let address = film.to_string_lossy().into_owned();
     // A film from the internet: its sound is fetched while the work goes on, and read from the
-    // site until it is there. Ending the work ends the fetch; the next one goes on from there.
+    // site until it is there. Ending the work ends the fetch; the next one begins it again.
     let (media, _fetching) = if online::is_link(&address) {
         from_the_internet(dirs, &config, &cache, &address, target.code).await?
     } else {

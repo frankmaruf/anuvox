@@ -389,11 +389,12 @@ impl Ytdlp {
 
     /// The command that fetches the sound of a link into `to`, leaving out formats the site
     /// refused. yt-dlp writes `to.part` and renames it when it is complete, so a file that is
-    /// there is whole; a stopped fetch goes on from where it was. It prints the id of the format
+    /// there is whole. A stopped fetch begins again: what it left may be of another format than
+    /// the one chosen now, and going on from it would join two. It prints the id of the format
     /// before fetching it, so that a refused one is known (see `refused`).
     pub fn fetch_sound(&self, url: &str, to: &Path, refused: &[String]) -> Command {
         let mut c = self.command();
-        c.args(["-q", "--print", "before_dl:%(format_id)s", "--no-simulate", "-f", &without(SOUND, refused), "-o"]).arg(to).args(["--", url]);
+        c.args(["-q", "--no-continue", "--print", "before_dl:%(format_id)s", "--no-simulate", "-f", &without(SOUND, refused), "-o"]).arg(to).args(["--", url]);
         c
     }
 
@@ -484,6 +485,20 @@ mod tests {
         let mut there: Vec<String> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         there.sort();
         assert_eq!(there, ["b.webm.part"]);
+    }
+
+    #[test]
+    fn a_stopped_fetch_is_not_joined_to_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path().join("film.bin");
+        std::fs::write(&film, vec![7u8; 5000]).unwrap();
+        let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/stand-ins/yt-dlp");
+        let y = Ytdlp { program, options: vec![] };
+        let to = dir.path().join("sound.webm");
+        // What a stopped fetch of another format left.
+        std::fs::write(dir.path().join("sound.webm.part"), vec![1u8; 1200]).unwrap();
+        y.fetch_sound_now(&format!("https://stand.in/watch?v=p&f={}", film.display()), &to).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), std::fs::read(&film).unwrap());
     }
 
     #[test]

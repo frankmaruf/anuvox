@@ -39,6 +39,7 @@ impl Check {
             let frames = || shared.lock().unwrap_or_else(|e| e.into_inner());
             let (mut s, mut start, mut sought, mut arrived) = (State::default(), None::<Instant>, None::<Instant>, None);
             let (mut seen, mut lost) = (0, [0i64; 3]); // at the start, around the seek, the rest
+            let (mut heard, mut then) = (0.0, 0.0); // seconds the dub was speaking
             loop {
                 match received.recv_timeout(Duration::from_millis(20)) {
                     Ok(new) => s = new,
@@ -50,6 +51,10 @@ impl Check {
                     frames().recording = true;
                 }
                 let Some(t) = start.map(|s| s.elapsed().as_secs_f64()) else { continue };
+                if s.speaking {
+                    heard += t - then;
+                }
+                then = t;
                 // mpv counts from zero again after a seek.
                 if s.picture.lost != seen {
                     let new = if s.picture.lost > seen { s.picture.lost - seen } else { s.picture.lost };
@@ -84,6 +89,7 @@ impl Check {
                 "first_picture_at_ms": f.first_picture_ms.map(|t| t as u64), "lost_start": lost[0], "lost_seek": lost[1], "lost_steady": lost[2],
                 "seek_ms": arrived, "window_frames": f.ms.len(), "pictures": f.pictures, "frame_ms_median": at(0.5), "frame_ms_p95": at(0.95), "frame_ms_max": at(1.0),
                 "decoder": s.hardware_decoder, "codec": s.picture.codec, "size": format!("{}x{}", s.picture.width, s.picture.height),
+                "dub_heard_s": (heard * 10.0_f64).round() / 10.0, "sound": format!("{:?}", s.sound),
             });
             if let Err(e) = std::fs::write(&file, format!("{report}\n")) {
                 tracing::error!("{}: {e}", file.display());
