@@ -62,9 +62,21 @@ pub struct ClaudeAssistant {
 }
 
 struct Running {
-    _child: Child,
+    child: Child,
     stdin: ChildStdin,
     out: Lines<BufReader<ChildStdout>>,
+}
+
+impl Drop for Running {
+    /// Ends Claude Code with everything it started, such as a command that still runs: they
+    /// share a process group of their own.
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if let Some(pid) = self.child.id().and_then(|p| i32::try_from(p).ok()) {
+            // SAFETY: a signal to the process group this child leads, which holds nothing else.
+            unsafe { libc::kill(-pid, libc::SIGKILL) };
+        }
+    }
 }
 
 /// A new session id: a version 4 UUID from the time, the process and a count.
@@ -169,9 +181,10 @@ impl ClaudeAssistant {
 
     fn start(&self, session: &str, resume: bool) -> Result<Running> {
         std::fs::create_dir_all(&self.work)?;
-        let mut child = self
-            .claude
-            .command()
+        let mut command = self.claude.command();
+        #[cfg(unix)]
+        command.process_group(0);
+        let mut child = command
             .current_dir(&self.work)
             .args(self.flags())
             .args([if resume { "--resume" } else { "--session-id" }, session])
@@ -181,7 +194,7 @@ impl ClaudeAssistant {
             .spawn()
             .with_context(|| format!("cannot start Claude Code at {}", self.claude.binary.display()))?;
         let (stdin, stdout) = (child.stdin.take().context("stdin")?, child.stdout.take().context("stdout")?);
-        Ok(Running { _child: child, stdin, out: BufReader::new(stdout).lines() })
+        Ok(Running { child, stdin, out: BufReader::new(stdout).lines() })
     }
 
     async fn send(r: &mut Running, line: Value) -> Result<()> {

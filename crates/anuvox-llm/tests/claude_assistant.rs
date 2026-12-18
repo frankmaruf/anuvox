@@ -179,6 +179,10 @@ async fn an_error_is_told_and_a_stop_leaves_the_session_usable() {
     ask(&mut c, "Long one");
     let stopped = tokio::time::timeout(std::time::Duration::from_millis(500), answer(&mut b, &mut c, Decision::Deny)).await;
     assert!(stopped.is_err(), "still answering");
+    // What it had started ends with it.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let left = std::process::Command::new("pgrep").args(["-fx", "sleep 5.123"]).output().unwrap();
+    assert!(left.stdout.is_empty(), "a command outlived the stop: {}", String::from_utf8_lossy(&left.stdout));
     c.said.pop();
     p.behave("one", "");
     ask(&mut c, "Short one");

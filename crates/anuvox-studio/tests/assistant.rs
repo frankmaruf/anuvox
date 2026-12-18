@@ -62,6 +62,11 @@ base_url = "{anthropic}"
 name = "No key yet"
 kind = "openai"
 base_url = "{openai}"
+
+[[providers]]
+name = "Plain"
+kind = "openai"
+base_url = "http://example.org/v1"
 "#,
             one = root.join("one").display(),
             two = root.join("two").display(),
@@ -206,10 +211,14 @@ fn failures_say_why_and_offer_the_others_and_a_stop_stops() {
     match end(&a, Decision::Deny).0 {
         News::Failed { why, others, question, .. } => {
             assert!(why.contains("has no key yet") && question == "Hi", "{why}");
-            assert_eq!(others, ["Claude Code", "Stand-in", "Stand-in Claude"]);
+            assert_eq!(others, ["Claude Code", "Stand-in", "Stand-in Claude", "Plain"]);
         }
         other => panic!("{other:?}"),
     }
+    // A key never goes out unencrypted.
+    p.choose("Plain", "m", "");
+    question(&a, "Hi");
+    assert!(matches!(end(&a, Decision::Deny).0, News::Failed { why, .. } if why.contains("without encryption")));
     p.choose("Stand-in", "", "");
     question(&a, "Hi");
     assert!(matches!(end(&a, Decision::Deny).0, News::Failed { why, .. } if why.contains("choose a model")));

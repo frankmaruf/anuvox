@@ -218,9 +218,27 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         })),
         // A service chosen: its key is asked for, and shown only by its end.
         ("settings-assistant-key", 1200, Box::new(|app| app.global::<Settings>().invoke_pick("assistant_with".into(), 1)), Box::new(|app| {
+            // The panel follows the settings at once: it says where questions go.
+            let chat = app.global::<Chat>();
             file().contains("backend = \"Stand-in\"") && app.global::<Settings>().get_rows().iter().any(|r| r.id == "assistant_key" && r.kind == "secret" && r.text == "••••cdef")
+                && chat.get_backend() == 1 && chat.get_about().contains("Stand-in")
         })),
-        ("settings-assistant-back", 700, Box::new(|app| app.global::<Settings>().invoke_pick("assistant_with".into(), 0)), Box::new(|_| !file().contains("backend ="))),
+        // A key entered in the window goes to the keyring, never into the file; the service gets it.
+        ("settings-assistant-key-entered", 1500, Box::new(|app| app.global::<Settings>().invoke_secret("assistant_key".into(), "sk-tour-sentinel-4f2a".into())), Box::new(|app| {
+            !file().contains("sk-tour-sentinel") && app.global::<Settings>().get_rows().iter().any(|r| r.id == "assistant_key" && r.text == "••••4f2a")
+        })),
+        ("settings-assistant-key-wrong", 5000, Box::new(|app| {
+            let chat = app.global::<Chat>();
+            chat.invoke_choose_model("stand-in-large".into());
+            chat.invoke_send("Hello?".into());
+        }), Box::new(|app| app.global::<Chat>().get_turns().iter().any(|t| t.who == "failed" && t.text.contains("did not accept the key") && !t.text.contains("sentinel")))),
+        ("settings-assistant-key-right", 1500, Box::new(|app| app.global::<Settings>().invoke_secret("assistant_key".into(), anuvox_llm::stand_in::KEY.into())), Box::new(|app| {
+            app.global::<Settings>().get_rows().iter().any(|r| r.id == "assistant_key" && r.text == "••••cdef")
+        })),
+        ("settings-assistant-back", 700, Box::new(|app| {
+            app.global::<Chat>().set_draft("".into());
+            app.global::<Settings>().invoke_pick("assistant_with".into(), 0);
+        }), Box::new(|app| !file().contains("backend =") && app.global::<Chat>().get_backend() == 0)),
         ("settings-key-removed", 600, Box::new(|app| { click(app, 100.0, 385.0); click(app, 1119.0, 118.0) }), Box::new(|_| file().contains("p = \"none\""))),
         ("settings-shortcuts", 600, Box::new(|app| {
             app.global::<Settings>().set_waiting("key:9".into());
@@ -332,9 +350,13 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
                 key(app, k);
             }
             key(app, &SharedString::from(Key::UpArrow));
+            // Pasting a film's path is text here, not a film to open.
+            app.window().dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
+            key(app, "v");
+            app.window().dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
         }), Box::new(move |app| {
             let s = state();
-            app.global::<Chat>().get_draft() == "qmf " && !s.muted && s.status == Status::Playing && !s.fullscreen
+            app.global::<Chat>().get_draft().starts_with("qmf ") && !s.muted && s.status == Status::Playing && !s.fullscreen && s.title == "film10"
         })),
         ("assistant-answer", 5000, Box::new(|app| {
             app.global::<Chat>().set_draft("".into());

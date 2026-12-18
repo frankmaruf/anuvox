@@ -205,6 +205,8 @@ impl Page {
     }
 
     fn show(&self, section: usize) {
+        // The panel may have changed the file meanwhile.
+        self.take_in(Config::load(&self.dirs));
         *self.section.borrow_mut() = section;
         self.sure.borrow_mut().clear();
         let Some(app) = self.app.upgrade() else { return };
@@ -553,6 +555,9 @@ impl Page {
                 prefer(&c.player.dub_language);
                 self.config.replace(c);
                 self.know_speakers();
+                if let Some(app) = self.app.upgrade() {
+                    crate::chat::settings_changed(&app);
+                }
             }
             Err(e) => self.say(&format!("{e:#}")),
         }

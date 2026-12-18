@@ -157,11 +157,26 @@ fn make(config: &Config, secrets: &dyn Secrets, m: &Made, work: PathBuf) -> Resu
     if m.model.is_empty() {
         bail!("choose a model for {}", p.name);
     }
+    if p.key {
+        unencrypted(&p)?;
+    }
     let key = if p.key { Some(secrets.get(&provider_key(&p.name))?.with_context(|| format!("{} has no key yet: enter it in the settings", p.name))?) } else { None };
     Ok(match p.kind {
         ProviderKind::Openai => Box::new(OpenAi::new(p, key, m.model.clone())),
         ProviderKind::Anthropic => Box::new(AnthropicApi::new(p, key, m.model.clone(), m.effort.clone())?),
     })
+}
+
+/// A key is never sent unencrypted off this computer: only `https://`, or `http://` to this
+/// computer itself.
+fn unencrypted(p: &anuvox_core::config::Provider) -> Result<()> {
+    let Some(rest) = p.base_url.strip_prefix("http://") else { return Ok(()) };
+    let host = rest.split(['/', '?']).next().unwrap_or_default();
+    let host = host.rsplit_once(':').filter(|(h, port)| !h.is_empty() && port.chars().all(|c| c.is_ascii_digit())).map_or(host, |(h, _)| h);
+    if matches!(host, "localhost" | "127.0.0.1" | "[::1]") || host.starts_with("127.") {
+        return Ok(());
+    }
+    bail!("{} would get the key without encryption ({}): its address must begin with https://", p.name, p.base_url)
 }
 
 /// What the settings, and trust given for now, make for the next question.
@@ -327,6 +342,9 @@ pub async fn models(config: &Config, secrets: &dyn Secrets, backend: &str) -> Re
         return Ok(vec![]);
     }
     let p = config.providers.iter().find(|p| p.name == backend).ok_or_else(|| anyhow!("there is no provider '{backend}'"))?.clone();
+    if p.key {
+        unencrypted(&p)?;
+    }
     let key = if p.key { secrets.get(&provider_key(&p.name))? } else { None };
     match p.kind {
         ProviderKind::Openai => OpenAi::new(p, key, String::new()).models().await,

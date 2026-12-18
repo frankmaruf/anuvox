@@ -40,7 +40,11 @@ fn a_key_is_seen_only_by_its_service() {
     let sentinel = "sk-sentinel-5f1c9e3a7b2d";
     std::fs::create_dir_all(&dirs.config).unwrap();
     for (kind, url) in [("openai", server.openai()), ("anthropic", server.anthropic())] {
-        std::fs::write(dirs.config.join("config.toml"), format!("schema = 1\n[assistant]\nbackend = \"S\"\nmodel = \"stand-in-large\"\n[[providers]]\nname = \"S\"\nkind = \"{kind}\"\nbase_url = \"{url}\"\n")).unwrap();
+        std::fs::write(
+            dirs.config.join("config.toml"),
+            format!("schema = 1\n[assistant]\nbackend = \"S\"\nmodel = \"stand-in-large\"\n[[providers]]\nname = \"S\"\nkind = \"{kind}\"\nbase_url = \"{url}\"\n"),
+        )
+        .unwrap();
         let secrets = Memory::default();
         secrets.set(&provider_key("S"), sentinel).unwrap();
         let a = Assistant::start(&dirs, Arc::new(secrets)).unwrap();

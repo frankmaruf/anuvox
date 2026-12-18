@@ -246,7 +246,8 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
     add(section, "remember", "Remember what you played", "Places, chosen tracks and the films on the start screen. Kept only on this computer".into(), Kind::Switch(p.remember));
     add(section, "forget", "Forget everything played", "Places, chosen tracks, the queue and the pictures on the start screen. Dubs stay".into(), Kind::Button("Forget".into()));
     let cloud = "Films, sound and pictures never do. Only when a film is dubbed, the spoken words go to Claude as text, to be translated. \
-        A question to the assistant goes to the backend chosen for it, with the film's title, the place it is at and the words said in it so far. \
+        A question to the assistant goes to the backend chosen for it, with the film's title, the place it is at and the words said in it so far; \
+        Claude Code also keeps a copy of each conversation in the profile's folder, which forgetting it here does not remove. \
         Films from the internet are fetched from their site by yt-dlp, and with \"Keep yt-dlp current\" yt-dlp itself from its makers";
     add(section, "leaves", "What leaves this computer", cloud.into(), Kind::Fact);
 

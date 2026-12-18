@@ -68,7 +68,7 @@ export component App inherits Window {
     property <int> rows: Player.queue.length;
     changed rows => { Hint.text = ""; }
     // The question box had the keys; when its panel goes, by whichever way, the film has them again.
-    changed side => { Hint.text = ""; if (root.side != "assistant") { keys.focus(); } }
+    changed side => { Hint.text = ""; Chat.shown(root.side == "assistant"); if (root.side != "assistant") { keys.focus(); } }
     // The assistant wants a yes or a no: it is shown, also when its panel was closed.
     property <int> attention: Chat.attention;
     changed attention => { if (Player.open) { root.side = "assistant"; } }

@@ -431,6 +431,7 @@ dependencies = [
  "async-trait",
  "blake3",
  "futures-util",
+ "libc",
  "reqwest",
  "serde",
  "serde_json",

@@ -25,6 +25,10 @@ struct Talk {
     /// Trusted, for this run only, after a second click.
     trusted: bool,
     sure: bool,
+    /// The panel is seen.
+    seen: bool,
+    /// The film whose earlier conversation was asked for.
+    loaded: String,
     timer: Timer,
 }
 
@@ -83,12 +87,15 @@ fn show_choices(app: &App, dirs: &Dirs, trusted: bool) {
         0
     });
     let to = if claude { "Claude Code, with your Claude login".to_string() } else { a.backend.clone() };
+    let tools = match (claude, a.guard_transcript) {
+        (false, _) => " It can only read the transcript.",
+        (true, true) => " Writing files, running commands and the internet always ask you first. Claude Code keeps its own copy of the conversation in the profile's folder.",
+        (true, false) => {
+            " Words from the film no longer keep it from acting: Trusted acts without asking. Claude Code keeps its own copy of the conversation in the profile's folder."
+        }
+    };
     g.set_about(
-        format!(
-            "Questions go to {to}, with the film's title, the place it is at and the words said in it so far. Words from the film are only data for it; \
-             writing files, running commands and the internet always ask you first."
-        )
-        .into(),
+        format!("Questions go to {to}, with the film's title, the place it is at and the words said in it so far. Words from the film are only data for it.{tools}").into(),
     );
 }
 
@@ -119,7 +126,19 @@ fn assistant(t: &mut Talk) -> &Assistant {
 
 pub fn start(app: &App, dirs: &Dirs, secrets: Arc<dyn Secrets>) {
     TALK.with_borrow_mut(|t| {
-        *t = Some(Talk { dirs: dirs.clone(), secrets, assistant: None, key: String::new(), turns: vec![], answering: false, trusted: false, sure: false, timer: Timer::default() });
+        *t = Some(Talk {
+            dirs: dirs.clone(),
+            secrets,
+            assistant: None,
+            key: String::new(),
+            turns: vec![],
+            answering: false,
+            trusted: false,
+            sure: false,
+            seen: false,
+            loaded: String::new(),
+            timer: Timer::default(),
+        });
     });
     show_choices(app, dirs, false);
     let g = app.global::<Chat>();
@@ -140,6 +159,7 @@ pub fn start(app: &App, dirs: &Dirs, secrets: Arc<dyn Secrets>) {
         });
         app.global::<Chat>().set_draft("".into());
         show(&app);
+        awake(&app);
     });
     g.on_stop(|| {
         with(|t| assistant(t).ask(Ask::Stop));
@@ -187,7 +207,12 @@ pub fn start(app: &App, dirs: &Dirs, secrets: Arc<dyn Secrets>) {
             if i == 2 && !t.sure && !t.trusted {
                 // Trust is given deliberately: a second click.
                 t.sure = true;
-                t.turns.push(turn("note", "Trusted lets Claude Code write in the allowed folders and run commands in a sandbox that reads only them, for this run of Anuvox. Choose it again to trust it.", ""));
+                t.turns.push(turn(
+                    "note",
+                    "Trusted, for this run of Anuvox: Claude Code runs commands in a sandbox that reads only the allowed folders. While words from the film are in the conversation, \
+                     writing, commands and the internet still ask you first, unless that is switched off in the settings. Choose it again to trust it.",
+                    "",
+                ));
                 return t.trusted;
             }
             t.sure = false;
@@ -222,8 +247,34 @@ pub fn start(app: &App, dirs: &Dirs, secrets: Arc<dyn Secrets>) {
         });
         weak.upgrade().iter().for_each(show);
     });
+    let (weak, d) = (app.as_weak(), dirs.clone());
+    g.on_shown(move |seen| {
+        let Some(app) = weak.upgrade() else { return };
+        with(|t| t.seen = seen);
+        if seen {
+            show_choices(&app, &d, with(|t| t.trusted).unwrap_or_default());
+        }
+        awake(&app);
+    });
+}
+
+/// Follows the assistant while its panel is seen or it answers; otherwise costs nothing.
+fn awake(app: &App) {
     let weak = app.as_weak();
-    with(|t| t.timer.start(TimerMode::Repeated, Duration::from_millis(80), move || weak.upgrade().iter().for_each(follow)));
+    with(|t| {
+        let wanted = t.seen || t.answering;
+        if wanted && !t.timer.running() {
+            t.timer.start(TimerMode::Repeated, Duration::from_millis(80), move || weak.upgrade().iter().for_each(follow));
+        } else if !wanted {
+            t.timer.stop();
+        }
+    });
+}
+
+/// The settings changed elsewhere: the panel shows them as they are now.
+pub fn settings_changed(app: &App) {
+    let Some((dirs, trusted)) = with(|t| (t.dirs.clone(), t.trusted)) else { return };
+    show_choices(app, &dirs, trusted);
 }
 
 /// The models a provider offers, fetched beside the window (FR-AI-005).
@@ -252,14 +303,19 @@ fn follow(app: &App) {
     let changed = with(|t| {
         let mut changed = false;
         if t.key != s.key {
+            // An answer about the film that went is not waited for: a wish of it could not be seen.
+            if t.answering {
+                assistant(t).ask(Ask::Stop);
+            }
             t.key.clone_from(&s.key);
             t.turns.clear();
             t.answering = false;
-            if !t.key.is_empty() {
-                let key = t.key.clone();
-                assistant(t).ask(Ask::History { key });
-            }
             changed = true;
+        }
+        if t.seen && !t.key.is_empty() && t.loaded != t.key {
+            t.loaded.clone_from(&t.key);
+            let key = t.key.clone();
+            assistant(t).ask(Ask::History { key });
         }
         let mut news = vec![];
         if let Some(a) = &t.assistant {
@@ -277,6 +333,7 @@ fn follow(app: &App) {
     if changed {
         show(app);
     }
+    awake(app);
 }
 
 fn take(t: &mut Talk, n: News, app: &App) {

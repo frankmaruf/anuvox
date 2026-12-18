@@ -34,6 +34,9 @@ export global Chat {
     callback choose-level(int);
     callback try-with(string);
     callback forget();
+    // The panel came or went: the choices are read again, and the assistant is followed only
+    // while it is seen or answers.
+    callback shown(bool);
 }
 
 component Pills inherits Flickable {

@@ -5,7 +5,7 @@
 
 use crate::chat::{Answer, Backend, Decision, End, Event, Film, SYSTEM, TRANSCRIPT_TOOL, TRANSCRIPT_TOOL_ABOUT, transcript_tool_schema};
 use anthropic::{
-    Client,
+    ApiErrorKind, CallError, Client, StreamError,
     types::messages::{ContentBlock, EffortLevel, MessageCreateParams, MessageParam, OutputConfig, StopDetails, StopReason, Tool, ToolInputSchema},
     types::models::{ModelInfo, ModelListParams, ModelRetrieveParams},
 };
@@ -30,22 +30,37 @@ pub struct AnthropicApi {
     info: Option<Option<ModelInfo>>,
 }
 
-/// An SDK error in plain words, without the key.
-fn plain(name: &str, e: impl std::fmt::Display) -> anyhow::Error {
-    let said = e.to_string();
-    let lower = said.to_lowercase();
-    let why = if lower.contains("401") || lower.contains("authentication") || lower.contains("x-api-key") {
-        format!("{name} did not accept the key")
-    } else if lower.contains("429") || lower.contains("rate") || lower.contains("credit") {
-        format!("{name} asks to wait, or the account has no credit left")
-    } else if lower.contains("404") || lower.contains("not_found") {
-        format!("{name} does not know this model or address")
-    } else if lower.contains("connect") || lower.contains("dns") || lower.contains("timed out") {
-        format!("cannot reach {name}")
-    } else {
-        format!("{name} could not answer")
+/// What a kind of API error means, in plain words.
+fn meaning(name: &str, kind: ApiErrorKind) -> String {
+    match kind {
+        ApiErrorKind::Authentication | ApiErrorKind::PermissionDenied => format!("{name} did not accept the key"),
+        ApiErrorKind::RateLimit | ApiErrorKind::PaymentRequired => format!("{name} asks to wait, or the account has no credit left"),
+        ApiErrorKind::NotFound => format!("{name} does not know this model or address"),
+        ApiErrorKind::InternalServerError | ApiErrorKind::ServiceUnavailable => format!("{name} has a problem at the moment"),
+        _ => format!("{name} could not answer"),
+    }
+}
+
+/// A failed call in plain words, by the SDK's kind of error, never by its wording. The SDK's
+/// own sentence follows; it never holds the key.
+fn call_failed(name: &str, e: &CallError) -> anyhow::Error {
+    let why = match e {
+        CallError::Api(a) => meaning(name, a.kind()),
+        CallError::Timeout(_) => format!("{name} did not answer in time"),
+        CallError::Connection(_) => format!("cannot reach {name}"),
+        _ => format!("{name} could not answer"),
     };
-    anyhow!("{why} ({said})")
+    anyhow!("{why} ({e})")
+}
+
+fn stream_failed(name: &str, e: &StreamError) -> anyhow::Error {
+    let why = match e {
+        StreamError::Event(ev) => meaning(name, ev.kind()),
+        StreamError::Timeout(_) => format!("{name} did not answer in time"),
+        StreamError::Connection(_) => format!("cannot reach {name}"),
+        _ => format!("{name} could not answer"),
+    };
+    anyhow!("{why} ({e})")
 }
 
 fn effort(level: &str) -> Option<EffortLevel> {
@@ -72,9 +87,9 @@ impl AnthropicApi {
 
     /// Every page of the list.
     async fn list(&self) -> Result<Vec<ModelInfo>> {
-        let first = self.client.models().list(ModelListParams::default()).await.map_err(|e| plain(&self.provider.name, e))?;
+        let first = self.client.models().list(ModelListParams::default()).await.map_err(|e| call_failed(&self.provider.name, &e))?;
         let (mut all, mut pager) = (vec![], first.into_auto_pager());
-        while let Some(m) = pager.try_next().await.map_err(|e| plain(&self.provider.name, e))? {
+        while let Some(m) = pager.try_next().await.map_err(|e| call_failed(&self.provider.name, &e))? {
             all.push(m);
         }
         Ok(all)
@@ -124,14 +139,14 @@ impl Backend for AnthropicApi {
         }
         let mut text = String::new();
         for _ in 0..TOOL_ROUNDS {
-            let mut stream = self.client.messages().create_stream(&params).accumulate().await.map_err(|e| plain(&self.provider.name, e))?;
-            while let Some(event) = stream.try_next().await.map_err(|e| plain(&self.provider.name, e))? {
+            let mut stream = self.client.messages().create_stream(&params).accumulate().await.map_err(|e| call_failed(&self.provider.name, &e))?;
+            while let Some(event) = stream.try_next().await.map_err(|e| stream_failed(&self.provider.name, &e))? {
                 if let Some(t) = event.text_delta() {
                     text += t;
                     events.send(Event::Text(t.into())).ok();
                 }
             }
-            let mut reply = stream.final_message().await.map_err(|e| plain(&self.provider.name, e))?;
+            let mut reply = stream.final_message().await.map_err(|e| stream_failed(&self.provider.name, &e))?;
             match reply.stop_reason {
                 Some(StopReason::ToolUse) => {
                     let results: Vec<_> = reply

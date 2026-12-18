@@ -115,12 +115,23 @@ impl Backend for OpenAi {
         }
         messages.push(json!({"role": "user", "content": format!("{}\n{question}", film.context())}));
         let tools = json!([{"type": "function", "function": {"name": TRANSCRIPT_TOOL, "description": TRANSCRIPT_TOOL_ABOUT, "parameters": transcript_tool_schema()}}]);
+        let mut with_tools = true;
         for _ in 0..TOOL_ROUNDS {
-            let body = json!({"model": self.model, "messages": messages, "stream": true, "tools": tools});
+            let mut body = json!({"model": self.model, "messages": messages, "stream": true});
+            if with_tools {
+                body["tools"] = tools.clone();
+            }
             let r = self.request(self.http.post(self.url("/chat/completions"))).json(&body).send().await.map_err(|e| anyhow!("cannot reach {} ({e})", self.provider.name))?;
             let status = r.status().as_u16();
             if status >= 300 {
-                return Err(failure(&self.provider.name, status, &r.text().await.unwrap_or_default()));
+                let said = r.text().await.unwrap_or_default();
+                // Some local models cannot use tools at all: they answer without the transcript tool.
+                if status == 400 && with_tools && said.to_lowercase().contains("tool") {
+                    with_tools = false;
+                    messages[0]["content"] = json!(format!("{SYSTEM} You cannot read the transcript in this conversation; say so when it is needed."));
+                    continue;
+                }
+                return Err(failure(&self.provider.name, status, &said));
             }
             let (mut text, mut calls, mut finish) = (String::new(), BTreeMap::<u64, Call>::new(), String::new());
             events(r, |_, data| {
