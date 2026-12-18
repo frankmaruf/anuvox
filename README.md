@@ -2,7 +2,7 @@
 
 Listen to a video in your own language: Anuvox recognizes the speech of a film, translates it and speaks it in Bengali, Hindi or English, in time with the picture.
 
-Status: the window plays films, dubs them while they are watched, and shows what is said. The same works from the command line. New and little used so far. What it should become is in [anuvox-requirements.md](anuvox-requirements.md), the measurements behind the design are in [M0-results.md](M0-results.md), [M1-results.md](M1-results.md), [M2-progress.md](M2-progress.md), [M3-progress.md](M3-progress.md) and [M4-progress.md](M4-progress.md).
+Status: the window plays films, dubs them while they are watched, and shows what is said. The same works from the command line. New and little used so far. What it should become is in [anuvox-requirements.md](anuvox-requirements.md), the measurements behind the design are in [M0-results.md](M0-results.md), [M1-results.md](M1-results.md), [M2-progress.md](M2-progress.md), [M3-progress.md](M3-progress.md), [M4-progress.md](M4-progress.md) and [M5-progress.md](M5-progress.md).
 
 ## Use
 
@@ -26,7 +26,9 @@ In the window, the button with the wave dubs the film while you watch. The film 
 
 A film with subtitles, inside it or beside it (`film.en.srt`), is dubbed from them when they fit it: faster, nothing is misheard, and English subtitles need no translation for an English dub. Settings, Dubbing turns this off; the dub menu switches for one film.
 
-Addresses work like files: paste one (Ctrl+V) to play it, choose its quality under More, Quality, and dub it with the same button; `anuvox prepare ADDRESS --to bn` prepares one ahead. The site's subtitles are used where they fit. YouTube needs a current yt-dlp: Settings, Advanced, "Keep yt-dlp current" fetches it from its makers and keeps it so. See [M4-progress.md](M4-progress.md).
+Addresses work like files: paste one (Ctrl+V) to play it, choose its quality under More, Quality, and dub it with the same button; `anuvox prepare ADDRESS --to bn` prepares one ahead. The site's subtitles are used where they fit. When a site refuses one format of a video, Anuvox takes another. Settings, Advanced, "Keep yt-dlp current" fetches yt-dlp from its makers and keeps it so. See [M4-progress.md](M4-progress.md).
+
+Ask about the film with Ctrl+K or the speech bubble at the top: Claude Code answers with your Claude login, or a service you add in Settings, Assistant (Anthropic, OpenAI, DeepSeek, Moonshot, OpenRouter, a server on this computer), with its key kept in the system keyring. The conversation goes on when you change the backend. Before Claude Code writes a file, runs a command, goes on the internet or reads outside the folders you allowed, it asks you; words spoken in a film never act by themselves. See [M5-progress.md](M5-progress.md).
 
 The original file is only ever read. `--from ja` overrides the detected language. Each language keeps its own dub; `play --to hi` or `--to original` chooses one, and the choice is remembered for that film.
 
