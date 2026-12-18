@@ -1,8 +1,8 @@
 # Anuvox M4: Films from the internet
 
-**State 2026-12-18, evening: M4 is done.** A pasted address plays, with a choice of quality, and is dubbed as a film on this computer is: from the site's subtitles where they fit, otherwise by listening. Something that cannot be played says why in plain words. The acceptance check passes: three YouTube videos and a TED talk played and dubbed in the window, and unsupported and DRM addresses say why.
+**State 2026-12-18, evening: M4 is done.** A pasted address plays, with a choice of quality, and is dubbed as a film on this computer is: from the site's subtitles where they fit, otherwise by listening. Something that cannot be played says why in plain words. The acceptance check passes: three YouTube videos and a TED talk played and were dubbed, and unsupported and DRM addresses say why.
 
-**A correction.** The note of the afternoon said YouTube refused the yt-dlp on this computer and that a current yt-dlp was needed. That was wrong. YouTube refuses *some formats of some videos* (for example the sound formats 251, 140 and 251-drc of one video, with "403 Forbidden"), changing from one request to the next, and gives the others. yt-dlp goes to its next choice only when a format is missing, never when it is refused, so the fetch failed. Anuvox now tries the next format itself (below).
+**A correction.** The note of the afternoon said YouTube refused the yt-dlp on this computer and that YouTube had to wait for a current yt-dlp. YouTube does not refuse it as a whole: it refuses *some formats of some videos* (for example the sound formats 251, 140 and 251-drc of one video, with "403 Forbidden"), changing from one request to the next, and gives the others. yt-dlp goes to its next choice only when a format is missing, never when one is refused, so the fetch failed. Anuvox now tries the next format itself (below), and YouTube works with the yt-dlp of the system. *Why* YouTube refuses those formats is not known. yt-dlp warns that it lacks YouTube's "challenge solver" and that some formats may be missing; whether the makers' own build, which has it, ends the refusals is untested ("Keep yt-dlp current" is that test).
 
 ## For the owner to try
 
@@ -10,7 +10,7 @@
 2. The dub button works as for a file. A film with subtitles made by people is dubbed from them.
 3. A TED talk: `https://www.ted.com/talks/ken_robinson_do_schools_kill_creativity`. For a Bengali dub, TED's own Bengali subtitles are spoken as written, with no Claude at all.
 4. `anuvox prepare ADDRESS --to bn` prepares a whole film from the internet ahead of watching.
-5. Optional: Settings, Advanced, **"Keep yt-dlp current"**. Anuvox then fetches yt-dlp from its makers' releases (checked against the checksums they publish) and lets it update itself once a day. It is not needed for YouTube today. The yt-dlp from the system warns that it lacks YouTube's "challenge solver" (a separate part, `yt-dlp-ejs`, which the system package does not have and the makers' own builds include), and that some formats may therefore be missing. Whether the makers' build makes YouTube faster here is not measured: I was not allowed to run it here.
+5. Optional: Settings, Advanced, **"Keep yt-dlp current"**. Anuvox then fetches yt-dlp from its makers' releases (checked against the checksums they publish) and lets it update itself once a day. YouTube works without it, through the fallback. The yt-dlp from the system warns that it lacks YouTube's "challenge solver" (a separate part, `yt-dlp-ejs`, which the system package does not have and the makers' own builds include), and that some formats may therefore be missing. Whether the makers' build ends the refused formats or makes YouTube faster here is untested: I was not allowed to run it here.
 
 ## Measured
 
@@ -20,11 +20,11 @@
 | Fetching the sound alone, 21 minutes of YouTube | 3.7 s in the morning; about 5 s in the evening, after one to three refused formats |
 | A stretch cut from the site against the same from the fetched file (YouTube, plain file) | 0 ms apart |
 | The same from a stream in parts (TED, HLS) | 2.4 s apart: such sound is fetched first, never cut from the site |
-| TED talk into Bengali from its own Bengali subtitles: first dubbed line | **22.7 s**, then no stop |
-| The same in the window on the invisible screen | dubbed from TED's Bengali subtitles; 466 pictures, none lost |
+| TED talk into Bengali from its own Bengali subtitles: first dubbed line | **22.7 s** in the afternoon; **26.4 s** in the evening's last build, then no stop |
+| The same in the window on the invisible screen | Without a dub: 881 pictures, none lost. Dubbed, four runs of 30 s: the first two end just as the first dubbed line comes (it comes about 26 s after the dub button); the next two 733 and 870 pictures, none lost, the dub heard for 10.4 and 22.5 s |
 | archive.org, a film of 1947 in Spanish (one file with picture and sound, no sound alone) | 24 to 55 s per minute cut from the AVI; 9.9 s from its MP4, which is now taken first. Slow: such sites suit "Prepare the whole film" |
 | YouTube, first dubbed line into Bengali (stand-in translator, voices and speakers real) | Japanese short film `W1NtnGiXQVo`, three sound formats refused, from its Japanese subtitles: **34.2 s**. Spanish TEDx talk `XUqrvbsTfck`, by listening: **26.8 s**. Japanese TEDx talk `cjtmDEG-B7U`, from its Japanese subtitles: **21.5 s**. Before the evening's changes: 73.7, 39.7 and 66.8 s |
-| The same three in the window on the invisible screen, two runs each | Played and dubbed; second runs 722, 817 and 530 pictures, **none lost**. The first run of each waits for the first dubbed line, as a dub that begins does. Once, mpv itself was refused the sound 251; the player opened the film again without it, and it played |
+| The same three in the window on the invisible screen, last build, three runs of 30 s each | Played; runs two and three 717/716, 786/898 and 896/882 pictures, **none lost**, 4K AV1 for the short film. The dub heard: short film 3.2 s, Japanese talk 11.7 and 12.3 s. The Spanish talk's 30 s stretches hold no speech (its first words come at 35 s), so its dub rests on the studio's measure above. The player was refused the sound 251 by mpv itself four times in these runs, and each time opened the film again without it |
 | Subtitles from YouTube | 8 to 11 s each, now all at once; once "429 Too Many Requests", told and fetched on the next try |
 | Failures, as yt-dlp said them | example.com: "this site is not one that Anuvox can play from"; a Netflix film: "nothing to play was found at this address. Sites that sell films usually protect them (DRM)"; a removed YouTube video: "the video is not there any more" |
 
@@ -37,7 +37,7 @@ The acceptance check of M4 asks for three YouTube videos and one other site, pla
 | FR-SRC-002 addresses | Pasted, dropped, on the command line. One film by any of its addresses: `youtu.be/ID`, `watch?v=ID&t=30`, `shorts/ID` and an address that names a list too are one film, with one dub and one place to go on from |
 | FR-SRC-003 failures | yt-dlp's reason in plain words, with its own sentence after it: unsupported, DRM, login, not in this country, no connection, too many requests, gone. A site that answers later is tried again; the rest is not |
 | FR-SRC-006 yt-dlp current | Built, **off until switched on** (Settings, Advanced). Fetched from the address in the settings, checked against the published checksums, run once before it is used, the one before kept as `yt-dlp.old`; mpv's own way to the internet uses the same yt-dlp. Off because it fetches a program and runs it: the owner decides |
-| Refused formats | The studio and `prepare` fetch the sound again without a format the site refused, up to 6 formats. The player sees mpv's own "Failed to open" for an address among the formats yt-dlp gave, and opens the film again without that format from where it was, up to 5 times. Without this, a refused sound left the picture running silently and the dub waiting |
+| Refused formats | The studio and `prepare` fetch the sound again without a format the site refused, up to 6 formats; a stopped fetch begins again rather than joining what another format left. The player sees mpv's own "Failed to open" for an address among the formats yt-dlp gave, and opens the film again without that format from where it was, up to 5 times per film while Anuvox runs (also across quality changes); after that a refused sound stays silent. Without this, a refused sound left the picture running silently and the dub waiting |
 | FR-PLAY-024 quality | More, Quality: the qualities the site has, from 360p to 2160p and sound only. A change goes on from the same place and is kept for that film; the default is in Settings, Playback |
 | M3 dubbing for addresses | As for files. The sound alone is fetched beside the work and read from the site until it is there, where the site allows reading from the middle exactly |
 | FR-ASR-005 for sites | Subtitles made by people (never those a machine made) in the dub's language, the spoken one and English are fetched beside the sound. Subtitles a site gives for one video share its clock: TED's Bengali ones, too coarse to be checked by themselves, go by the clock of its English ones |
@@ -56,10 +56,12 @@ The acceptance check of M4 asks for three YouTube videos and one other site, pla
 ## Not done yet
 
 - A site that does not name the spoken language (the Spanish TEDx talk): its subtitles in that language are not fetched, and the film is dubbed by listening.
+- The first dubbed line on YouTube can pass the 30 s target: 34.2 s for the short film whose three sound formats were refused, each refusal costing about 3 s.
+- A read from a site gives up after 10 s of silence, also on sites read without a fetch (archive.org), where nothing takes over. Not measured again there.
 - A site that has only whole films (archive.org) dubs slowly while watching.
 - Lists and channels as a queue, SponsorBlock, logins through a browser, keeping a video, the dub as a separate file for a stream: S items, after M6.
 - Windows: yt-dlp comes with the program there (M7).
 
 ## Tests
 
-208 automated tests. `tools/stand-ins/yt-dlp` answers for addresses without asking any site, with picture and sound apart as YouTube gives them, and can refuse a format; the player plays and dubs a film through it, changes quality in place, plays on when a format is refused, and says why an unsupported address fails; the studio dubs one end to end, also with a refused format, and leaves nothing running. A site that never answers gives way to the fetched file within a second. Real sites were asked only by hand, a few times.
+209 automated tests; the 90-step walk through the window passes. `tools/stand-ins/yt-dlp` answers for addresses without asking any site, with picture and sound apart as YouTube gives them, and can refuse a format; the player plays and dubs a film through it, changes quality in place, plays on when a format is refused, and says why an unsupported address fails; the studio dubs one end to end, also with a refused format, and leaves nothing running. A site that never answers gives way to the fetched file within a second, and a stopped fetch is not joined to another format. Real sites were asked only by hand, a few times.
