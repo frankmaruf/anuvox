@@ -133,6 +133,12 @@ impl Transport for MpvInside {
         check(unsafe { sys::mpv_observe_property(self.handle, 1, name.as_ptr(), sys::mpv_format_MPV_FORMAT_NODE) }, property)
     }
 
+    fn listen(&mut self, level: &str) -> Result<()> {
+        let level = CString::new(level)?;
+        // SAFETY: the level is copied by mpv.
+        check(unsafe { sys::mpv_request_log_messages(self.handle, level.as_ptr()) }, "log messages")
+    }
+
     fn next_event(&mut self) -> Option<Event> {
         loop {
             // SAFETY: the event stays valid until the next call; it is copied before that.

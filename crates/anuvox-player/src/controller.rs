@@ -142,6 +142,7 @@ impl Controller {
         for p in OBSERVED {
             mpv.observe(p)?;
         }
+        mpv.listen("warn")?;
         tell_mpv(&mut *mpv, &settings.player, None)?;
         let now = Instant::now();
         let mut c = Controller {
@@ -747,7 +748,8 @@ impl Controller {
     }
 
     fn failed(&mut self, why: &str) -> Result<()> {
-        if self.try_other_formats(false)? {
+        let at = self.item.as_ref().map_or(0.0, |i| i.position);
+        if self.try_other_formats(at, false)? {
             return Ok(());
         }
         let title = self.queue.current().map(|e| e.title.clone()).unwrap_or_default();
@@ -861,7 +863,6 @@ impl Controller {
         self.follow_dub();
         self.follow_making();
         self.follow_site();
-        self.follow_formats();
         let speaking = self.voice.as_ref().is_some_and(|v| v.speaking) && self.state.status == Status::Playing;
         if speaking != self.state.speaking {
             (self.state.speaking, self.changed) = (speaking, true);
@@ -961,6 +962,7 @@ impl Controller {
                 let command = serde_json::from_str(args.get(1).map_or("", String::as_str)).context("a key sends an unknown command")?;
                 self.apply(command);
             }
+            Event::Log(_, text) => self.heard_from_mpv(&text)?,
             Event::Ended { .. } | Event::Message(_) | Event::Closed => {}
         }
         self.changed = true;

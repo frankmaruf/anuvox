@@ -111,6 +111,9 @@ impl Transport for MpvProcess {
     fn observe(&mut self, property: &str) -> Result<()> {
         self.ask(json!(["observe_property", 1, property])).map(drop)
     }
+    fn listen(&mut self, level: &str) -> Result<()> {
+        self.ask(json!(["request_log_messages", level])).map(drop)
+    }
     fn next_event(&mut self) -> Option<Event> {
         match self.events.try_recv() {
             Ok(e) => Some(e),

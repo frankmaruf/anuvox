@@ -18,6 +18,8 @@ pub enum Event {
     },
     /// Sent by a key binding.
     Message(Vec<String>),
+    /// A message mpv logged: the part of mpv it comes from, and its text.
+    Log(String, String),
     Closed,
 }
 
@@ -36,6 +38,8 @@ pub trait Transport: Send {
     fn get(&mut self, property: &str) -> Result<Value>;
     /// Reports the property now and at every change.
     fn observe(&mut self, property: &str) -> Result<()>;
+    /// Sends mpv's messages of this level and the more serious ones as events.
+    fn listen(&mut self, level: &str) -> Result<()>;
     /// The next event, if there is one. Never waits.
     fn next_event(&mut self) -> Option<Event>;
     /// Ends mpv and waits for it.
@@ -74,6 +78,7 @@ pub(crate) fn event(v: &Value) -> Option<Event> {
             };
             Event::Ended { reason, error: v["file_error"].as_str().map(Into::into) }
         }
+        "log-message" => Event::Log(v["prefix"].as_str()?.into(), v["text"].as_str()?.trim_end().into()),
         "client-message" => Event::Message(v["args"].as_array()?.iter().filter_map(|a| a.as_str().map(Into::into)).collect()),
         "shutdown" => Event::Closed,
         _ => return None,
@@ -93,6 +98,10 @@ mod tests {
             Some(Event::Ended { reason: End::Failed, error: Some("no such file".into()) })
         );
         assert_eq!(event(&json!({"event": "end-file", "reason": "redirect"})), Some(Event::Ended { reason: End::Stopped, error: None }));
+        assert_eq!(
+            event(&json!({"event": "log-message", "prefix": "cplayer", "level": "error", "text": "Failed to open https://a.b/c.\n"})),
+            Some(Event::Log("cplayer".into(), "Failed to open https://a.b/c.".into()))
+        );
         assert_eq!(event(&json!({"event": "client-message", "args": ["anuvox", "{}"]})), Some(Event::Message(vec!["anuvox".into(), "{}".into()])));
         assert_eq!(event(&json!({"event": "brand-new"})), None);
         assert_eq!(event(&json!({"error": "success"})), None);
