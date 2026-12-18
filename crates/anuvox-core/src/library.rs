@@ -28,6 +28,8 @@ pub struct Item {
     pub sound: Option<String>,
     /// Audio and subtitle files the user added to it.
     pub added: Vec<Added>,
+    /// For a film from the internet: the quality chosen for it, as the settings write it.
+    pub quality: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -66,7 +68,7 @@ pub struct Library {
     db: Connection,
 }
 
-const ITEM: &str = "key, source, title, position, duration, speed, audio, subtitle, audio_delay, subtitle_delay, sound, added";
+const ITEM: &str = "key, source, title, position, duration, speed, audio, subtitle, audio_delay, subtitle_delay, sound, added, quality";
 
 fn item(r: &rusqlite::Row<'_>) -> rusqlite::Result<Item> {
     Ok(Item {
@@ -82,6 +84,7 @@ fn item(r: &rusqlite::Row<'_>) -> rusqlite::Result<Item> {
         subtitle_delay: r.get(9)?,
         sound: r.get(10)?,
         added: serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_default(),
+        quality: r.get(12)?,
     })
 }
 
@@ -96,8 +99,22 @@ impl Library {
 
     pub fn save_item(&self, i: &Item) -> Result<()> {
         self.db.execute(
-            &format!("INSERT OR REPLACE INTO item ({ITEM}, seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch('subsec'))"),
-            params![i.key, i.source, i.title, i.position, i.duration, i.speed, i.audio, i.subtitle, i.audio_delay, i.subtitle_delay, i.sound, serde_json::to_string(&i.added)?],
+            &format!("INSERT OR REPLACE INTO item ({ITEM}, seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch('subsec'))"),
+            params![
+                i.key,
+                i.source,
+                i.title,
+                i.position,
+                i.duration,
+                i.speed,
+                i.audio,
+                i.subtitle,
+                i.audio_delay,
+                i.subtitle_delay,
+                i.sound,
+                serde_json::to_string(&i.added)?,
+                i.quality
+            ],
         )?;
         Ok(())
     }

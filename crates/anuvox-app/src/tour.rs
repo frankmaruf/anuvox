@@ -223,7 +223,7 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         }), Box::new(|app| app.global::<Settings>().get_section() == 0 && file().contains("deband = \"yes\""))),
         ("settings-escape-after-typing", 700, special(Key::Escape), Box::new(|app| !app.get_settings())),
         ("settings-again", 700, Box::new(move |app| { point(app, 640.0, 300.0); click(app, app.get_stage_width() - 96.0, 50.0) }), Box::new(|app| app.get_settings())),
-        ("settings-advanced", 500, Box::new(|app| click(app, 100.0, 431.0)), Box::new(|app| app.global::<Settings>().get_rows().row_count() == 3)),
+        ("settings-advanced", 500, Box::new(|app| click(app, 100.0, 431.0)), Box::new(|app| app.global::<Settings>().get_rows().row_count() == 4)),
         ("settings-search", 600, Box::new(|app| {
             click(app, 140.0, 46.0);
             "wheel".chars().for_each(|c| key(app, &c.to_string()));

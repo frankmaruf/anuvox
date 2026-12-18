@@ -30,6 +30,10 @@ pub struct Media {
     /// Language of each audio track, as the file names it.
     pub audio_languages: Vec<Option<String>>,
     pub subtitles: Vec<SubtitleTrack>,
+    /// For a film from the internet: the address of its sound, read until `path`, where it is
+    /// being fetched to, is complete, and the browser to say to the site.
+    pub stream: Option<String>,
+    pub agent: Option<String>,
 }
 
 /// A subtitle track inside the file.
@@ -100,7 +104,50 @@ impl Media {
             .collect();
         let audio_languages: Vec<_> = of("audio").iter().map(|s| tag(s, "language")).collect();
         let seconds = j["format"]["duration"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0.0);
-        Ok(Media { id: identity(&path)?, seconds, audio_tracks: audio_languages.len(), track: 0, audio_languages, subtitles, path })
+        Ok(Media { id: identity(&path)?, seconds, audio_tracks: audio_languages.len(), track: 0, audio_languages, subtitles, path, stream: None, agent: None })
+    }
+
+    /// A film from the internet, as yt-dlp described it. Its sound is fetched into `folder`;
+    /// until that is complete, it is read from the site.
+    pub fn online(o: &crate::online::Online, folder: &Path) -> Media {
+        let ext = o.sound.as_ref().map_or("webm", |s| s.1.as_str());
+        Media {
+            path: folder.join(format!("{}.{ext}", crate::online::file_stem(&o.key))),
+            id: o.key.clone(),
+            seconds: o.seconds,
+            audio_tracks: 1,
+            track: 0,
+            audio_languages: vec![o.language.clone()],
+            subtitles: vec![],
+            stream: o.sound.as_ref().map(|s| s.0.clone()),
+            agent: o.agent.clone(),
+        }
+    }
+
+    /// Where the sound is read from: the file, or the site while the file is not complete.
+    fn sound(&self) -> Vec<OsString> {
+        match &self.stream {
+            Some(address) if !self.path.is_file() => {
+                let mut args: Vec<OsString> = self.agent.iter().flat_map(|a| ["-user_agent".into(), a.into()]).collect();
+                args.extend(["-i".into(), address.into()]);
+                args
+            }
+            _ => vec!["-i".into(), input(&self.path)],
+        }
+    }
+
+    /// The file that says the sound is being fetched, from before the fetch writes anything.
+    pub fn fetch_mark(&self) -> PathBuf {
+        let mut mark = self.path.clone().into_os_string();
+        mark.push(".fetching");
+        mark.into()
+    }
+
+    /// While the sound is being fetched, the file under its name with `.part` grows.
+    fn fetching(&self) -> bool {
+        let mut part = self.path.clone().into_os_string();
+        part.push(".part");
+        Path::new(&part).exists() || self.fetch_mark().exists()
     }
 
     /// Listens to another audio track, if there is one with this number.
@@ -112,10 +159,30 @@ impl Media {
     /// A stretch of the audio track as 16 kHz mono, on the media's own clock. Always as
     /// long as asked for, with silence where the track has nothing.
     pub fn extract_speech(&self, start: f64, end: f64, out: &Path) -> Result<()> {
+        let first = self.extract_from(start, end, out);
+        if first.is_err() && self.stream.is_some() {
+            // The site may refuse to be read from the middle; then the file being fetched is
+            // waited for, as long as it grows.
+            let (mut size, mut grew) = (0, std::time::Instant::now());
+            while !self.path.is_file() && self.fetching() && grew.elapsed() < std::time::Duration::from_secs(30) {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                let now = std::fs::metadata(format!("{}.part", self.path.display())).map_or(0, |m| m.len());
+                if now > size {
+                    (size, grew) = (now, std::time::Instant::now());
+                }
+            }
+            if self.path.is_file() {
+                return self.extract_from(start, end, out);
+            }
+        }
+        first
+    }
+
+    fn extract_from(&self, start: f64, end: f64, out: &Path) -> Result<()> {
         let seconds = format!("{:.3}", end - start);
         run(Command::new("ffmpeg")
-            .args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-t", &seconds, "-i", "anullsrc=r=16000:cl=mono", "-ss", &format!("{start:.3}"), "-t", &seconds, "-i"])
-            .arg(input(&self.path))
+            .args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-t", &seconds, "-i", "anullsrc=r=16000:cl=mono", "-ss", &format!("{start:.3}"), "-t", &seconds])
+            .args(self.sound())
             .args(["-filter_complex", &format!("[1:a:{}]{FROM_ZERO},aresample=16000,aformat=channel_layouts=mono[s];[0][s]amix=duration=first:normalize=0[o]", self.track)])
             .args(["-map", "[o]", "-c:a", "pcm_s16le"])
             .arg(out))?;

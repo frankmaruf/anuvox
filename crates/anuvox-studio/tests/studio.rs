@@ -118,6 +118,46 @@ fn dubs_a_film_from_where_it_is_and_then_all_of_it() {
     assert_eq!((stored.len(), &stored[0].dub), (1, &*dub));
 }
 
+/// Serves a file over HTTP on this computer, as a site would.
+fn serve(file: &std::path::Path) -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let (data, server) = (std::fs::read(file).unwrap(), std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+    let address = format!("http://{}/sound.wav", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut s in server.incoming().flatten() {
+            BufReader::new(&s).lines().map_while(Result::ok).take_while(|l| !l.is_empty()).for_each(drop);
+            write!(s, "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", data.len()).ok();
+            s.write_all(&data).ok();
+        }
+    });
+    address
+}
+
+#[test]
+fn dubs_a_film_from_the_internet_and_says_why_not_where_it_cannot() {
+    let p = Place::new(120);
+    let link = format!("https://stand.in/watch?v=x&f={}&d=120", serve(&p.film));
+    let mut s = Studio::start(&p.dirs).unwrap();
+    let key = anuvox_core::online::key(&link);
+    s.wish(Some(Wish { film: link.clone().into(), key: key.clone(), ..p.wish(Want { whole: true, ..Want::default() }) }));
+    let dub = until(&mut s, 30, "the whole film", finished);
+    assert!(dub.lines.len() > 5 && dub.lines.iter().all(|l| l.clip.is_some()), "{} lines", dub.lines.len());
+    let cache = Cache::open(&p.dirs.data.join("anuvox.db"), &p.dirs.data.join("clips")).unwrap();
+    assert_eq!(cache.dubs(&key).unwrap().len(), 1, "found under the film's key");
+    let fetched = p.dirs.data.join("online").join(format!("{}.mkv", anuvox_core::online::file_stem(&key)));
+    assert!(fetched.is_file(), "its sound is kept, so that it is fetched once");
+    // An address that cannot be played says why, and is not tried again.
+    let bad = "https://stand.in/unsupported";
+    s.wish(Some(Wish { film: bad.into(), key: anuvox_core::online::key(bad), ..p.wish(Want::default()) }));
+    let (reason, again) = until(&mut s, 10, "the reason", |n| match n {
+        News::Failed { reason, again_in, .. } => Some((reason, again_in)),
+        _ => None,
+    });
+    assert!(reason.contains("not one that Anuvox can play from") && again.is_none(), "{reason}");
+    drop(s);
+    assert!(p.running().is_empty(), "{:?}", p.running());
+}
+
 #[test]
 fn a_used_up_plan_is_left_alone_and_other_errors_are_tried_again() {
     let p = Place::new(60);

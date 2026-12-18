@@ -132,6 +132,30 @@ pub fn languages(s: &State) -> Vec<Choice> {
     TARGETS.iter().rev().enumerate().map(row).collect()
 }
 
+/// A quality for people: "720p", "Best", "Sound only".
+pub fn quality_name(q: anuvox_core::config::Quality) -> String {
+    match q.height() {
+        Some(h) => format!("{h}p"),
+        None if q == anuvox_core::config::Quality::Sound => "Sound only".into(),
+        None => "Best".into(),
+    }
+}
+
+/// The qualities of the open film from the internet: those the site has, the best first.
+pub fn qualities(s: &State) -> Vec<Choice> {
+    let Some(now) = s.quality else { return vec![] };
+    let most = s.site.as_ref().and_then(|w| w.heights.last().copied());
+    let offered = |q: &anuvox_core::config::Quality| match (q.height(), most) {
+        (Some(h), Some(m)) => h <= m.max(360) && s.site.as_ref().is_some_and(|w| w.heights.iter().any(|x| *x >= h * 9 / 10)),
+        (Some(_), None) => false,
+        (None, _) => true,
+    };
+    (anuvox_core::config::Quality::ALL.iter().enumerate())
+        .filter(|(_, q)| offered(q))
+        .map(|(i, q)| Choice { id: i as i32, name: quality_name(*q), note: String::new(), on: *q == now, voice: false })
+        .collect()
+}
+
 /// The languages a film can speak, with the one that was heard marked.
 pub fn spoken(s: &State) -> Vec<Choice> {
     let heard = s.dub_spoken.as_deref().unwrap_or_default();

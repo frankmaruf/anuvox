@@ -207,12 +207,14 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
     section += 1;
     add(section, "remember", "Remember what you played", "Places, chosen tracks and the films on the start screen. Kept only on this computer".into(), Kind::Switch(p.remember));
     add(section, "forget", "Forget everything played", "Places, chosen tracks, the queue and the pictures on the start screen. Dubs stay".into(), Kind::Button("Forget".into()));
-    let cloud = "Films, sound and pictures never do. Only when a film is dubbed, the spoken words go to Claude as text, to be translated";
+    let cloud = "Films, sound and pictures never do. Only when a film is dubbed, the spoken words go to Claude as text, to be translated. Films from the internet are fetched from their site by yt-dlp, and with \"Keep yt-dlp current\" yt-dlp itself from its makers";
     add(section, "leaves", "What leaves this computer", cloud.into(), Kind::Fact);
 
     section += 1;
     let options = p.mpv.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ");
     add(section, "mpv", "Options for mpv", "Anything mpv can do, as name=value with ; between. Used from the next start".into(), Kind::Text(options));
+    let ytdlp = "Fetches yt-dlp from its makers (their releases on GitHub, as the settings file names them), checked against the checksums they publish, and lets it update itself once a day. Sites change every few weeks, and an old yt-dlp stops working with them";
+    add(section, "keep_current", "Keep yt-dlp current", ytdlp.into(), Kind::Switch(c.online.keep_current));
     add(section, "file", "Settings file", about.file.display().to_string(), Kind::Button("Open".into()));
     add(section, "about", "Anuvox", about.versions.clone(), Kind::Fact);
     list
@@ -279,6 +281,7 @@ pub fn edit(c: &Config, id: &str, input: Input) -> Vec<Edit> {
         }
         ("wait", Input::On(on)) => put("dub", on.into(), on == usual.1.wait),
         ("subtitles", Input::On(on)) => put("dub", on.into(), on == usual.1.subtitles),
+        ("keep_current", Input::On(on)) => put("online", on.into(), !on),
         ("speakers", Input::On(on)) => put("dub", on.into(), on == usual.1.speakers),
         ("subtitle_box", Input::On(on)) => switch(on, usual.0.subtitle_box),
         ("wheel", Input::Pick(n)) => WHEEL.get(n).map(|w| put("player", w.1.into(), w.0 == usual.0.wheel)).unwrap_or_default(),

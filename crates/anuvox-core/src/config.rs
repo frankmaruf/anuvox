@@ -34,6 +34,7 @@ pub struct Config {
     pub claude_profiles: Vec<ClaudeProfile>,
     pub omnivoice: OmniVoiceConfig,
     pub speakers: SpeakersConfig,
+    pub online: OnlineConfig,
     /// Further voice engines by name: any program that speaks one line of text at a time.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub voice_engines: BTreeMap<String, VoiceEngine>,
@@ -56,6 +57,25 @@ pub struct AsrConfig {
     pub model: PathBuf,
     pub vad_model: PathBuf,
     pub gpu: bool,
+}
+
+/// Films from the internet: yt-dlp, and keeping it current (FR-SRC-006).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OnlineConfig {
+    /// yt-dlp as the system has it; Anuvox's own copy in its `bin` folder goes first.
+    pub ytdlp: PathBuf,
+    /// Anuvox fetches yt-dlp itself and keeps it current: sites change every few weeks. Off
+    /// until the user switches it on, since it fetches a program and runs it.
+    pub keep_current: bool,
+    /// Where yt-dlp's releases are, with their checksums.
+    pub releases: String,
+}
+
+impl Default for OnlineConfig {
+    fn default() -> Self {
+        OnlineConfig { ytdlp: "yt-dlp".into(), keep_current: false, releases: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/".into() }
+    }
 }
 
 /// What tells speakers apart (tools/speakers), so that each gets a voice of their own.
@@ -182,12 +202,18 @@ pub enum Quality {
     #[default]
     #[serde(rename = "best")]
     Best,
+    #[serde(rename = "2160")]
+    P2160,
+    #[serde(rename = "1440")]
+    P1440,
     #[serde(rename = "1080")]
     P1080,
     #[serde(rename = "720")]
     P720,
     #[serde(rename = "480")]
     P480,
+    #[serde(rename = "360")]
+    P360,
     #[serde(rename = "sound")]
     Sound,
 }
@@ -196,13 +222,36 @@ impl Quality {
     /// The choice in yt-dlp's words. Each ends with something that every site has.
     pub fn formats(self) -> String {
         let at_most = |h: u32| format!("bestvideo[height<=?{h}]+bestaudio/best[height<=?{h}]/worst");
-        match self {
-            Quality::Best => "bestvideo+bestaudio/best".into(),
-            Quality::P1080 => at_most(1080),
-            Quality::P720 => at_most(720),
-            Quality::P480 => at_most(480),
-            Quality::Sound => "bestaudio/best".into(),
+        match self.height() {
+            Some(h) => at_most(h),
+            None if self == Quality::Sound => "bestaudio/best".into(),
+            None => "bestvideo+bestaudio/best".into(),
         }
+    }
+
+    /// The highest picture it allows, if it has a limit.
+    pub fn height(self) -> Option<u32> {
+        match self {
+            Quality::P2160 => Some(2160),
+            Quality::P1440 => Some(1440),
+            Quality::P1080 => Some(1080),
+            Quality::P720 => Some(720),
+            Quality::P480 => Some(480),
+            Quality::P360 => Some(360),
+            Quality::Best | Quality::Sound => None,
+        }
+    }
+
+    /// Every choice, best first.
+    pub const ALL: [Quality; 8] = [Quality::Best, Quality::P2160, Quality::P1440, Quality::P1080, Quality::P720, Quality::P480, Quality::P360, Quality::Sound];
+
+    /// As the settings write it: "best", "720", "sound".
+    pub fn word(self) -> String {
+        serde_json::to_value(self).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default()
+    }
+
+    pub fn from_word(word: &str) -> Option<Quality> {
+        serde_json::from_value(serde_json::Value::String(word.into())).ok()
     }
 }
 
@@ -282,6 +331,7 @@ impl Default for Config {
             claude_profiles: vec![],
             omnivoice: OmniVoiceConfig::default(),
             speakers: SpeakersConfig::default(),
+            online: OnlineConfig::default(),
             voice_engines: BTreeMap::new(),
             voices: usual_voices(),
             dub: DubConfig::default(),

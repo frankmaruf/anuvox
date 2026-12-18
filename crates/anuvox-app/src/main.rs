@@ -100,7 +100,16 @@ fn main() -> Result<()> {
     let (can_draw, drawing) = channel();
     let (freed, gone) = channel();
     let (new_settings, changes) = channel();
-    let settings = page::for_player(&config);
+    let settings = page::for_player(&dirs, &config);
+    // yt-dlp is fetched or updated beside the film, never in its way; a new one counts from
+    // the next start.
+    if config.online.keep_current {
+        let (dirs, config) = (dirs.clone(), config.clone());
+        std::thread::spawn(move || match anuvox_core::online::keep_current(&dirs, &config) {
+            Ok(said) => tracing::info!("yt-dlp: {said}"),
+            Err(e) => tracing::warn!("yt-dlp could not be kept current: {e:#}"),
+        });
+    }
     let (page, wrong_keys) = page::Page::new(&app, &dirs, config, new_settings, versions);
     mistakes.extend(wrong_keys);
     if !mistakes.is_empty() {

@@ -185,7 +185,12 @@ fn take_in(app: &App, s: State) {
     p.set_dubbed(s.sound != Sound::Original && s.mode != Mode::Original);
     let source = s.queue.iter().find(|e| Some(e.id) == s.current).map(|e| e.source.as_str()).unwrap_or_default();
     let sound = s.tracks.iter().any(|t| t.kind == TrackKind::Audio);
-    p.set_can_dub(s.can_dub && open && sound && s.duration > 0.0 && !is_address(source));
+    // A film from the internet too, but not a live stream, which has no end to be ahead of.
+    let live = s.site.as_ref().is_some_and(|w| w.live);
+    p.set_can_dub(s.can_dub && open && sound && s.duration > 0.0 && !live);
+    p.set_link(is_address(source));
+    p.set_quality_text(s.quality.map(view::quality_name).unwrap_or_default().into());
+    fill(&p.get_qualities(), choices(view::qualities(&s)), |m| p.set_qualities(m));
     let voice = match view::dub_button(&s, &SHOWN.with_borrow(|s| s.preferred.clone())) {
         Some(Sound::Dub(l)) => Some(l),
         _ => {
@@ -371,6 +376,12 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
             settings.input("dub_language", Input::Pick(n as usize));
         }
         send(Command::Sound { to: Sound::Dub(l.code.into()) });
+    });
+    let send = to_player.clone();
+    p.on_choose_quality(move |n| {
+        if let Some(q) = usize::try_from(n).ok().and_then(|n| anuvox_core::config::Quality::ALL.get(n)) {
+            send(Command::Quality { to: *q });
+        }
     });
     let send = to_player.clone();
     p.on_choose_version(move |id| send(Command::UseDub { id: i64::from(id) }));

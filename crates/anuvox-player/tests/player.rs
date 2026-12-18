@@ -61,6 +61,7 @@ scenarios! {
     uses_chapters_and_edits_the_queue
     brings_added_files_back
     plays_an_address
+    plays_and_dubs_a_film_from_the_internet
     a_dub_replaces_reading
     usual_keys_work
     shows_a_new_place_at_once
@@ -114,7 +115,7 @@ impl Place {
         path.to_str().unwrap().into()
     }
     fn player(&self) -> Controller {
-        let settings = Settings { player: self.config.clone(), dub: DubConfig::default(), show_notices: false, silent: true };
+        let settings = Settings { player: self.config.clone(), dub: DubConfig::default(), show_notices: false, silent: true, ytdlp: standin_ytdlp() };
         let output = self.output.clone();
         let probe: OutputProbe = Box::new(move || Some(output.lock().unwrap().clone()));
         Controller::new((self.connect)(), Library::open(&self.database()).unwrap(), self.cache(), settings, probe).unwrap()
@@ -499,6 +500,12 @@ fn brings_added_files_back(connect: Connect) {
 }
 
 /// Serves one file over HTTP, the simplest way.
+/// yt-dlp as the tests have it: tools/stand-ins/yt-dlp, which asks no site.
+fn standin_ytdlp() -> anuvox_core::online::Ytdlp {
+    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/stand-ins/yt-dlp").canonicalize().unwrap();
+    anuvox_core::online::Ytdlp { program, options: vec![] }
+}
+
 fn serve(file: &str) -> String {
     use std::io::{BufRead, BufReader, Write};
     let (data, server) = (std::fs::read(file).unwrap(), std::net::TcpListener::bind("127.0.0.1:0").unwrap());
@@ -524,6 +531,37 @@ fn plays_an_address(connect: Connect) {
     close(c);
     let library = Library::open(&p.database()).unwrap();
     assert_eq!(library.recent(1).unwrap()[0].key, format!("url:{address}"));
+}
+
+fn plays_and_dubs_a_film_from_the_internet(connect: Connect) {
+    let p = Place::new(connect);
+    // mpv takes only web addresses from yt-dlp, as sites give.
+    let film = serve(&p.film("film.mkv", 40.0, &["jpn"]));
+    let link = format!("https://stand.in/watch?v=x&f={film}&d=40&lang=ja");
+    let mut c = p.player();
+    let maker = Maker::default();
+    c.use_dubber(Box::new(maker.clone()));
+    open(&mut c, &[&link]);
+    assert!((c.state().duration - 40.0).abs() < 0.2, "{} {:?} {:?}", c.state().duration, c.state().notice, c.state().status);
+    until(&mut c, 5.0, "the site has answered", |s| s.site.as_ref().is_some_and(|s| s.heights == [360, 720] && s.language.as_deref() == Some("ja")));
+    assert_eq!(c.state().quality, Some(anuvox_core::config::Quality::Best));
+    // Another quality: it goes on from where it was, and is kept for this film.
+    c.apply(C::Seek { to: 20.0, rough: false });
+    until(&mut c, 3.0, "at 20 s", |s| (19.5..22.0).contains(&s.position));
+    c.apply(C::Quality { to: anuvox_core::config::Quality::P360 });
+    until(&mut c, 10.0, "playing again where it was", |s| s.status == Status::Playing && (19.5..23.0).contains(&s.position));
+    assert_eq!(c.state().quality, Some(anuvox_core::config::Quality::P360));
+    // Dubbed like a file: the studio gets the address and the film's key.
+    c.apply(C::Sound { to: Sound::Dub("bn".into()) });
+    let wish = maker.last().unwrap();
+    assert_eq!((wish.film.to_string_lossy().as_ref(), wish.key.as_str()), (link.as_str(), anuvox_core::online::key(&link).as_str()));
+    close(c);
+    let library = Library::open(&p.database()).unwrap();
+    assert_eq!(library.item(&anuvox_core::online::key(&link)).unwrap().unwrap().quality.as_deref(), Some("360"));
+    // What cannot be played says why, in plain words.
+    let mut c = p.player();
+    c.apply(C::Open { items: vec!["https://stand.in/unsupported".into()], add: false });
+    until(&mut c, 10.0, "told why", |s| notice(s).contains("not one that Anuvox can play from"));
 }
 
 fn a_dub_replaces_reading(connect: Connect) {
@@ -659,7 +697,7 @@ fn new_settings_reach_the_running_film(connect: Connect) {
     let mut player = p.config.clone();
     (player.audio_languages, player.subtitle_size, player.subtitle_box) = (vec!["ja".into()], 1.5, true);
     let dub = DubConfig { duck_level: 0.3, ..Default::default() };
-    send.send(Settings { player, dub, show_notices: false, silent: true }).unwrap();
+    send.send(Settings { player, dub, show_notices: false, silent: true, ytdlp: standin_ytdlp() }).unwrap();
     until(&mut c, 2.0, "bigger subtitles", |s| s.subtitle_size == 1.5 && s.under_dub == 0.3);
     assert!(c.state().notice.is_none(), "{:?}", c.state().notice);
     assert_eq!(c.state().selected(TrackKind::Audio), 1, "the running film keeps its track");

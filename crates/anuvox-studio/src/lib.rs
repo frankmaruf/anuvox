@@ -10,6 +10,7 @@ use anuvox_core::{
     engine::{Audio, Hopeless, TranslateItem, Translator, UsedUp},
     lang::{self, Lang},
     media::Media,
+    online,
     pieces::{self, Want},
     prepare::{Dub, Engines, Options},
 };
@@ -173,8 +174,21 @@ async fn make(dirs: &Dirs, wish: &Wish, want: watch::Receiver<Want>, tell: &Send
     let config = Config::load(dirs)?;
     let target = lang::target(&wish.target)?;
     let (film, track) = (wish.film.clone(), wish.track);
-    let media = tokio::task::spawn_blocking(move || Media::open(&film)).await??.with_track(track);
     let cache = Cache::open(&dirs.data.join("anuvox.db"), &dirs.data.join("clips"))?;
+    let address = film.to_string_lossy().into_owned();
+    // A film from the internet: its sound is fetched while the work goes on, and read from the
+    // site until it is there. Ending the work ends the fetch; the next one goes on from there.
+    let (media, _fetching) = if online::is_link(&address) {
+        let (media, fetch) = from_the_internet(dirs, &config, &cache, &address, target.code).await?;
+        let started = fetch.map(|mut c| {
+            c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            std::fs::write(media.fetch_mark(), b"")?;
+            anyhow::Ok(Fetching { child: tokio::process::Command::from(c).kill_on_drop(true).spawn()?, mark: media.fetch_mark() })
+        });
+        (media, started.transpose()?)
+    } else {
+        (tokio::task::spawn_blocking(move || Media::open(&film)).await??.with_track(track), None)
+    };
     // A program that is not there will not come by itself. When the settings name another one,
     // the work begins anew anyway.
     let hopeless = |e: anyhow::Error| Hopeless(format!("{e:#}"));
@@ -204,6 +218,72 @@ async fn make(dirs: &Dirs, wish: &Wish, want: watch::Receiver<Want>, tell: &Send
         tracing::warn!("the sound of old dubs could not be trimmed: {e:#}");
     }
     Ok(())
+}
+
+/// The sound of a film from the internet on its way. When the work ends, so does the fetch,
+/// and the mark that says it is going on.
+struct Fetching {
+    #[allow(dead_code)] // held, so that it ends with the work
+    child: tokio::process::Child,
+    mark: std::path::PathBuf,
+}
+
+impl Drop for Fetching {
+    fn drop(&mut self) {
+        std::fs::remove_file(&self.mark).ok();
+    }
+}
+
+/// How long what yt-dlp said about a link is believed: the address of its sound stops working
+/// after some hours.
+const RESOLVED_FOR: u64 = 3600;
+
+/// A film from the internet, as yt-dlp describes it, with its subtitles fetched, and the
+/// command that fetches its sound if that is not there yet.
+async fn from_the_internet(dirs: &Dirs, config: &Config, cache: &Cache, address: &str, target: &str) -> Result<(Media, Option<std::process::Command>)> {
+    let y = online::ytdlp(dirs, config);
+    let note = format!("online {}", online::key(address));
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let known: Option<(u64, online::Online)> = cache.recall(&note)?;
+    let folder = dirs.data.join("online");
+    let stem = online::file_stem(&online::key(address));
+    let o = match known.filter(|(at, _)| now.saturating_sub(*at) < RESOLVED_FOR) {
+        Some((_, o)) => o,
+        None => {
+            let (y2, url) = (y.clone(), address.to_string());
+            let o = tokio::task::spawn_blocking(move || y2.resolve(&url)).await?.map_err(|e| {
+                // A site that cannot be reached, or asks to wait, may answer later; the rest stays as it is.
+                let why = format!("{e:#}");
+                if why.contains("cannot be reached") || why.contains("wait a while") { e } else { Hopeless(why).into() }
+            })?;
+            cache.keep(&note, &(now, &o))?;
+            o
+        }
+    };
+    tracing::debug!("{address}: resolved");
+    if o.live {
+        return Err(Hopeless("live streams cannot be dubbed yet".into()).into());
+    }
+    if let Some(why) = online::unplayable(&o) {
+        return Err(Hopeless(why).into());
+    }
+    if o.seconds <= 0.0 {
+        return Err(Hopeless("the site does not say how long the film is, so it cannot be dubbed".into()).into());
+    }
+    let media = Media::online(&o, &folder);
+    std::fs::create_dir_all(&folder)?;
+    // The subtitles that may be read: in the language of the dub, the spoken one, English.
+    let wanted: Vec<&str> = [Some(target), o.language.as_deref(), Some("en")].into_iter().flatten().collect();
+    let (o2, folder2, stem2) = (o.clone(), folder.clone(), stem.clone());
+    let wanted: Vec<String> = wanted.into_iter().map(String::from).collect();
+    let failed = tokio::task::spawn_blocking(move || online::Ytdlp::fetch_subtitles(&o2, &wanted.iter().map(String::as_str).collect::<Vec<_>>(), &folder2, &stem2)).await?;
+    if !failed.is_empty() {
+        tracing::warn!("some subtitles of {address} could not be fetched: {}", failed.join("; "));
+    }
+    tracing::debug!("{address}: subtitles fetched");
+    std::fs::create_dir_all(&folder)?;
+    let fetch = (!media.path.is_file()).then(|| y.fetch_sound(address, &media.path));
+    Ok((media, fetch))
 }
 
 /// Translates through the Claude profile that is chosen at that moment (FR-CC-009).

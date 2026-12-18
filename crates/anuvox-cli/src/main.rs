@@ -146,7 +146,15 @@ async fn run(command: Cmd) -> Result<()> {
     let config = Config::load(&dirs)?;
     match command {
         Cmd::Prepare { file, to, from, track, subtitles, mux, output } => {
-            let media = Media::open(&file)?;
+            let address = file.to_string_lossy().into_owned();
+            let media = if anuvox_core::online::is_link(&address) {
+                if mux {
+                    bail!("a copy with the dub is made only of films on this computer");
+                }
+                fetch(&dirs, &config, &address, &to)?
+            } else {
+                Media::open(&file)?
+            };
             if !(1..=media.audio_tracks).contains(&track) {
                 bail!("{} has {} sound tracks", file.display(), media.audio_tracks);
             }
@@ -204,6 +212,37 @@ async fn run(command: Cmd) -> Result<()> {
     }
 }
 
+/// A film from the internet, with its sound and subtitles fetched first: preparing is done
+/// before watching, so there is time.
+fn fetch(dirs: &Dirs, config: &Config, address: &str, target: &str) -> Result<Media> {
+    use anuvox_core::online;
+    let y = online::ytdlp(dirs, config);
+    eprintln!("Asking the site");
+    let o = y.resolve(address)?;
+    if o.live {
+        bail!("live streams cannot be dubbed yet");
+    }
+    if let Some(why) = online::unplayable(&o) {
+        bail!("{why}");
+    }
+    let folder = dirs.data.join("online");
+    std::fs::create_dir_all(&folder)?;
+    let stem = online::file_stem(&o.key);
+    let wanted: Vec<&str> = [Some(target), o.language.as_deref(), Some("en")].into_iter().flatten().collect();
+    for failed in online::Ytdlp::fetch_subtitles(&o, &wanted, &folder, &stem) {
+        eprintln!("Subtitles not fetched: {failed}");
+    }
+    let media = Media::online(&o, &folder);
+    if !media.path.is_file() {
+        eprintln!("Fetching the sound of \"{}\"", o.title);
+        let done = y.fetch_sound(address, &media.path).status()?;
+        if !done.success() || !media.path.is_file() {
+            bail!("the sound could not be fetched");
+        }
+    }
+    Ok(media)
+}
+
 fn open_cache(dirs: &Dirs) -> Result<Cache> {
     // Finished dubs are hours of work, so they do not live in the cache folder that systems clean up.
     Cache::open(&dirs.data.join("anuvox.db"), &dirs.data.join("clips"))
@@ -229,7 +268,7 @@ fn play(dirs: &Dirs, config: &Config, items: Vec<String>, to: Option<String>, du
     mpv.push("--force-window=yes".into());
     let (shortcuts, mistakes) = read_shortcuts(&config.shortcuts, serde_json::to_value);
     mistakes.iter().for_each(|m| eprintln!("{m}"));
-    let settings = Settings { player: config.player.clone(), dub: config.dub.clone(), show_notices: true, silent: false };
+    let settings = Settings { player: config.player.clone(), dub: config.dub.clone(), show_notices: true, silent: false, ytdlp: anuvox_core::online::ytdlp(dirs, config) };
     let library = Library::open(&dirs.data.join("anuvox.db"))?;
     let mut mpv = MpvProcess::start(&mpv)?;
     for (option, value) in &config.player.mpv {

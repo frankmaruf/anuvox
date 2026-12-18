@@ -29,7 +29,7 @@ fn main() -> anyhow::Result<()> {
     let mut studio = Studio::start(&Dirs::system()?)?;
     let mut wish = Wish {
         film: film.into(),
-        key: media::identity(film.as_ref())?,
+        key: if anuvox_core::online::is_link(film) { anuvox_core::online::key(film) } else { media::identity(film.as_ref())? },
         target: target.clone(),
         track: 0,
         again: 0,

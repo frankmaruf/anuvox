@@ -1,6 +1,7 @@
 //! The player: applies commands, follows mpv, and remembers everything worth remembering.
 
 mod making;
+mod online;
 
 pub use making::ScriptReader;
 
@@ -44,6 +45,8 @@ pub struct Settings {
     pub show_notices: bool,
     /// Play no dub sound, for tests.
     pub silent: bool,
+    /// How films from the internet are found.
+    pub ytdlp: anuvox_core::online::Ytdlp,
 }
 
 /// How the player finds out which output the system uses.
@@ -82,6 +85,11 @@ pub struct Controller {
     /// Files added before the item was open. They are chosen as soon as it is.
     early: Vec<Added>,
     failures: usize,
+    /// The site is being asked about the open film, and what it answered last.
+    asking: Option<online::Asking>,
+    answered: Option<online::Answer>,
+    /// Where the next film starts, whatever was saved for it: a new quality goes on from here.
+    restart_at: Option<f64>,
     saved: Instant,
     looked: Instant,
     /// Until the picture is at the new place, positions mpv reports are old ones.
@@ -157,12 +165,16 @@ impl Controller {
             forgotten: false,
             early: vec![],
             failures: 0,
+            asking: None,
+            answered: None,
+            restart_at: None,
             saved: now,
             looked: now,
             seeking: None,
             changed: true,
             finished: false,
         };
+        c.tell_mpv_about_ytdlp()?;
         c.use_levels();
         c.follow_output()?;
         Ok(c)
@@ -381,6 +393,7 @@ impl Controller {
             C::UseDub { id } => self.use_version(id)?,
             C::Spoken { language } => self.spoken(&language)?,
             C::Voices { each } => self.voices(each)?,
+            C::Quality { to } => self.set_quality(to)?,
             C::DeleteDub { id } => self.delete_version(id)?,
             C::GoOn => self.go_on_without(),
             C::Mode { to } => self.set_mode(to),
@@ -651,15 +664,24 @@ impl Controller {
         self.leave();
         (self.finished, self.forgotten) = (false, false);
         let Some(entry) = self.queue.current().cloned() else { return self.stop() };
-        let known = if queue::is_address(&entry.source) { Ok(format!("url:{}", entry.source)) } else { media::identity(Path::new(&entry.source)) };
+        let link = queue::is_address(&entry.source);
+        let known = if link { Ok(anuvox_core::online::key(&entry.source)) } else { media::identity(Path::new(&entry.source)) };
         let key = match known {
             Ok(k) => k,
             Err(_) => return self.failed("the file is missing or cannot be read"),
         };
-        let p = &self.settings.player;
+        let p = self.settings.player.clone();
         let mut item = if p.remember { self.library.item(&key)? } else { None }.unwrap_or_default();
         (item.key, item.source, item.title) = (key, entry.source.clone(), entry.title.clone());
-        let start = if p.resume { item.resume_at() } else { None };
+        let start = self.restart_at.take().or(if p.resume { item.resume_at() } else { None });
+        if link {
+            let quality = self.quality_of(item.quality.as_deref());
+            self.mpv.set("ytdl-format", json!(quality.formats()))?;
+            self.state.quality = Some(quality);
+            self.ask_site(&item.key, &item.source, &item.title);
+        } else {
+            (self.state.quality, self.state.site) = (None, None);
+        }
         item.position = start.unwrap_or(0.0);
         self.mpv.set("start", json!(start.map_or("none".into(), |s| format!("{s:.3}"))))?;
         // With added files the choice is made once they are there: mpv would take the number of a
@@ -722,6 +744,10 @@ impl Controller {
 
     fn failed(&mut self, why: &str) -> Result<()> {
         let title = self.queue.current().map(|e| e.title.clone()).unwrap_or_default();
+        // mpv says little about a film from the internet; the site says why, perhaps later.
+        let source = self.queue.current().map(|e| e.source.clone()).unwrap_or_default();
+        let site_says = queue::is_address(&source).then(|| self.why_not(&anuvox_core::online::key(&source))).flatten();
+        let why = site_says.as_deref().unwrap_or(why);
         self.item = None; // nothing was seen of it, so nothing is saved
         self.failures += 1;
         self.notice(format!("Cannot play {title}: {why}"));
@@ -827,6 +853,7 @@ impl Controller {
         }
         self.follow_dub();
         self.follow_making();
+        self.follow_site();
         let speaking = self.voice.as_ref().is_some_and(|v| v.speaking) && self.state.status == Status::Playing;
         if speaking != self.state.speaking {
             (self.state.speaking, self.changed) = (speaking, true);

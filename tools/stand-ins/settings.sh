@@ -32,4 +32,8 @@ engine = "tone"
 
 [voices.en]
 engine = "tone"
+
+[online]
+ytdlp = "$here/yt-dlp"
+keep_current = false
 END

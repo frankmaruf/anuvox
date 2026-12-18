@@ -2,10 +2,7 @@
 //! waiting when the film is faster.
 
 use super::Controller;
-use crate::{
-    control::{Making, Mode, Sound, Status, TrackKind, Version},
-    queue,
-};
+use crate::control::{Making, Mode, Sound, Status, TrackKind, Version};
 use anuvox_core::{
     cache::StoredDub,
     dubber::{Dubber, News, Wish},
@@ -133,8 +130,8 @@ impl Controller {
     pub(super) fn make_dub(&mut self, language: &str, whole: bool) -> Result<()> {
         let item = self.item.as_ref().context("nothing is open")?;
         let maker = self.dubbing.maker.as_mut().context("dubs cannot be made here")?;
-        if queue::is_address(&item.source) {
-            bail!("films from the internet cannot be dubbed yet. Save this one first");
+        if self.state.site.as_ref().is_some_and(|s| s.live) {
+            bail!("live streams cannot be dubbed yet");
         }
         anuvox_core::lang::target(language)?;
         self.dubbing.again += u32::from(self.state.making.as_ref().is_some_and(|m| m.problem.is_some()));

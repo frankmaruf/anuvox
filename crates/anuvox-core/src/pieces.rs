@@ -254,7 +254,9 @@ impl<'a> Ear<'a> {
         // be wrong; it is asked only when it matters.
         let mut spoken = self.media.audio_languages.get(self.media.track).cloned().flatten();
         let unusual = |o: &Offer| o.language.as_deref().is_some_and(|l| !crate::lang::same(l, target) && !crate::lang::same(l, "en"));
-        if first.is_none() && !must && offers.iter().any(unusual) {
+        // A site says it as it was uploaded; a file's own word can be wrong.
+        let believed = spoken.is_some() && self.media.stream.is_some();
+        if first.is_none() && !must && offers.iter().any(unusual) && !believed {
             spoken = self.spoken().await.or(spoken);
         }
         if first.is_none() && !must {
@@ -332,6 +334,7 @@ impl<'a> Ear<'a> {
             };
         }
         let mut heard = Vec::new();
+        tracing::debug!("holding {} against the speech", offer.name());
         {
             let _turn = self.after_the_voice().await;
             let dir = tempfile::tempdir()?;
@@ -369,7 +372,10 @@ impl<'a> Ear<'a> {
 
     async fn extract(&self, start: f64, end: f64, to: &Path) -> Result<()> {
         let (m, to) = (self.media.clone(), to.to_path_buf());
-        tokio::task::spawn_blocking(move || m.extract_speech(start, end, &to)).await?
+        let began = Instant::now();
+        let done = tokio::task::spawn_blocking(move || m.extract_speech(start, end, &to)).await?;
+        tracing::debug!("sound {start:.0} to {end:.0} cut out in {:.1} s", began.elapsed().as_secs_f64());
+        done
     }
 
     /// Where a piece begins: in the middle of the longest silence near its full minute.

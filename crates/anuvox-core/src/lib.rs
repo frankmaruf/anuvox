@@ -10,6 +10,7 @@ pub mod lang;
 pub mod library;
 pub mod media;
 pub mod mix;
+pub mod online;
 pub mod pieces;
 pub mod prepare;
 pub mod script;

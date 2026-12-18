@@ -34,6 +34,8 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE memory (name TEXT PRIMARY KEY, data TEXT NOT NULL);",
     // When a dub was last heard, so that the least used gives up its sound first.
     "ALTER TABLE dub ADD COLUMN used INTEGER;",
+    // The quality chosen for a film from the internet.
+    "ALTER TABLE item ADD COLUMN quality TEXT;",
 ];
 
 pub struct Cache {

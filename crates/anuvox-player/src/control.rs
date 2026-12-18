@@ -109,6 +109,11 @@ pub enum Command {
     Spoken {
         language: String,
     },
+    /// The quality of the open film from the internet (FR-PLAY-024). It plays on from where it
+    /// is, and the choice is kept for that film.
+    Quality {
+        to: anuvox_core::config::Quality,
+    },
     /// A new version of the dub that is heard: with a voice for each speaker, or with one
     /// voice for everybody. The version that is heard now stays.
     Voices {
@@ -249,6 +254,18 @@ pub struct Track {
     pub selected: bool,
 }
 
+/// What a site says of a film.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Site {
+    /// Heights of the pictures it offers, from small to large.
+    pub heights: Vec<u32>,
+    /// Languages of subtitles people made for it.
+    pub subtitles: Vec<String>,
+    pub live: bool,
+    /// The language it speaks, as the site says.
+    pub language: Option<String>,
+}
+
 /// One dub of the open film.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Version {
@@ -365,6 +382,10 @@ pub struct State {
     pub dub_spoken: Option<String>,
     /// The dub that is heard gives each speaker a voice of their own.
     pub dub_each_voice: bool,
+    /// What the site says of the open film from the internet, once it has answered.
+    pub site: Option<Site>,
+    /// The quality of the open film from the internet.
+    pub quality: Option<anuvox_core::config::Quality>,
     /// Every dub of the open film, newest first. A language can have several.
     pub versions: Vec<Version>,
     pub subtitle_size: f64,
@@ -414,6 +435,8 @@ impl Default for State {
             dub_from: None,
             dub_spoken: None,
             dub_each_voice: false,
+            site: None,
+            quality: None,
             versions: vec![],
             subtitle_size: 1.0,
             subtitle_position: 100.0,
@@ -470,7 +493,8 @@ impl State {
 
     /// The film has subtitles in letters, which a dub can be made from.
     pub fn readable_subtitles(&self) -> bool {
-        self.tracks.iter().any(|t| t.kind == TrackKind::Subtitle && t.codec.as_deref().is_some_and(anuvox_core::subtitles::is_text))
+        self.site.as_ref().is_some_and(|s| !s.subtitles.is_empty())
+            || self.tracks.iter().any(|t| t.kind == TrackKind::Subtitle && t.codec.as_deref().is_some_and(anuvox_core::subtitles::is_text))
     }
 }
 

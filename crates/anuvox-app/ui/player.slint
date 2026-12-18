@@ -41,6 +41,10 @@ export global Player {
     // The film has subtitles in letters, which a dub could be made from.
     in property <bool> readable-subtitles;
     in property <[Choice]> languages;
+    // The open film is from the internet; its quality, and the ones the site has.
+    in property <bool> link;
+    in property <string> quality-text;
+    in property <[Choice]> qualities;
     // The versions of the dub that is heard, newest first.
     in property <[Choice]> versions;
     // The dub that is heard gives each speaker a voice of their own.
@@ -86,6 +90,7 @@ export global Player {
     callback dub() -> bool;
     callback choose-language(int);
     callback choose-version(int);
+    callback choose-quality(int);
     callback choose-spoken(int);
     callback prepare-dub();
     callback save-copy();

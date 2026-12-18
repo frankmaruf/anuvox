@@ -67,8 +67,8 @@ fn account(config: &Config, name: &str) -> String {
     }
 }
 
-pub fn for_player(c: &Config) -> ForPlayer {
-    ForPlayer { player: c.player.clone(), dub: c.dub.clone(), show_notices: false, silent: false }
+pub fn for_player(dirs: &Dirs, c: &Config) -> ForPlayer {
+    ForPlayer { player: c.player.clone(), dub: c.dub.clone(), show_notices: false, silent: false, ytdlp: anuvox_core::online::ytdlp(dirs, c) }
 }
 
 impl Page {
@@ -391,7 +391,7 @@ impl Page {
         match new {
             Ok(c) => {
                 self.keys.replace(Keys::new(&c.shortcuts).0);
-                self.player.send(for_player(&c)).ok(); // fails only when the player has ended
+                self.player.send(for_player(&self.dirs, &c)).ok(); // fails only when the player has ended
                 prefer(&c.player.dub_language);
                 self.config.replace(c);
                 self.know_speakers();

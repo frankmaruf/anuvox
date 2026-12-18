@@ -36,7 +36,7 @@ fn main() -> anyhow::Result<()> {
 
     let mut mpv = vec![format!("--audio-device=pulse/{}", args[2])];
     mpv.extend_from_slice(&args[3..]);
-    let settings = Settings { player: PlayerConfig::default(), dub: DubConfig::default(), show_notices: false, silent: false };
+    let settings = Settings { player: PlayerConfig::default(), dub: DubConfig::default(), show_notices: false, silent: false, ytdlp: Default::default() };
     let mut player = Controller::new(Box::new(MpvProcess::start(&mpv)?), Library::open(&database)?, cache, settings, Box::new(|| None))?;
     player.apply(Command::Open { items: vec![film.clone()], add: false });
     let (_keep_open, commands) = std::sync::mpsc::channel();
