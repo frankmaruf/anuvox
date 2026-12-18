@@ -188,20 +188,7 @@ async fn make(dirs: &Dirs, wish: &Wish, want: watch::Receiver<Want>, tell: &Send
     // A film from the internet: its sound is fetched while the work goes on, and read from the
     // site until it is there. Ending the work ends the fetch; the next one goes on from there.
     let (media, _fetching) = if online::is_link(&address) {
-        let (media, fetch) = from_the_internet(dirs, &config, &cache, &address, target.code).await?;
-        let started = fetch.map(|y| {
-            let mark = media.fetch_mark();
-            std::fs::write(&mark, b"")?;
-            let (to, url, done) = (media.path.clone(), address.clone(), mark.clone());
-            let task = tokio::spawn(async move {
-                if let Err(e) = fetch_sound(&y, &url, &to).await {
-                    tracing::warn!("the sound of {url} could not be fetched: {e:#}");
-                }
-                std::fs::remove_file(&done).ok();
-            });
-            anyhow::Ok(Fetching { task, mark })
-        });
-        (media, started.transpose()?)
+        from_the_internet(dirs, &config, &cache, &address, target.code).await?
     } else {
         (tokio::task::spawn_blocking(move || Media::open(&film)).await??.with_track(track), None)
     };
@@ -275,8 +262,8 @@ async fn fetch_sound(y: &online::Ytdlp, url: &str, to: &std::path::Path) -> Resu
 const RESOLVED_FOR: u64 = 3600;
 
 /// A film from the internet, as yt-dlp describes it, with its subtitles fetched, and the
-/// yt-dlp that fetches its sound if that is not there yet.
-async fn from_the_internet(dirs: &Dirs, config: &Config, cache: &Cache, address: &str, target: &str) -> Result<(Media, Option<online::Ytdlp>)> {
+/// fetch of its sound if that is not there yet. The sound comes first: it takes longest.
+async fn from_the_internet(dirs: &Dirs, config: &Config, cache: &Cache, address: &str, target: &str) -> Result<(Media, Option<Fetching>)> {
     let y = online::ytdlp(dirs, config);
     let note = format!("online {}", online::key(address));
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -308,6 +295,20 @@ async fn from_the_internet(dirs: &Dirs, config: &Config, cache: &Cache, address:
     }
     let media = Media::online(&o, &folder);
     std::fs::create_dir_all(&folder)?;
+    let fetching = if !media.path.is_file() && o.sound_alone {
+        let mark = media.fetch_mark();
+        std::fs::write(&mark, b"")?;
+        let (to, url, done) = (media.path.clone(), address.to_string(), mark.clone());
+        let task = tokio::spawn(async move {
+            if let Err(e) = fetch_sound(&y, &url, &to).await {
+                tracing::warn!("the sound of {url} could not be fetched: {e:#}");
+            }
+            std::fs::remove_file(&done).ok();
+        });
+        Some(Fetching { task, mark })
+    } else {
+        None
+    };
     // The subtitles that may be read: in the language of the dub, the spoken one, English.
     let wanted: Vec<&str> = [Some(target), o.language.as_deref(), Some("en")].into_iter().flatten().collect();
     let (o2, folder2, stem2) = (o.clone(), folder.clone(), stem.clone());
@@ -317,9 +318,7 @@ async fn from_the_internet(dirs: &Dirs, config: &Config, cache: &Cache, address:
         tracing::warn!("some subtitles of {address} could not be fetched: {}", failed.join("; "));
     }
     tracing::debug!("{address}: subtitles fetched");
-    std::fs::create_dir_all(&folder)?;
-    let fetch = (!media.path.is_file() && o.sound_alone).then_some(y);
-    Ok((media, fetch))
+    Ok((media, fetching))
 }
 
 /// Translates through the Claude profile that is chosen at that moment (FR-CC-009).

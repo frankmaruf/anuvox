@@ -14,6 +14,10 @@ use std::{
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
 
+/// How long a site may give nothing before reading from it is given up, in microseconds as
+/// ffmpeg takes it.
+const SITE_SILENT_FOR: &str = "10000000";
+
 /// Makes every stream start at the media's time zero, also when a stream starts late.
 const FROM_ZERO: &str = "aresample=async=1:first_pts=0";
 
@@ -132,7 +136,8 @@ impl Media {
         match &self.stream {
             Some(address) if !self.path.is_file() => {
                 let mut args: Vec<OsString> = self.agent.iter().flat_map(|a| ["-user_agent".into(), a.into()]).collect();
-                args.extend(["-i".into(), address.into()]);
+                // A site that stops giving anything is given up on after a while.
+                args.extend(["-rw_timeout".into(), SITE_SILENT_FOR.into(), "-i".into(), address.into()]);
                 args
             }
             _ => vec!["-i".into(), input(&self.path)],
@@ -184,13 +189,43 @@ impl Media {
 
     fn extract_from(&self, start: f64, end: f64, out: &Path) -> Result<()> {
         let seconds = format!("{:.3}", end - start);
-        run(Command::new("ffmpeg")
-            .args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-t", &seconds, "-i", "anullsrc=r=16000:cl=mono", "-ss", &format!("{start:.3}"), "-t", &seconds])
+        let from_site = self.stream.is_some() && !self.path.is_file();
+        let mut cmd = Command::new("ffmpeg");
+        cmd.args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-t", &seconds, "-i", "anullsrc=r=16000:cl=mono", "-ss", &format!("{start:.3}"), "-t", &seconds])
             .args(self.sound())
             .args(["-filter_complex", &format!("[1:a:{}]{FROM_ZERO},aresample=16000,aformat=channel_layouts=mono[s];[0][s]amix=duration=first:normalize=0[o]", self.track)])
             .args(["-map", "[o]", "-c:a", "pcm_s16le"])
-            .arg(out))?;
-        Ok(())
+            .arg(out);
+        if !(from_site && self.fetching()) {
+            run(&mut cmd)?;
+            return Ok(());
+        }
+        // A site can be slow to give a stretch from the middle, or refuse it; the file being
+        // fetched meanwhile may be complete first, and is read then.
+        let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().context("cannot start ffmpeg. Is it installed?")?;
+        // Read all along, so that ffmpeg never waits for room to say more.
+        let said = child.stderr.take().map(|mut e| {
+            std::thread::spawn(move || {
+                let mut s = String::new();
+                std::io::Read::read_to_string(&mut e, &mut s).ok();
+                s
+            })
+        });
+        loop {
+            if let Some(status) = child.try_wait()? {
+                let said = said.and_then(|t| t.join().ok()).unwrap_or_default();
+                if status.success() {
+                    return Ok(());
+                }
+                bail!("ffmpeg failed: {}", said.trim());
+            }
+            if self.path.is_file() {
+                child.kill().ok();
+                child.wait().ok();
+                return self.extract_from(start, end, out);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
     }
 
     /// Where the copy with the dub track goes by default: next to the original.
@@ -336,6 +371,31 @@ mod tests {
         media.write_dubbed(&out, crate::lang::target("en").unwrap(), Mixer::new(vec![], 0.15), &AtomicBool::new(false)).unwrap();
         let (original, added) = (first_sound(&out, 0), first_sound(&out, 1));
         assert!((original - added).abs() < 0.02 && (original - 1.5).abs() < 0.02, "original {original}, added {added}");
+    }
+
+    #[test]
+    fn a_site_that_says_nothing_gives_way_to_the_fetched_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = dir.path().join("sound.flac");
+        run(Command::new("ffmpeg").args(["-nostdin", "-v", "error", "-f", "lavfi", "-i", "sine=f=400:d=4"]).arg(input(&sound))).unwrap();
+        // A site that takes the question and never answers.
+        let site = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/sound", site.local_addr().unwrap());
+        let o = crate::online::Online { key: "url:x".into(), seconds: 4.0, sound: Some((address, "flac".into())), sound_seekable: true, ..Default::default() };
+        let media = Media::online(&o, dir.path());
+        std::fs::write(media.fetch_mark(), b"").unwrap();
+        let (to, mark) = (media.path.clone(), media.fetch_mark());
+        let fetch = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            std::fs::copy(&sound, &to).unwrap();
+            std::fs::remove_file(mark).unwrap();
+        });
+        let (wav, began) = (dir.path().join("a.wav"), std::time::Instant::now());
+        media.extract_speech(1.0, 3.0, &wav).unwrap();
+        assert!(began.elapsed().as_secs_f64() < 3.0, "read after {:?}", began.elapsed());
+        assert!((crate::wav::read(&wav).unwrap().seconds() - 2.0).abs() < 0.002);
+        fetch.join().unwrap();
+        drop(site);
     }
 
     #[test]

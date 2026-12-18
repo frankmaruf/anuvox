@@ -360,28 +360,31 @@ impl Ytdlp {
     }
 
     /// Fetches subtitles in these languages into a folder, as `stem.LANG.EXT`, where they are
-    /// found as the film's subtitles: straight from their addresses, one request each. A
-    /// failure is no reason to stop; it is told.
+    /// found as the film's subtitles: straight from their addresses, one request each, all at
+    /// once, since a site can take seconds for each. A failure is no reason to stop; it is told.
     pub fn fetch_subtitles(o: &Online, languages: &[&str], folder: &Path, stem: &str) -> Vec<String> {
-        let mut failed = Vec::new();
-        for (lang, address, ext) in o.subtitle_files.iter().filter(|(l, ..)| languages.iter().any(|w| crate::lang::same(w, l))) {
+        let one = |lang: &str, address: &str, ext: &str| -> Option<String> {
             let to = folder.join(format!("{stem}.{lang}.{ext}"));
             if to.is_file() {
-                continue;
+                return None;
             }
             let tmp = folder.join(format!("{stem}.{lang}.part"));
             let got = std::process::Command::new("ffmpeg")
-                .args(["-nostdin", "-v", "error", "-y", "-i", address, "-c", "copy", "-f", if ext == "srt" { "srt" } else { "webvtt" }])
+                .args(["-nostdin", "-v", "error", "-y", "-rw_timeout", "20000000", "-i", address, "-c", "copy", "-f", if ext == "srt" { "srt" } else { "webvtt" }])
                 .arg(&tmp)
                 .stdin(Stdio::null())
                 .output();
             match got {
-                Ok(out) if out.status.success() && std::fs::rename(&tmp, &to).is_ok() => {}
-                Ok(out) => failed.push(format!("{lang}: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or_default())),
-                Err(e) => failed.push(format!("{lang}: {e}")),
+                Ok(out) if out.status.success() && std::fs::rename(&tmp, &to).is_ok() => None,
+                Ok(out) => Some(format!("{lang}: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or_default())),
+                Err(e) => Some(format!("{lang}: {e}")),
             }
-        }
-        failed
+        };
+        let wanted = o.subtitle_files.iter().filter(|(l, ..)| languages.iter().any(|w| crate::lang::same(w, l)));
+        std::thread::scope(|s| {
+            let fetches: Vec<_> = wanted.map(|(lang, address, ext)| s.spawn(move || one(lang, address, ext))).collect();
+            fetches.into_iter().filter_map(|f| f.join().ok().flatten()).collect()
+        })
     }
 
     /// The command that fetches the sound of a link into `to`, leaving out formats the site
