@@ -1,6 +1,7 @@
 //! Makes dubs while a film is watched. The work runs on a thread of its own, with its own
 //! connection to the database, and ends with everything it started when the studio closes.
 
+pub mod assistant;
 pub mod engines;
 
 use anuvox_core::{

@@ -181,7 +181,7 @@ mod tests {
         assert!(t.contains("[0:00:10] Hello | হ্যালো") && t.contains("‹/transcript›"), "{t}");
         assert!(film.transcript(200.0, 300.0).contains("nothing is said here"));
         // No spoilers: what comes later is not shown.
-        assert!(!film.transcript_tool(&serde_json::json!({})).contains("Ignore"), "the line at 60 s is before 75 s");
+        assert!(film.transcript_tool(&serde_json::json!({})).contains("Ignore"), "the line at 60 s is before 75 s");
         let early = Film { position: 30.0, ..film };
         assert!(!early.transcript_tool(&serde_json::json!({"to": 1000})).contains("Ignore"));
     }

@@ -13,6 +13,7 @@ workspace = true
 anuvox-core.workspace = true
 anuvox-engines.workspace = true
 anuvox-llm.workspace = true
+blake3.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 tokio.workspace = true

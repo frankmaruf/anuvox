@@ -462,6 +462,7 @@ dependencies = [
  "anuvox-player",
  "anyhow",
  "async-trait",
+ "blake3",
  "tempfile",
  "tokio",
  "tracing",

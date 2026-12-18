@@ -1,0 +1,195 @@
+//! The assistant service with stand-ins: Claude Code (tools/stand-ins/claude) and services with
+//! a key (anuvox_llm::stand_in). No account, no cost, no real plan, nothing left running.
+
+use anuvox_core::{
+    chat::Role,
+    config::Dirs,
+    library::Library,
+    secrets::{Memory, Secrets, provider_key},
+};
+use anuvox_llm::{
+    chat::{Decision, End, Film, FilmLine},
+    stand_in::{KEY, StandIn},
+};
+use anuvox_studio::assistant::{Ask, Assistant, Choice, News};
+use std::{path::Path, sync::Arc, time::Duration};
+
+struct Place {
+    _dir: tempfile::TempDir,
+    root: std::path::PathBuf,
+    dirs: Dirs,
+    server: StandIn,
+    _runtime: tokio::runtime::Runtime,
+}
+
+impl Place {
+    fn new() -> Place {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let dirs = Dirs { config: root.join("config"), data: root.join("data"), cache: root.join("cache") };
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let server = runtime.block_on(StandIn::start()).unwrap();
+        let claude = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/stand-ins/claude").canonicalize().unwrap();
+        for p in ["one", "two"] {
+            std::fs::create_dir_all(root.join(p)).unwrap();
+        }
+        let config = format!(
+            r#"schema = 1
+[translation]
+profile = "one"
+
+[[claude_profiles]]
+name = "one"
+config_dir = "{one}"
+binary = "{claude}"
+
+[[claude_profiles]]
+name = "two"
+config_dir = "{two}"
+binary = "{claude}"
+
+[[providers]]
+name = "Stand-in"
+kind = "openai"
+base_url = "{openai}"
+
+[[providers]]
+name = "Stand-in Claude"
+kind = "anthropic"
+base_url = "{anthropic}"
+
+[[providers]]
+name = "No key yet"
+kind = "openai"
+base_url = "{openai}"
+"#,
+            one = root.join("one").display(),
+            two = root.join("two").display(),
+            claude = claude.display(),
+            openai = server.openai(),
+            anthropic = server.anthropic()
+        );
+        std::fs::create_dir_all(&dirs.config).unwrap();
+        std::fs::write(dirs.config.join("config.toml"), config).unwrap();
+        Place { _dir: dir, root, dirs, server, _runtime: runtime }
+    }
+
+    fn assistant(&self) -> Assistant {
+        let secrets = Memory::default();
+        for p in ["Stand-in", "Stand-in Claude"] {
+            secrets.set(&provider_key(p), KEY).unwrap();
+        }
+        Assistant::start(&self.dirs, Arc::new(secrets)).unwrap()
+    }
+
+    fn behave(&self, profile: &str, how: &str) {
+        std::fs::write(self.root.join(profile).join("behave"), how).unwrap();
+    }
+
+    /// Programs of this place that still run.
+    fn running(&self) -> usize {
+        let out = std::process::Command::new("pgrep").args(["-f", &self.root.display().to_string()]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).lines().count()
+    }
+}
+
+fn film() -> Film {
+    Film { title: "Aitakute".into(), position: 90.0, duration: 1263.0, lines: vec![FilmLine { start: 10.0, end: 12.0, said: "Aiko, wait".into(), translated: None }] }
+}
+
+fn question(a: &Assistant, text: &str) {
+    a.ask(Ask::Question { key: "film".into(), text: text.into(), film: film() });
+}
+
+/// Waits for the end of an answer; wishes get `decide`.
+fn end(a: &Assistant, decide: Decision) -> (News, Vec<News>) {
+    let (mut seen, until) = (vec![], std::time::Instant::now() + Duration::from_secs(20));
+    while std::time::Instant::now() < until {
+        match a.news() {
+            Some(News::Wish { wish, .. }) => {
+                a.ask(Ask::Decide { id: wish.id.clone(), decision: decide });
+                seen.push(News::Wish { key: "film".into(), wish });
+            }
+            Some(n @ (News::Answered { .. } | News::Failed { .. })) => return (n, seen),
+            Some(n) => seen.push(n),
+            None => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+    panic!("no answer: {seen:?}")
+}
+
+fn answer(a: &Assistant) -> String {
+    match end(a, Decision::Deny).0 {
+        News::Answered { said, end: End::Answered, .. } => said.text,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn one_conversation_goes_on_through_every_backend() {
+    let p = Place::new();
+    let a = p.assistant();
+    question(&a, "Who is she?");
+    assert_eq!(answer(&a), "You asked: Who is she? Earlier questions: 0.");
+    a.ask(Ask::Choose(Choice { backend: Some("Stand-in".into()), model: Some("stand-in-large".into()), ..Choice::default() }));
+    question(&a, "And him?");
+    assert_eq!(answer(&a), "You asked: And him? Earlier questions: 1.");
+    a.ask(Ask::Choose(Choice { backend: Some("Stand-in Claude".into()), model: Some("stand-in-large".into()), ..Choice::default() }));
+    question(&a, "Where are they?");
+    assert_eq!(answer(&a), "You asked: Where are they? Earlier questions: 2.");
+    // Back to Claude Code with another profile: a new session, told what was said.
+    a.ask(Ask::Choose(Choice { backend: Some(String::new()), profile: Some("two".into()), ..Choice::default() }));
+    question(&a, "Why?");
+    assert_eq!(answer(&a), "You asked: Why? Earlier questions: 0.");
+    let heard = std::fs::read_to_string(p.root.join("two/heard")).unwrap();
+    assert!(heard.contains("User: Who is she?") && heard.contains("User: Where are they?"), "{heard}");
+    drop(a);
+    let c = Library::open(&p.dirs.data.join("anuvox.db")).unwrap().conversation("film").unwrap();
+    let by: Vec<&str> = c.said.iter().filter(|s| s.role == Role::Assistant).map(|s| s.by.as_deref().unwrap_or_default()).collect();
+    assert_eq!(by, ["claude-code:default", "Stand-in:stand-in-large", "Stand-in Claude:stand-in-large", "claude-code:default"]);
+    assert!(c.session.unwrap().profile.ends_with("two"));
+    assert_eq!(p.running(), 0, "nothing goes on running");
+    assert_eq!(p.server.requests().iter().filter(|r| r.method == "POST").count(), 2);
+}
+
+#[test]
+fn a_wish_reaches_the_window_and_a_no_is_kept() {
+    let p = Place::new();
+    p.behave("one", "write");
+    let a = p.assistant();
+    question(&a, "Save the names");
+    let (n, seen) = end(&a, Decision::Deny);
+    assert!(matches!(&n, News::Answered { said, .. } if said.text == "I was not allowed to write the file."), "{n:?}");
+    assert!(seen.iter().any(|n| matches!(n, News::Wish { .. })), "{seen:?}");
+    assert!(!p.root.join("one/written").exists());
+}
+
+#[test]
+fn failures_say_why_and_offer_the_others_and_a_stop_stops() {
+    let p = Place::new();
+    let a = p.assistant();
+    a.ask(Ask::Choose(Choice { backend: Some("No key yet".into()), model: Some("m".into()), ..Choice::default() }));
+    question(&a, "Hi");
+    match end(&a, Decision::Deny).0 {
+        News::Failed { why, others, question, .. } => {
+            assert!(why.contains("has no key yet") && question == "Hi", "{why}");
+            assert_eq!(others, ["Claude Code", "Stand-in", "Stand-in Claude"]);
+        }
+        other => panic!("{other:?}"),
+    }
+    a.ask(Ask::Choose(Choice { backend: Some("Stand-in".into()), ..Choice::default() }));
+    question(&a, "Hi");
+    assert!(matches!(end(&a, Decision::Deny).0, News::Failed { why, .. } if why.contains("choose a model")));
+    // A stop ends a slow answer; the next question is answered.
+    a.ask(Ask::Choose(Choice::default()));
+    p.behave("one", "slow");
+    question(&a, "Long one");
+    std::thread::sleep(Duration::from_millis(300));
+    a.ask(Ask::Stop);
+    assert!(matches!(end(&a, Decision::Deny).0, News::Failed { why, .. } if why == "stopped"));
+    p.behave("one", "");
+    question(&a, "Short one");
+    assert!(answer(&a).starts_with("You asked: Short one"));
+    drop(a);
+    assert_eq!(p.running(), 0);
+}
