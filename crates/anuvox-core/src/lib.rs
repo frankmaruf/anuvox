@@ -2,6 +2,7 @@
 //! No user interface code and no concrete engines live here.
 
 pub mod cache;
+pub mod chat;
 pub mod config;
 pub mod dubber;
 pub mod engine;
@@ -14,6 +15,7 @@ pub mod online;
 pub mod pieces;
 pub mod prepare;
 pub mod script;
+pub mod secrets;
 pub mod speakers;
 pub mod srt;
 pub mod subtitles;

@@ -1,0 +1,324 @@
+//! The assistant through the installed Claude Code program (section 9.3): it answers with its
+//! own login and tools, confined as S-3 measured (M0-results.md).
+//!
+//! - The profile's hooks, plugins, connectors and memory are left out (`--safe-mode`): with words
+//!   from a film in the conversation, a connector that reaches out is a way out for them.
+//! - The process works in a folder of its own that holds only the film's transcript, since
+//!   reading inside its folder asks nobody. Allowed folders are added by path only.
+//! - Every allow-rule names a folder: an unscoped one lets the tool go anywhere (S-3 T5).
+//! - Anything else a tool wants comes to Anuvox as a question (`can_use_tool`, the relay S-3
+//!   proved), and is refused when nobody answers.
+//!
+//! Supported Claude Code versions: 2.1.346 (S-3) to 2.1.352 (flags checked 2026-12-18).
+//! Unknown events and fields are ignored: the stream's format may grow.
+
+use crate::{
+    chat::{Answer, Backend, Decision, End, Event, Film, Risk, SYSTEM, Wish},
+    claude_code::ClaudeCode,
+};
+use anuvox_core::chat::{Conversation, Role, Session};
+use anyhow::{Context, Result, bail};
+use async_trait::async_trait;
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
+    process::{Child, ChildStdin, ChildStdout},
+    sync::mpsc::{UnboundedReceiver, UnboundedSender},
+};
+
+/// A wish nobody answers in this time is refused.
+const WAIT_FOR_DECISION: Duration = Duration::from_secs(300);
+
+/// What Claude Code may do on its own (FR-SEC-002).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// Read the transcript and the allowed folders; nothing else, nothing asked.
+    ReadOnly,
+    /// Read the transcript and the allowed folders; anything else is asked.
+    Ask,
+    /// Also write in the allowed folders and run commands in a sandbox that reads only them,
+    /// unless a transcript in the conversation makes those ask too (FR-SEC-003).
+    Trusted,
+}
+
+pub struct ClaudeAssistant {
+    claude: ClaudeCode,
+    /// The profile's folder, or empty for Claude Code's own default.
+    profile: String,
+    access: Access,
+    allowed: Vec<PathBuf>,
+    guard: bool,
+    /// The process's folder: the transcript and nothing else.
+    work: PathBuf,
+    running: Option<Running>,
+    session: Option<String>,
+    /// How many turns of the conversation the session holds.
+    known: usize,
+}
+
+struct Running {
+    _child: Child,
+    stdin: ChildStdin,
+    out: Lines<BufReader<ChildStdout>>,
+}
+
+/// A new session id: a version 4 UUID from the time, the process and a count.
+fn new_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let seed = format!("{:?} {} {}", std::time::SystemTime::now(), std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
+    let b = blake3::hash(seed.as_bytes());
+    let mut b: [u8; 16] = b.as_bytes()[..16].try_into().expect("16 bytes");
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
+}
+
+/// A folder as an allow-rule takes it: `//` before an absolute path.
+fn rule(tool: &str, dir: &Path) -> String {
+    format!("{tool}(/{}/**)", dir.display())
+}
+
+/// How dangerous a tool's wish is, and what it touches, in words.
+fn wish(tool: &str, input: &Value) -> (Risk, String) {
+    let field = |k: &str| input[k].as_str().unwrap_or_default().to_string();
+    match tool {
+        "Read" | "Glob" | "Grep" | "LS" => (Risk::Read, [field("file_path"), field("path"), field("pattern")].into_iter().find(|s| !s.is_empty()).unwrap_or_default()),
+        "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => (Risk::Write, [field("file_path"), field("notebook_path")].into_iter().find(|s| !s.is_empty()).unwrap_or_default()),
+        "Bash" | "BashOutput" | "KillShell" => (Risk::Command, field("command")),
+        "WebFetch" | "WebSearch" => (Risk::Network, [field("url"), field("query")].into_iter().find(|s| !s.is_empty()).unwrap_or_default()),
+        _ => (Risk::Other, input.to_string().chars().take(200).collect()),
+    }
+}
+
+/// What a running tool is shown as.
+fn working(tool: &str, input: &Value) -> String {
+    let (_, what) = wish(tool, input);
+    let what = Path::new(&what).file_name().filter(|_| !what.contains(' ')).map_or(what.clone(), |n| n.to_string_lossy().into_owned());
+    if what.is_empty() { tool.to_string() } else { format!("{tool}: {what}") }
+}
+
+impl ClaudeAssistant {
+    pub fn new(claude: ClaudeCode, access: Access, allowed: Vec<PathBuf>, guard: bool, work: PathBuf) -> Self {
+        let profile = claude.config_dir.as_ref().map(|d| d.display().to_string()).unwrap_or_default();
+        ClaudeAssistant { claude, profile, access, allowed, guard, work, running: None, session: None, known: 0 }
+    }
+
+    /// Everything Claude Code is told, besides where the session is.
+    fn flags(&self) -> Vec<String> {
+        let mut f: Vec<String> =
+            ["--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--safe-mode"].map(String::from).into();
+        if !self.claude.model.is_empty() {
+            f.extend(["--model".into(), self.claude.model.clone()]);
+        }
+        if !self.claude.effort.is_empty() {
+            f.extend(["--effort".into(), self.claude.effort.clone()]);
+        }
+        f.extend(["--append-system-prompt".into(), format!("{SYSTEM} The transcript of the film so far is in transcript.txt in your working folder.")]);
+        for dir in &self.allowed {
+            f.extend(["--add-dir".into(), dir.display().to_string()]);
+        }
+        let reads = || self.allowed.iter().flat_map(|d| ["Read", "Glob", "Grep"].map(|t| rule(t, d))).collect::<Vec<_>>();
+        match self.access {
+            Access::ReadOnly => {
+                f.extend(["--restricted", "--tools", "Read,Glob,Grep", "--permission-mode", "dontAsk", "--permission-prompts", "none"].map(String::from));
+                let mut rules = reads();
+                rules.extend(["Read", "Glob", "Grep"].map(|t| rule(t, &self.work)));
+                f.extend(["--allowedTools".into(), rules.join(",")]);
+            }
+            Access::Ask | Access::Trusted => {
+                f.extend(["--tools", "Read,Glob,Grep,Write,Edit,Bash,WebFetch,WebSearch", "--permission-mode", "default"].map(String::from));
+                f.extend(["--permission-prompts", "host", "--permission-prompt-tool", "stdio"].map(String::from));
+                let mut rules = reads();
+                if self.access == Access::Trusted && !self.guard {
+                    rules.extend(self.allowed.iter().flat_map(|d| ["Write", "Edit"].map(|t| rule(t, d))));
+                }
+                if !rules.is_empty() {
+                    f.extend(["--allowedTools".into(), rules.join(",")]);
+                }
+                if self.access == Access::Trusted {
+                    // Commands run in a sandbox that reads only the allowed folders (S-3 T6y to T6s).
+                    let home = std::env::var_os("HOME").map(|h| PathBuf::from(h).display().to_string()).unwrap_or_default();
+                    let deny: Vec<&str> = [home.as_str(), "/tmp", "/mnt", "/media", "/run"].into_iter().filter(|d| !d.is_empty()).collect();
+                    let mut allow: Vec<String> = self.allowed.iter().map(|d| d.display().to_string()).collect();
+                    allow.push(self.work.display().to_string());
+                    let settings = json!({"sandbox": {"enabled": true, "autoAllowBashIfSandboxed": !self.guard, "allowUnsandboxedCommands": false,
+                        "filesystem": {"denyRead": deny, "allowRead": allow}}});
+                    f.extend(["--settings".into(), settings.to_string()]);
+                }
+            }
+        }
+        f
+    }
+
+    fn start(&self, session: &str, resume: bool) -> Result<Running> {
+        std::fs::create_dir_all(&self.work)?;
+        let mut child = self
+            .claude
+            .command()
+            .current_dir(&self.work)
+            .args(self.flags())
+            .args([if resume { "--resume" } else { "--session-id" }, session])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .with_context(|| format!("cannot start Claude Code at {}", self.claude.binary.display()))?;
+        let (stdin, stdout) = (child.stdin.take().context("stdin")?, child.stdout.take().context("stdout")?);
+        Ok(Running { _child: child, stdin, out: BufReader::new(stdout).lines() })
+    }
+
+    async fn send(r: &mut Running, line: Value) -> Result<()> {
+        r.stdin.write_all(format!("{line}\n").as_bytes()).await.context("Claude Code closed its input")?;
+        Ok(r.stdin.flush().await?)
+    }
+}
+
+#[async_trait]
+impl Backend for ClaudeAssistant {
+    fn id(&self) -> String {
+        format!("claude-code:{}", if self.claude.model.is_empty() { "default" } else { &self.claude.model })
+    }
+
+    async fn answer(&mut self, conversation: &Conversation, film: &Film, events: &UnboundedSender<Event>, decisions: &mut UnboundedReceiver<(String, Decision)>) -> Result<Answer> {
+        let Some(question) = conversation.question() else { bail!("there is no question to answer") };
+        // The conversation's own session, if it was this profile's.
+        if self.session.is_none()
+            && let Some(s) = conversation.session.as_ref().filter(|s| s.profile == self.profile)
+        {
+            (self.session, self.known) = (Some(s.id.clone()), s.known);
+        }
+        let resume = self.session.is_some();
+        let session = self.session.get_or_insert_with(new_id).clone();
+        std::fs::create_dir_all(&self.work)?;
+        std::fs::write(self.work.join("transcript.txt"), format!("{}\n{}\n", film.context(), film.transcript(0.0, film.position + 1.0)))?;
+        // What the session does not hold yet goes with the question.
+        let missed = &conversation.said[self.known.min(conversation.said.len() - 1)..conversation.said.len() - 1];
+        let mut message = film.context();
+        if !missed.is_empty() {
+            message += "\nEarlier in this conversation, with another assistant:";
+            for s in missed {
+                message += &format!("\n{}: {}", if s.role == Role::User { "User" } else { "Assistant" }, s.text);
+            }
+            message += "\nNow:";
+        }
+        message = format!("{message}\n{question}");
+        let mut r = match self.running.take() {
+            Some(r) => r,
+            None => self.start(&session, resume)?,
+        };
+        Self::send(&mut r, json!({"type": "user", "message": {"role": "user", "content": message}, "parent_tool_use_id": null})).await?;
+        let mut text = String::new();
+        loop {
+            let Some(line) = r.out.next_line().await? else { bail!("Claude Code stopped before it answered") };
+            let Ok(e) = serde_json::from_str::<Value>(&line) else { continue };
+            match e["type"].as_str() {
+                Some("stream_event") if e["event"]["delta"]["type"] == "text_delta" => {
+                    if let Some(t) = e["event"]["delta"]["text"].as_str() {
+                        text += t;
+                        events.send(Event::Text(t.into())).ok();
+                    }
+                }
+                Some("assistant") => {
+                    for c in e["message"]["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "tool_use") {
+                        events.send(Event::Working(working(c["name"].as_str().unwrap_or("a tool"), &c["input"]))).ok();
+                    }
+                }
+                Some("control_request") if e["request"]["subtype"] == "can_use_tool" => {
+                    let (id, req) = (e["request_id"].as_str().unwrap_or_default().to_string(), &e["request"]);
+                    let tool = req["tool_name"].as_str().unwrap_or("a tool").to_string();
+                    let (risk, what) = wish(&tool, &req["input"]);
+                    events.send(Event::Ask(Wish { id: id.clone(), tool, risk, what })).ok();
+                    let decided = tokio::time::timeout(WAIT_FOR_DECISION, async {
+                        while let Some((asked, d)) = decisions.recv().await {
+                            if asked == id {
+                                return d;
+                            }
+                        }
+                        Decision::Deny
+                    })
+                    .await
+                    .unwrap_or(Decision::Deny);
+                    let response = match decided {
+                        Decision::Allow => json!({"behavior": "allow", "updatedInput": req["input"]}),
+                        Decision::Deny => json!({"behavior": "deny", "message": "The user did not allow this."}),
+                    };
+                    Self::send(&mut r, json!({"type": "control_response", "response": {"subtype": "success", "request_id": id, "response": response}})).await?;
+                }
+                Some("result") => {
+                    self.running = Some(r);
+                    if let Some(id) = e["session_id"].as_str().filter(|id| !id.is_empty()) {
+                        self.session = Some(id.into());
+                    }
+                    if e["is_error"].as_bool() != Some(false) {
+                        let errors = e["errors"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("; "));
+                        let why = e["result"]
+                            .as_str()
+                            .map(String::from)
+                            .or(errors)
+                            .filter(|w| !w.is_empty())
+                            .unwrap_or_else(|| e["subtype"].as_str().unwrap_or("no reason given").into());
+                        self.running = None;
+                        bail!("Claude Code: {why}");
+                    }
+                    self.known = conversation.said.len() + 1;
+                    let end = match e["stop_reason"].as_str() {
+                        Some("refusal") => End::Refused(None),
+                        Some("max_tokens") => End::CutOff,
+                        _ => End::Answered,
+                    };
+                    return Ok(Answer { text: e["result"].as_str().map_or(text, String::from), end });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn session(&self) -> Option<Session> {
+        self.session.as_ref().map(|id| Session { profile: self.profile.clone(), id: id.clone(), known: self.known })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn claude() -> ClaudeCode {
+        ClaudeCode { binary: "claude".into(), config_dir: Some("/p".into()), model: "sonnet".into(), effort: String::new() }
+    }
+
+    #[test]
+    fn every_rule_names_a_folder_and_nothing_inherits_the_profile() {
+        let allowed = vec![PathBuf::from("/films/notes")];
+        for access in [Access::ReadOnly, Access::Ask, Access::Trusted] {
+            for guard in [true, false] {
+                let f = ClaudeAssistant::new(claude(), access, allowed.clone(), guard, "/w".into()).flags();
+                assert!(f.contains(&"--safe-mode".to_string()), "{access:?}");
+                let rules = f.iter().position(|x| x == "--allowedTools").map(|i| f[i + 1].clone()).unwrap_or_default();
+                assert!(rules.split(',').filter(|r| !r.is_empty()).all(|r| r.ends_with("/**)") && r.contains("(//")), "{access:?}: {rules}");
+                let mode = &f[f.iter().position(|x| x == "--permission-mode").unwrap() + 1];
+                match access {
+                    Access::ReadOnly => assert!(mode == "dontAsk" && f.contains(&"--restricted".into()) && !rules.contains("Write")),
+                    _ => assert!(mode == "default" && f.contains(&"stdio".into())),
+                }
+                // A transcript in the conversation keeps writing and commands asking.
+                assert_eq!(rules.contains("Write"), access == Access::Trusted && !guard, "{access:?} {guard}");
+                if access == Access::Trusted {
+                    let s = &f[f.iter().position(|x| x == "--settings").unwrap() + 1];
+                    assert!(s.contains("\"allowUnsandboxedCommands\":false") && s.contains("\"/run\""), "{s}");
+                    assert_eq!(s.contains("\"autoAllowBashIfSandboxed\":true"), !guard);
+                }
+            }
+        }
+        let id = new_id();
+        assert!(id.len() == 36 && id.as_bytes()[14] == b'4' && id != new_id(), "{id}");
+        assert_eq!(wish("Bash", &json!({"command": "rm -rf /"})), (Risk::Command, "rm -rf /".into()));
+        assert_eq!(working("Read", &json!({"file_path": "/w/transcript.txt"})), "Read: transcript.txt");
+    }
+}

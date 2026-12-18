@@ -45,7 +45,7 @@ pub struct Account {
 
 impl ClaudeCode {
     /// A clean environment: nothing from a surrounding Claude Code session leaks in.
-    fn command(&self) -> Command {
+    pub(crate) fn command(&self) -> Command {
         let mut c = Command::new(&self.binary);
         c.env_clear().kill_on_drop(true);
         const KEEP: &[&str] = &[

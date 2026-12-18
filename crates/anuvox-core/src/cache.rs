@@ -12,7 +12,7 @@ use std::{
 };
 
 /// Each entry upgrades the database by one version.
-const MIGRATIONS: &[&str] = &[
+pub(crate) const MIGRATIONS: &[&str] = &[
     "
     CREATE TABLE transcript (key TEXT PRIMARY KEY, media TEXT NOT NULL, lang TEXT NOT NULL, lines TEXT NOT NULL);
     CREATE TABLE translation (transcript TEXT NOT NULL, engine TEXT NOT NULL, target TEXT NOT NULL, line INTEGER NOT NULL,
@@ -41,6 +41,8 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE output ADD COLUMN booster REAL NOT NULL DEFAULT 100;
      ALTER TABLE output ADD COLUMN clear_speech INTEGER NOT NULL DEFAULT 0;
      UPDATE output SET booster = MIN(400, 100 * (volume / 100) * (volume / 100)), volume = 100 WHERE volume > 100;",
+    // What was said with the assistant about each film, as JSON (see chat::Conversation).
+    "CREATE TABLE conversation (key TEXT PRIMARY KEY, data TEXT NOT NULL);",
 ];
 
 pub struct Cache {

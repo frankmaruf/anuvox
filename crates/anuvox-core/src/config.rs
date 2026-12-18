@@ -43,6 +43,10 @@ pub struct Config {
     pub voices: BTreeMap<String, Voice>,
     pub dub: DubConfig,
     pub player: PlayerConfig,
+    pub assistant: AssistantConfig,
+    /// Services with a key, added by the user (section 9.2). None is assumed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub providers: Vec<Provider>,
     /// Keys and the commands they send, as described in the README. They are added to mpv's.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub shortcuts: BTreeMap<String, toml::Value>,
@@ -336,6 +340,8 @@ impl Default for Config {
             voices: usual_voices(),
             dub: DubConfig::default(),
             player: PlayerConfig::default(),
+            assistant: AssistantConfig::default(),
+            providers: vec![],
             shortcuts: BTreeMap::new(),
         }
     }
@@ -349,6 +355,91 @@ impl Default for AsrConfig {
             model: "whisper/ggml-large-v3-turbo-q5_0.bin".into(),
             vad_model: "whisper/ggml-silero-v6.2.0.bin".into(),
             gpu: true,
+        }
+    }
+}
+
+/// The kind of interface a provider has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderKind {
+    /// OpenAI's chat API, which many providers copy (FR-LLM-002).
+    #[default]
+    Openai,
+    /// Anthropic's Messages API.
+    Anthropic,
+}
+
+/// A service reached with a key. The key itself is in the system's keyring, never here.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Provider {
+    pub name: String,
+    #[serde(default)]
+    pub kind: ProviderKind,
+    pub base_url: String,
+    /// It needs a key; a server on this computer may not.
+    #[serde(default = "yes")]
+    pub key: bool,
+    /// It reports the tokens used in a stream when asked to; some servers refuse to be asked.
+    #[serde(default = "yes")]
+    pub usage_in_stream: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Providers offered when one is added: `presets/providers.toml`.
+pub fn provider_presets() -> Vec<Provider> {
+    #[derive(Deserialize)]
+    struct File {
+        preset: Vec<Provider>,
+    }
+    toml::from_str::<File>(include_str!("../presets/providers.toml")).map(|f| f.preset).unwrap_or_default()
+}
+
+/// What the assistant may do on its own (FR-SEC-002). "Trusted" is chosen for one conversation
+/// at a time in the panel, never kept.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Level {
+    /// Reading the transcript and the allowed folders; anything else is asked.
+    #[default]
+    Ask,
+    /// Reading the transcript and the allowed folders, nothing else at all.
+    ReadOnly,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AssistantConfig {
+    /// Empty: Claude Code. Otherwise the name of a provider.
+    pub backend: String,
+    /// Empty: the backend's own choice.
+    pub model: String,
+    pub effort: String,
+    /// For Claude Code: a Claude profile's name; empty uses the translation's.
+    pub profile: String,
+    pub level: Level,
+    /// Folders the assistant may read, besides the film's transcript (FR-SEC-001).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub allowed_dirs: Vec<PathBuf>,
+    /// While a transcript is in the conversation, writing files, running commands and the
+    /// internet always ask, whatever the level (FR-SEC-003). Switched off only deliberately.
+    pub guard_transcript: bool,
+}
+
+impl Default for AssistantConfig {
+    fn default() -> Self {
+        AssistantConfig {
+            backend: String::new(),
+            model: String::new(),
+            effort: String::new(),
+            profile: String::new(),
+            level: Level::Ask,
+            allowed_dirs: vec![],
+            guard_transcript: true,
         }
     }
 }
@@ -664,6 +755,8 @@ mod tests {
         c.translation.profile = "work".into();
         assert!(c.translation_profile().is_err());
         c.claude_profiles.push(ClaudeProfile { name: "work".into(), config_dir: "/x".into(), binary: None });
+        let presets = provider_presets();
+        assert!(presets.len() >= 6 && presets.iter().any(|p| p.kind == ProviderKind::Anthropic) && presets.iter().any(|p| !p.key), "{presets:?}");
         assert_eq!(c.translation_profile().unwrap().unwrap().config_dir, PathBuf::from("/x"));
     }
 }

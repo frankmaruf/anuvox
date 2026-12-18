@@ -1,0 +1,35 @@
+# Providers offered when one is added in the settings. This is data, not code: when a provider
+# changes its address, change it here, or add the provider by hand in the settings.
+# kind: "anthropic" (Messages API) or "openai" (OpenAI's chat API, which many providers copy).
+
+[[preset]]
+name = "Anthropic"
+kind = "anthropic"
+base_url = "https://api.anthropic.com"
+
+[[preset]]
+name = "OpenAI"
+kind = "openai"
+base_url = "https://api.openai.com/v1"
+
+[[preset]]
+name = "DeepSeek"
+kind = "openai"
+base_url = "https://api.deepseek.com"
+
+[[preset]]
+name = "Moonshot (Kimi)"
+kind = "openai"
+# From Moonshot's own guide, read 2026-12-18.
+base_url = "https://api.moonshot.ai/v1"
+
+[[preset]]
+name = "OpenRouter"
+kind = "openai"
+base_url = "https://openrouter.ai/api/v1"
+
+[[preset]]
+name = "Ollama on this computer"
+kind = "openai"
+base_url = "http://localhost:11434/v1"
+key = false

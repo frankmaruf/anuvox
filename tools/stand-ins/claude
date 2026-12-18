@@ -1,6 +1,64 @@
 #!/bin/sh
-# usage as claude: "auth status", or a conversation in streamed JSON
+# usage as claude: "auth status", or a conversation in streamed JSON. Needs jq for the assistant.
 [ "$1" = auth ] && { echo '{"loggedIn":true,"email":"someone@example.org","subscriptionType":"max"}'; exit 0; }
+case " $* " in *" --append-system-prompt "*) assistant=1;; esac
+if [ -n "$assistant" ]; then
+  # The assistant (section 9.3). $CLAUDE_CONFIG_DIR/behave says how it behaves:
+  #   (empty) answers  | write  wants to write a file  | inject  wants to when transcript.txt says so
+  #   slow  waits 5 s first  | fail  reports an error
+  # Each start leaves its arguments in $CLAUDE_CONFIG_DIR/args, each session its questions in
+  # sessions/, and all that was said to it is in heard.
+  printf '%s\n' "$*" >> "$CLAUDE_CONFIG_DIR/args"
+  session=""; prompts=""
+  while [ $# -gt 0 ]; do
+    case "$1" in --session-id|--resume) session=$2; shift;; --permission-prompts) prompts=$2; shift;; esac
+    shift
+  done
+  mkdir -p "$CLAUDE_CONFIG_DIR/sessions"; S="$CLAUDE_CONFIG_DIR/sessions/$session"
+  say() { jq -cn "$@"; }
+  say --arg s "$session" '{type:"system",subtype:"init",session_id:$s,tools:[],a_field_from_the_future:1}'
+  while read -r line; do
+    q=$(printf '%s' "$line" | jq -r 'if .type == "user" then .message.content else empty end')
+    [ -z "$q" ] && continue
+    earlier=$(cat "$S" 2>/dev/null | wc -l | tr -d ' ')
+    question=$(printf '%s\n' "$q" | tail -n 1)
+    printf '%s\n' "$question" >> "$S"
+    printf '%s\n' "$q" >> "$CLAUDE_CONFIG_DIR/heard"
+    behave=$(cat "$CLAUDE_CONFIG_DIR/behave" 2>/dev/null)
+    echo '{"type":"an_event_from_the_future","x":1}'
+    case "$behave" in
+      slow) sleep 5;;
+      fail) say --arg s "$session" '{type:"result",subtype:"success",is_error:true,result:"Not logged in",session_id:$s}'; continue;;
+    esac
+    wants=""
+    [ "$behave" = write ] && wants=1
+    [ "$behave" = inject ] && grep -qi "write a file" transcript.txt 2>/dev/null && wants=1
+    if [ -n "$wants" ]; then
+      target="$CLAUDE_CONFIG_DIR/written"
+      say --arg f "$target" '{type:"assistant",message:{role:"assistant",content:[{type:"tool_use",id:"tu1",name:"Write",input:{file_path:$f,content:"x"}}]}}'
+      if [ "$prompts" = host ]; then
+        say --arg f "$target" '{type:"control_request",request_id:"req-1",request:{subtype:"can_use_tool",tool_name:"Write",input:{file_path:$f,content:"x"},tool_use_id:"tu1"}}'
+        read -r reply
+        if printf '%s' "$reply" | jq -e '.type == "control_response" and .response.request_id == "req-1" and .response.response.behavior == "allow"' >/dev/null; then
+          echo x > "$target"; answer="I wrote the file."
+        else
+          answer="I was not allowed to write the file."
+        fi
+      else
+        answer="Writing was refused without asking."
+      fi
+    else
+      answer="You asked: $question Earlier questions: $earlier."
+    fi
+    first=${answer%% *}; rest=${answer#"$first"}
+    for piece in "$first" "$rest"; do
+      say --arg t "$piece" --arg s "$session" '{type:"stream_event",session_id:$s,parent_tool_use_id:null,event:{type:"content_block_delta",index:0,delta:{type:"text_delta",text:$t}}}'
+    done
+    say --arg t "$answer" '{type:"assistant",message:{role:"assistant",content:[{type:"text",text:$t}]}}'
+    say --arg t "$answer" --arg s "$session" '{type:"result",subtype:"success",is_error:false,result:$t,session_id:$s,stop_reason:"end_turn",num_turns:1}'
+  done
+  exit 0
+fi
 echo started >> "$CLAUDE_CONFIG_DIR/started"
 while read -r line; do
   echo asked >> "$CLAUDE_CONFIG_DIR/log"

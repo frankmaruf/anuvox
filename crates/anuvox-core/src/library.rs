@@ -150,6 +150,21 @@ impl Library {
         Ok(())
     }
 
+    /// What was said with the assistant about an item.
+    pub fn conversation(&self, key: &str) -> Result<crate::chat::Conversation> {
+        let data: Option<String> = self.db.query_row("SELECT data FROM conversation WHERE key = ?", [key], |r| r.get(0)).optional()?;
+        Ok(data.map(|d| serde_json::from_str(&d)).transpose()?.unwrap_or_default())
+    }
+
+    pub fn save_conversation(&self, key: &str, c: &crate::chat::Conversation) -> Result<()> {
+        if c.said.is_empty() && c.session.is_none() {
+            self.db.execute("DELETE FROM conversation WHERE key = ?", [key])?;
+        } else {
+            self.db.execute("INSERT OR REPLACE INTO conversation VALUES (?, ?)", params![key, serde_json::to_string(c)?])?;
+        }
+        Ok(())
+    }
+
     /// Small things a window wants back next time, such as its size. They are no settings.
     pub fn recall<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
         crate::cache::recall(&self.db, name)
@@ -213,17 +228,33 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_conversation_per_item() {
+        use crate::chat::{Conversation, Role, Said, Session};
+        let dir = tempfile::tempdir().unwrap();
+        let l = Library::open(&dir.path().join("a.db")).unwrap();
+        assert_eq!(l.conversation("film").unwrap(), Conversation::default());
+        let c = Conversation {
+            said: vec![Said { role: Role::User, text: "Who is she?".into(), by: None, at: 1 }, Said { role: Role::Assistant, text: "Aiko.".into(), by: Some("x".into()), at: 2 }],
+            session: Some(Session { profile: "/p".into(), id: "s1".into(), known: 2 }),
+        };
+        l.save_conversation("film", &c).unwrap();
+        assert_eq!(l.conversation("film").unwrap(), c);
+        l.save_conversation("film", &Conversation::default()).unwrap();
+        assert_eq!(l.conversation("film").unwrap(), Conversation::default());
+    }
+
+    #[test]
     fn a_volume_above_full_becomes_the_booster() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.db");
         drop(Library::open(&path).unwrap());
         // As an earlier Anuvox left it: mpv's own boost up to 200 %.
         let db = rusqlite::Connection::open(&path).unwrap();
-        let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let before = crate::cache::MIGRATIONS.iter().position(|m| m.contains("ADD COLUMN booster")).unwrap();
+        // The migrations after it are made again too.
         db.execute_batch(&format!(
-            "DROP TABLE output; CREATE TABLE output (name TEXT PRIMARY KEY, volume REAL NOT NULL, delay REAL NOT NULL);
-             INSERT INTO output VALUES ('loud', 150, 0.1), ('quiet', 70, 0), ('loudest', 200, 0); PRAGMA user_version = {};",
-            version - 1
+            "DROP TABLE output; DROP TABLE conversation; CREATE TABLE output (name TEXT PRIMARY KEY, volume REAL NOT NULL, delay REAL NOT NULL);
+             INSERT INTO output VALUES ('loud', 150, 0.1), ('quiet', 70, 0), ('loudest', 200, 0); PRAGMA user_version = {before};"
         ))
         .unwrap();
         drop(db);
