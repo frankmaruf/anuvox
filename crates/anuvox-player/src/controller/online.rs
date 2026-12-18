@@ -27,7 +27,7 @@ pub(super) type Answer = (String, Result<Site, String>);
 pub(super) const YTDL_ANSWER: &str = "user-data/mpv/ytdl/json-subprocess-result";
 
 /// How often a film is opened again without the formats its site refused.
-const AGAIN: usize = 3;
+const AGAIN: usize = 5;
 
 /// The formats of a film from the internet that its site refused, and those mpv tries now. A
 /// site sometimes refuses one format of a film and gives the others, and mpv does not go on to

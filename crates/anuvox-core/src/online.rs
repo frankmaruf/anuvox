@@ -183,7 +183,7 @@ pub const SOUND: &str = "bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio/be
 /// How many formats are tried, one after another, when a site refuses the one chosen. yt-dlp
 /// goes to the next choice only when one is missing, never when a site refuses to give it; a
 /// site sometimes refuses one format of a film and gives the others.
-pub const TRIES: usize = 4;
+pub const TRIES: usize = 6;
 
 /// A choice of formats, as yt-dlp's `-f` takes it, that leaves these out: every format it names
 /// is told so. The ids are quoted: unquoted, yt-dlp compares an id that is a number as a number,
