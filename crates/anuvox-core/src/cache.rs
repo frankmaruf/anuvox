@@ -6,8 +6,9 @@ use anyhow::{Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    time::{Duration, SystemTime},
 };
 
 /// Each entry upgrades the database by one version.
@@ -31,11 +32,58 @@ const MIGRATIONS: &[&str] = &[
      CREATE TABLE player_session (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);",
     "ALTER TABLE item ADD COLUMN added TEXT NOT NULL DEFAULT '[]';",
     "CREATE TABLE memory (name TEXT PRIMARY KEY, data TEXT NOT NULL);",
+    // When a dub was last heard, so that the least used gives up its sound first.
+    "ALTER TABLE dub ADD COLUMN used INTEGER;",
 ];
 
 pub struct Cache {
     db: Connection,
     clips: PathBuf,
+}
+
+/// What [`Cache::trim`] removed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Trimmed {
+    pub dubs: usize,
+    pub bytes: u64,
+}
+
+/// The clip files a dub plays, and the natural ones its faster copies were made from.
+fn sounds(dub: &Dub) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for c in dub.lines.iter().filter_map(|l| l.clip.as_ref()) {
+        out.insert(c.clone());
+        // "ab/key.x1180.wav" was made from "ab/key.wav".
+        if let Some((natural, rate)) = c.strip_suffix(".wav").and_then(|s| s.rsplit_once(".x"))
+            && rate.len() == 4
+            && rate.chars().all(|ch| ch.is_ascii_digit())
+        {
+            out.insert(format!("{natural}.wav"));
+        }
+    }
+    out
+}
+
+/// Bytes in a folder of clips, without opening the database.
+pub fn sound_bytes(clips: &Path) -> u64 {
+    files(clips).iter().map(|(_, size, _)| size).sum()
+}
+
+/// Every file under a folder: its path inside, size, and when it was last changed.
+fn files(folder: &Path) -> Vec<(String, u64, SystemTime)> {
+    let mut out = Vec::new();
+    let mut todo = vec![folder.to_path_buf()];
+    while let Some(dir) = todo.pop() {
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let Ok(meta) = e.metadata() else { continue };
+            if meta.is_dir() {
+                todo.push(e.path());
+            } else if let Ok(inside) = e.path().strip_prefix(folder) {
+                out.push((inside.to_string_lossy().replace('\\', "/"), meta.len(), meta.modified().unwrap_or(SystemTime::UNIX_EPOCH)));
+            }
+        }
+    }
+    out
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -189,6 +237,84 @@ impl Cache {
         rows.map(|r| r.map_err(Into::into).and_then(|(id, made, data)| Ok(StoredDub { id, made, dub: serde_json::from_str(&data)? }))).collect()
     }
 
+    /// Forgets a dub. Its clips stay: other dubs may speak the same words.
+    pub fn delete_dub(&self, id: i64) -> Result<()> {
+        self.db.execute("DELETE FROM dub WHERE id = ?", [id])?;
+        Ok(())
+    }
+
+    /// The dub is heard now.
+    pub fn touch_dub(&self, id: i64) -> Result<()> {
+        self.db.execute("UPDATE dub SET used = unixepoch() WHERE id = ?", [id])?;
+        Ok(())
+    }
+
+    /// Bytes of sound kept for dubs.
+    pub fn clip_bytes(&self) -> u64 {
+        files(&self.clips).iter().map(|(_, size, _)| size).sum()
+    }
+
+    /// Keeps the sound of dubs within `limit` bytes (FR-CACHE-002). The dubs heard longest ago
+    /// go first, whole: a dub without some of its sound could not be heard. Their words stay,
+    /// so making them again costs the voice only. Dubs of the films in `spare`, and those heard
+    /// or worked on within `recent`, are left. Sound that no dub needs goes as well, once it is
+    /// a day old (younger, it may belong to a dub that is being made).
+    pub fn trim(&self, limit: u64, spare: &[String], recent: Duration) -> Result<Trimmed> {
+        let mut q = self.db.prepare("SELECT id, media, unixepoch() - COALESCE(used, made), data FROM dub ORDER BY COALESCE(used, made), id")?;
+        let rows = q.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?)))?;
+        let mut dubs = Vec::new();
+        for row in rows {
+            let (id, media, age, data) = row?;
+            let dub: Dub = serde_json::from_str(&data)?;
+            dubs.push((id, media, age, sounds(&dub)));
+        }
+        let mut needed: HashMap<String, usize> = HashMap::new();
+        for (.., names) in &dubs {
+            names.iter().for_each(|n| *needed.entry(n.clone()).or_default() += 1);
+        }
+        let on_disk = files(&self.clips);
+        let size: HashMap<String, u64> = on_disk.iter().map(|(n, s, _)| (n.clone(), *s)).collect();
+        let mut kept: u64 = size.values().sum();
+        let mut done = Trimmed::default();
+        let day = SystemTime::now() - Duration::from_secs(86_400);
+        let remove = |name: &str, done: &mut Trimmed, kept: &mut u64| {
+            if let Some(s) = size.get(name)
+                && std::fs::remove_file(self.clips.join(name)).is_ok()
+            {
+                *kept -= s;
+                done.bytes += s;
+            }
+        };
+        for (name, _, modified) in &on_disk {
+            if !needed.contains_key(name) && *modified < day {
+                remove(name, &mut done, &mut kept);
+            }
+        }
+        for (id, media, age, names) in &dubs {
+            if kept <= limit {
+                break;
+            }
+            if spare.contains(media) || Duration::from_secs((*age).max(0) as u64) < recent {
+                continue;
+            }
+            self.delete_dub(*id)?;
+            done.dubs += 1;
+            for n in names {
+                let left = needed.get_mut(n).map(|c| {
+                    *c -= 1;
+                    *c
+                });
+                if left == Some(0) {
+                    remove(n, &mut done, &mut kept);
+                }
+            }
+        }
+        if done.dubs > 0 || done.bytes > 0 {
+            tracing::info!("{} dubs and {} MB of their sound removed; {} MB kept", done.dubs, done.bytes / 1_000_000, kept / 1_000_000);
+        }
+        Ok(done)
+    }
+
     /// The newest dub of a media item, in one language when it is named.
     pub fn dub(&self, media: &str, target: Option<&str>) -> Result<Option<Dub>> {
         Ok(self.dubs(media)?.into_iter().map(|d| d.dub).find(|d| target.is_none_or(|t| d.target == t)))
@@ -265,6 +391,60 @@ mod tests {
         assert_eq!(all.len(), 2);
         assert!(all.iter().any(|d| d.dub == dub("voice A", 2.0)) && all.iter().any(|d| d.dub == dub("voice B", 1.0)));
         assert!(c.dub("m", Some("hi")).unwrap().is_none());
+    }
+
+    #[test]
+    fn the_sound_heard_longest_ago_goes_first_and_shared_sound_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = Cache::open(&dir.path().join("a.db"), &dir.path().join("clips")).unwrap();
+        let clip = |name: &str, bytes: usize, days_old: u64| {
+            let path = c.clips().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, vec![0u8; bytes]).unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(days_old * 86_400)).unwrap();
+        };
+        let line = |clip: &str| crate::prepare::DubLine {
+            line: Line { id: 1, start: 0.0, end: 1.0, text: String::new(), speaker: None },
+            translation: String::new(),
+            clip: Some(clip.into()),
+            start: 0.0,
+            seconds: 1.0,
+            rate: 1.0,
+        };
+        let dub = |with: &str, clips: &[&str]| Dub {
+            source: "ja".into(),
+            target: "bn".into(),
+            made_with: with.into(),
+            gain: 1.0,
+            lines: clips.iter().map(|c| line(c)).collect(),
+            ready: None,
+            track: 0,
+            subtitles: None,
+        };
+        clip("aa/old.wav", 1000, 9);
+        clip("aa/old.x1100.wav", 900, 9);
+        clip("bb/shared.wav", 1000, 9);
+        clip("cc/new.wav", 1000, 9);
+        clip("dd/lost.wav", 500, 9);
+        clip("dd/fresh.wav", 500, 0);
+        c.save_dub("film1", &dub("old", &["aa/old.x1100.wav", "bb/shared.wav"])).unwrap();
+        c.save_dub("film2", &dub("new", &["cc/new.wav", "bb/shared.wav"])).unwrap();
+        c.db.execute("UPDATE dub SET made = made - 7200", []).unwrap();
+        let ids: Vec<i64> = c.dubs("film2").unwrap().iter().map(|d| d.id).collect();
+        c.touch_dub(ids[0]).unwrap();
+        c.db.execute("UPDATE dub SET used = used - 3600", []).unwrap();
+        assert_eq!(c.clip_bytes(), 4900);
+        // Only what nobody needs, and is old enough not to be on its way into a dub.
+        assert_eq!(c.trim(10_000, &[], Duration::from_secs(60)).unwrap(), Trimmed { dubs: 0, bytes: 500 });
+        // What was heard or worked on lately stays.
+        assert_eq!(c.trim(0, &[], Duration::from_secs(7 * 86_400)).unwrap(), Trimmed::default());
+        // The open film is spared; the other dub goes, but not the sound the first one needs too.
+        assert_eq!(c.trim(1000, &["film1".into()], Duration::from_secs(60)).unwrap(), Trimmed { dubs: 1, bytes: 1000 });
+        assert!(c.clips().join("bb/shared.wav").exists());
+        // Then the one heard longest ago, with the natural sound its faster copy was made from.
+        assert_eq!(c.trim(2500, &[], Duration::from_secs(60)).unwrap(), Trimmed { dubs: 1, bytes: 2900 });
+        assert!(c.dubs("film1").unwrap().is_empty() && c.clip_bytes() == 500 && c.clips().join("dd/fresh.wav").exists());
     }
 
     #[test]

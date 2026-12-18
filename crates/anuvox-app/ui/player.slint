@@ -41,6 +41,11 @@ export global Player {
     // The film has subtitles in letters, which a dub could be made from.
     in property <bool> readable-subtitles;
     in property <[Choice]> languages;
+    // The versions of the dub that is heard, newest first.
+    in property <[Choice]> versions;
+    // The language the dub that is heard was made from by listening, by name; empty otherwise.
+    in property <string> dub-spoken;
+    in property <[Choice]> spoken-languages;
     in property <string> voice;
     in property <float> volume;
     in property <bool> muted;
@@ -76,6 +81,8 @@ export global Player {
     // The dub button. Says whether there is something to choose first.
     callback dub() -> bool;
     callback choose-language(int);
+    callback choose-version(int);
+    callback choose-spoken(int);
     callback prepare-dub();
     callback save-copy();
     callback choose-subtitle(int);

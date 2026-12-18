@@ -101,6 +101,8 @@ pub struct Options {
     pub origin: Origin,
     /// A new dub may read the film's subtitles, as [`Origin::Best`] does.
     pub subtitles: bool,
+    /// Only this version may be gone on with, as `made_with` names it.
+    pub version: Option<String>,
 }
 
 /// Where the words of a dub come from.
@@ -277,7 +279,7 @@ mod tests {
         FakeAsr { regions: vec![r(1.0, 2.0), r(3.0, 4.0), r(10.0, 11.5), r(29.0, 29.9)], lang, runs: AtomicUsize::new(0) }
     }
     async fn go(s: &mut Setup, asr: &FakeAsr, tr: &mut FakeTranslator, tts: &FakeTts) -> Result<Dub> {
-        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false };
+        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false, version: None };
         prepare(&s.media, &mut s.cache, Engines { asr, translator: tr, tts }, &opts, &mut |_, _, _| {}).await
     }
 
@@ -330,7 +332,7 @@ mod tests {
             }
         }
         let mut s = setup();
-        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false };
+        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false, version: None };
         let engines = Engines { asr: &asr("ja"), translator: &mut translator(8, 4), tts: &Miscounts };
         assert!(prepare(&s.media, &mut s.cache, engines, &opts, &mut |_, _, _| {}).await.is_err());
         assert!(!s.cache.clips().join(Cache::clip_name(&key(&["miscounts", "bn", "00000001"]))).exists());
@@ -360,7 +362,7 @@ mod tests {
             }
         }
         let mut s = setup();
-        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false };
+        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false, version: None };
         let engines = Engines { asr: &asr("ja"), translator: &mut translator(8, 4), tts: &Mute };
         let dub = prepare(&s.media, &mut s.cache, engines, &opts, &mut |_, _, _| {}).await.unwrap();
         assert_eq!(dub.lines.iter().filter(|l| l.clip.is_none()).map(|l| l.line.id).collect::<Vec<_>>(), [2]);

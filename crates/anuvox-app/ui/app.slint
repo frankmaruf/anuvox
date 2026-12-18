@@ -6,6 +6,7 @@ import { Queue } from "queue.slint";
 import { Transcript, Script, Said } from "script.slint";
 import { Start } from "start.slint";
 import { Settings, SettingsPage, Setting, Cap } from "settings.slint";
+import { Guide, GuideCard } from "guide.slint";
 import "../fonts/Inter-Regular.otf";
 import "../fonts/Inter-Medium.otf";
 import "../fonts/Inter-SemiBold.otf";
@@ -16,7 +17,7 @@ import "../fonts/NotoSansDevanagari-Regular.ttf";
 import "../fonts/NotoSansDevanagari-Medium.ttf";
 import "../fonts/NotoSansDevanagari-SemiBold.ttf";
 
-export { Player, Choice, Queued, Recent, Stretch, Script, Said, Settings, Setting, Cap, Theme }
+export { Player, Choice, Queued, Recent, Stretch, Script, Said, Settings, Setting, Cap, Theme, Guide }
 
 // The film, drawn by mpv into a texture, and its blurred copy for the glass.
 export global Film {
@@ -219,6 +220,12 @@ export component App inherits Window {
             blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
             most: parent.menu-bottom - 12px; x: max(12px, island.x); y: parent.menu-bottom - self.height;
             Options { rows: Player.languages; chosen(id) => { root.menu = ""; Player.choose-language(id); } }
+            if Player.versions.length > 1: HorizontalLayout { padding-left: 10px; padding-right: 10px;
+                Option { name: "Versions of this dub"; note: Player.versions.length + " are kept. Listen to each, keep the best"; chosen => { root.menu = "versions"; }
+                    Icon { x: parent.width - 34px; y: (parent.height - self.height) / 2; size: 18px; d: "M9.5 6 L15.5 12 L9.5 18"; tint: Theme.text2; } } }
+            if Player.can-dub && Player.dub-spoken != "" && Player.dubbed: HorizontalLayout { padding-left: 10px; padding-right: 10px;
+                Option { name: "Heard as " + Player.dub-spoken; note: "Wrong? Choose what the film speaks"; chosen => { root.menu = "spoken"; }
+                    Icon { x: parent.width - 34px; y: (parent.height - self.height) / 2; size: 18px; d: "M9.5 6 L15.5 12 L9.5 18"; tint: Theme.text2; } } }
             if Player.making || Player.can-dub || Player.whole-dub: Gap { }
             if Player.making: HorizontalLayout { padding-left: 24px; padding-right: 24px; padding-top: 4px; padding-bottom: 8px; spacing: 14px;
                 VerticalLayout { alignment: center; Wave { size: 18px; alive: Player.problem == ""; tint: Player.problem == "" ? Theme.accent : Theme.text2; } }
@@ -230,6 +237,21 @@ export component App inherits Window {
                 if Player.can-dub && Player.dub-from == "" && Player.readable-subtitles && (Player.dubbed || (Player.making && Player.making-here)): Option { name: "Read its subtitles instead"; note: "Faster, and nothing is misheard"; icon: Icons.subtitles; chosen => { Player.act("from-subtitles"); } }
                 if Player.making: Option { name: "Stop"; icon: Icons.close; chosen => { Player.act("stop_dub"); } }
             }
+        }
+        if root.menu == "spoken": Menu {
+            title: "The film speaks";
+            blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
+            most: parent.menu-bottom - 12px; x: max(12px, island.x); y: parent.menu-bottom - self.height;
+            Options { rows: Player.spoken-languages; chosen(id) => { root.menu = ""; Player.choose-spoken(id); } }
+        }
+        if root.menu == "versions": Menu {
+            title: "Versions";
+            blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
+            most: parent.menu-bottom - 12px; x: max(12px, island.x); y: parent.menu-bottom - self.height;
+            Options { rows: Player.versions; chosen(id) => { Player.choose-version(id); } }
+            Gap { }
+            HorizontalLayout { padding-left: 10px; padding-right: 10px;
+                Option { name: "Delete the others"; note: "The one you hear stays"; icon: Icons.close; chosen => { root.menu = ""; Player.act("delete-versions"); } } }
         }
         if root.menu == "subtitles": Menu {
             title: "Subtitles";
@@ -336,6 +358,8 @@ export component App inherits Window {
     if Player.open && root.side == "transcript": Transcript { x: root.stage-width; width: root.width - root.stage-width; height: 100%; close => { root.side = ""; } dub => { root.wake(); root.menu = "dub"; } }
 
     page := SettingsPage { visible: root.settings; width: 100%; height: 100%; close => { root.close-settings(); } }
+
+    if Guide.shown: GuideCard { width: 100%; height: 100%; }
 
     if root.dropping != "": Rectangle {
         background: rgba(0, 0, 0, 0.55);

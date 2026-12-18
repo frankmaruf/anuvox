@@ -73,7 +73,20 @@ impl Drop for Studio {
     }
 }
 
+/// Dubs heard or worked on within this time keep their sound, whatever the limit says.
+const RECENT: Duration = Duration::from_secs(3600);
+
+/// Keeps the sound of dubs within the limit of the settings, sparing this film.
+pub fn trim(dirs: &Dirs, spare: &[String]) -> Result<anuvox_core::cache::Trimmed> {
+    let config = Config::load(dirs)?;
+    let cache = Cache::open(&dirs.data.join("anuvox.db"), &dirs.data.join("clips"))?;
+    cache.trim((config.dub.limit_gb.max(0.0) * 1e9) as u64, spare, RECENT)
+}
+
 async fn work(dirs: &Dirs, mut wishes: watch::Receiver<Option<Wish>>, tell: &Sender<News>) {
+    if let Err(e) = trim(dirs, &[]) {
+        tracing::warn!("the sound of old dubs could not be trimmed: {e:#}");
+    }
     let mut failures = 0;
     // A closed studio still holds its last wish, so this is what ends the loop.
     while wishes.has_changed().is_ok() {
@@ -167,7 +180,8 @@ async fn make(dirs: &Dirs, wish: &Wish, want: watch::Receiver<Want>, tell: &Send
     let hopeless = |e: anyhow::Error| Hopeless(format!("{e:#}"));
     let (asr, tts) = (engines::recognizer(dirs, &config).map_err(hopeless)?, engines::voice(dirs, &config, target).map_err(hopeless)?);
     let mut translator = Claude::new(dirs, &config, target).map_err(hopeless)?;
-    let opts = Options { target, source: None, max_rate: config.dub.max_rate, origin: wish.origin.clone(), subtitles: config.dub.subtitles };
+    let opts =
+        Options { target, source: wish.source.clone(), max_rate: config.dub.max_rate, origin: wish.origin.clone(), subtitles: config.dub.subtitles, version: wish.version.clone() };
     let parts = Engines { asr: &asr, translator: &mut translator, tts: tts.as_ref() };
     let (key, tell_one) = (wish.key.clone(), tell.clone());
     let seconds = media.seconds;
@@ -177,6 +191,9 @@ async fn make(dirs: &Dirs, wish: &Wish, want: watch::Receiver<Want>, tell: &Send
     };
     let dub = pieces::make(&media, &cache, parts, &opts, want, &mut grown).await?;
     tell.send(News::Finished { key: wish.key.clone(), dub: Arc::new(dub) }).ok();
+    if let Err(e) = trim(dirs, std::slice::from_ref(&wish.key)) {
+        tracing::warn!("the sound of old dubs could not be trimmed: {e:#}");
+    }
     Ok(())
 }
 

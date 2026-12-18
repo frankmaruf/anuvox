@@ -71,6 +71,8 @@ pub struct About {
     pub accounts: BTreeMap<String, String>,
     /// What dubbing needs and does not find.
     pub missing: Vec<String>,
+    /// Bytes of sound kept for dubs, where it was counted.
+    pub dub_bytes: Option<u64>,
 }
 
 /// How OmniVoice is told what kind of voice to make up.
@@ -170,6 +172,16 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
     add(section, "profile", "Claude profile", "Whose plan translates. A change counts from the next lines on".into(), Kind::Profiles(profiles, used));
     let found = if about.missing.is_empty() { "Everything is there".into() } else { about.missing.join("\n") };
     add(section, "needs", "Programs that dubbing needs", found, Kind::Fact);
+    let used = about.dub_bytes.map(|b| format!("{:.1} GB in use. ", b as f64 / 1e9)).unwrap_or_default();
+    let note = format!("{used}The dubs heard longest ago give theirs up first. Their words stay, so making them again costs no Claude");
+    add(section, "limit_gb", "Sound kept for dubs, at most", note, Kind::Step(format!("{} GB", d.limit_gb)));
+    add(
+        section,
+        "clear_dubs",
+        "Remove the sound of all dubs",
+        "Except the open film's and what was heard or made in the last ten minutes. Their words stay".into(),
+        Kind::Button("Remove".into()),
+    );
     add(
         section,
         "offset_ms",
@@ -267,6 +279,10 @@ pub fn edit(c: &Config, id: &str, input: Input) -> Vec<Edit> {
             put("player", code.unwrap_or_default().into(), code.is_none())
         }
         ("audio_languages" | "subtitle_languages", Input::Languages(codes)) => put("player", codes.iter().collect::<toml_edit::Array>().into(), codes.is_empty()),
+        ("limit_gb", Input::Step(n)) => {
+            let x = step(d.limit_gb, n, 1.0, (1.0, 500.0), 5.0);
+            put("dub", x.into(), x == 5.0)
+        }
         ("subtitle_size", Input::Step(n)) => {
             let x = step(p.subtitle_size, n, 0.1, (0.3, 3.0), 1.0);
             put("player", x.into(), x == 1.0)

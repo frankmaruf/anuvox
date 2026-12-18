@@ -21,13 +21,18 @@ pub struct Wish {
     pub again: u32,
     /// Where its words come from.
     pub origin: Origin,
+    /// Only this version, as its `made_with` names it, may be gone on with.
+    pub version: Option<String>,
+    /// The spoken language, as the user named it.
+    pub source: Option<String>,
     pub want: Want,
 }
 
 impl Wish {
     /// Whether this is the same work, if perhaps at another place of the film.
     pub fn same(&self, other: &Wish) -> bool {
-        (&self.key, self.track, &self.target, self.again, &self.origin) == (&other.key, other.track, &other.target, other.again, &other.origin)
+        (&self.key, self.track, &self.target, self.again, &self.origin, &self.version, &self.source)
+            == (&other.key, other.track, &other.target, other.again, &other.origin, &other.version, &other.source)
     }
 }
 

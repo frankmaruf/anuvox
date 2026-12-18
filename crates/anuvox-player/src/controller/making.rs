@@ -3,10 +3,11 @@
 
 use super::Controller;
 use crate::{
-    control::{Making, Mode, Sound, Status, TrackKind},
+    control::{Making, Mode, Sound, Status, TrackKind, Version},
     queue,
 };
 use anuvox_core::{
+    cache::StoredDub,
     dubber::{Dubber, News, Wish},
     pieces::Want,
     prepare::{Dub, Origin},
@@ -49,6 +50,34 @@ pub(super) struct Dubbing {
     again: u32,
     /// Where the words come from, for a film whose user said so.
     origin: Option<(String, Origin)>,
+    /// A version the user chose to hear, rather than the newest.
+    chosen: Option<Chosen>,
+    /// The spoken language, for a film whose user named it.
+    spoken: Option<(String, String)>,
+    /// When the versions were last read, while one that is not among them grows.
+    listed: Option<Instant>,
+}
+
+/// A version of a film's dub in one language, as chosen by the user.
+struct Chosen {
+    key: String,
+    target: String,
+    made_with: String,
+    origin: Origin,
+}
+
+/// Voice and source of a dub, for people.
+fn about(dub: &Dub) -> String {
+    let voice = dub.made_with.split(" + ").nth(1).map(|tts| {
+        let parts: Vec<&str> = tts.split(':').collect();
+        match parts.as_slice() {
+            ["omnivoice", _, description, ..] => format!("{description} voice"),
+            [engine, ..] => format!("voice by {engine}"),
+            [] => String::new(),
+        }
+    });
+    let from = dub.subtitles.as_ref().map_or("by listening".to_string(), |s| format!("from {}", s.name()));
+    [voice.unwrap_or_default(), from].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")
 }
 
 impl Default for Dubbing {
@@ -66,6 +95,9 @@ impl Default for Dubbing {
             told: Instant::now(),
             again: 0,
             origin: None,
+            chosen: None,
+            spoken: None,
+            listed: None,
         }
     }
 }
@@ -105,8 +137,16 @@ impl Controller {
         let want = Want { position: self.state.position, jumps: 0, whole };
         // mpv counts the tracks of the file itself from one, and those from other files after them.
         let heard = self.state.tracks.iter().find(|t| t.kind == TrackKind::Audio && t.selected && !t.external).map_or(0, |t| t.id as usize - 1);
-        let origin = self.dubbing.origin.as_ref().filter(|(key, _)| *key == item.key).map_or(Origin::Best, |o| o.1.clone());
-        let wish = Wish { film: PathBuf::from(&item.source), key: item.key.clone(), track: heard, target: language.into(), again: self.dubbing.again, origin, want };
+        // A chosen version is gone on with as it was made, or not at all.
+        let chosen = self.dubbing.chosen.as_ref().filter(|c| c.key == item.key && c.target == language);
+        let origin = match chosen {
+            Some(c) => c.origin.clone(),
+            None => self.dubbing.origin.as_ref().filter(|(key, _)| *key == item.key).map_or(Origin::Best, |o| o.1.clone()),
+        };
+        let version = chosen.map(|c| c.made_with.clone());
+        let source = self.dubbing.spoken.as_ref().filter(|(key, _)| *key == item.key).map(|s| s.1.clone());
+        let wish =
+            Wish { film: PathBuf::from(&item.source), key: item.key.clone(), track: heard, target: language.into(), again: self.dubbing.again, origin, version, source, want };
         maker.wish(Some(wish.clone()));
         if let Some(other) = self.dubbing.wish.take_if(|w| w.want.whole && w.key != wish.key) {
             self.dubbing.later = Some((other, std::mem::take(&mut self.dubbing.title)));
@@ -140,10 +180,26 @@ impl Controller {
         }
     }
 
+    /// The film speaks another language than was heard: listening begins anew in it.
+    pub(super) fn spoken(&mut self, code: &str) -> Result<()> {
+        let key = self.item.as_ref().context("nothing is open")?.key.clone();
+        anuvox_core::lang::name(code).with_context(|| format!("'{code}' is no language Anuvox knows"))?;
+        self.dubbing.spoken = Some((key, code.into()));
+        // By listening, as the newest version was made.
+        self.dubbing.chosen = None;
+        let making = self.state.making.as_ref().filter(|m| m.here).map(|m| (m.language.clone(), m.whole));
+        let heard = if let Sound::Dub(l) = &self.state.sound { Some((l.clone(), false)) } else { None };
+        match making.or(heard) {
+            Some((language, whole)) => self.make_dub(&language, whole),
+            None => Ok(()),
+        }
+    }
+
     /// Makes the dub that is heard or made anew, from subtitles or from listening.
     pub(super) fn dub_from(&mut self, subtitles: bool) -> Result<()> {
         let key = self.item.as_ref().context("nothing is open")?.key.clone();
         self.dubbing.origin = Some((key.clone(), if subtitles { Origin::Subtitles(None) } else { Origin::Speech }));
+        self.dubbing.chosen = None; // a new version is made
         let making = self.state.making.as_ref().filter(|m| m.here).map(|m| (m.language.clone(), m.whole));
         let heard = if let Sound::Dub(l) = &self.state.sound { Some((l.clone(), false)) } else { None };
         match making.or(heard) {
@@ -175,7 +231,7 @@ impl Controller {
             m.here = false;
         }
         (self.dubbing.playing, self.dubbing.held, self.dubbing.impatient, self.dubbing.moved) = (None, false, false, false);
-        (self.state.waiting_for_dub, self.state.dub_from) = (false, None);
+        (self.state.waiting_for_dub, self.state.dub_from, self.state.dub_spoken) = (false, None, None);
         self.state.dub_ready.clear();
         self.read_script(None);
     }
@@ -226,6 +282,9 @@ impl Controller {
                 }
                 self.next_in_line();
                 self.take_dub(&key, dub);
+                if self.item.as_ref().is_some_and(|i| i.key == key) {
+                    self.list_dubs().ok();
+                }
                 self.changed = true;
             }
             News::Failed { key, target, reason, again_in } if wanted(&key, &target) && again_in.is_none() && self.read_in_vain(&key) => {
@@ -259,9 +318,92 @@ impl Controller {
         self.dubbing.origin.as_ref().is_some_and(|(k, o)| k == key && matches!(o, Origin::Subtitles(_)))
     }
 
+    /// The dubs of the open film: languages, those in parts, and every version.
+    pub(super) fn list_dubs(&mut self) -> Result<Vec<StoredDub>> {
+        let Some(item) = &self.item else { return Ok(vec![]) };
+        let stored = self.cache.dubs(&item.key)?;
+        let mut dubs: Vec<String> = Vec::new();
+        for d in &stored {
+            if !dubs.contains(&d.dub.target) {
+                dubs.push(d.dub.target.clone());
+            }
+        }
+        let whole: Vec<&String> = stored.iter().filter(|d| d.dub.ready.is_none()).map(|d| &d.dub.target).collect();
+        self.state.partial_dubs = dubs.iter().filter(|l| !whole.contains(l)).cloned().collect();
+        self.state.dubs = dubs;
+        let version = |d: &StoredDub| Version {
+            id: d.id,
+            language: d.dub.target.clone(),
+            made: d.made.chars().take(16).collect(),
+            about: about(&d.dub),
+            made_with: d.dub.made_with.clone(),
+            whole: d.dub.ready.is_none(),
+            heard: false,
+        };
+        self.state.versions = stored.iter().map(version).collect();
+        self.dubbing.listed = Some(Instant::now());
+        self.mark_heard();
+        Ok(stored)
+    }
+
+    /// Which version is heard.
+    pub(super) fn mark_heard(&mut self) {
+        let (playing, sound) = (self.dubbing.playing.clone(), self.state.sound.clone());
+        for v in &mut self.state.versions {
+            v.heard = sound == Sound::Dub(v.language.clone()) && playing.as_ref().is_some_and(|p| p.target == v.language && p.made_with == v.made_with);
+        }
+    }
+
+    /// The `made_with` of the version chosen for this film and language, if one was.
+    pub(super) fn chosen_version(&self, key: &str, language: &str) -> Option<String> {
+        self.dubbing.chosen.as_ref().filter(|c| c.key == key && c.target == language).map(|c| c.made_with.clone())
+    }
+
+    /// Plays another version of a dub.
+    pub(super) fn use_version(&mut self, id: i64) -> Result<()> {
+        let key = self.item.as_ref().context("nothing is open")?.key.clone();
+        let d = self.cache.dubs(&key)?.into_iter().find(|d| d.id == id).context("this film has no dub with that number")?.dub;
+        let origin = d.subtitles.as_ref().map_or(Origin::Speech, |s| Origin::Subtitles(Some(s.pick.clone())));
+        // What is being made for watching belongs to another version; a whole film goes on.
+        if self.state.making.as_ref().is_some_and(|m| m.here && !m.whole && m.language == d.target) {
+            self.next_in_line();
+        }
+        self.dubbing.chosen = Some(Chosen { key, target: d.target.clone(), made_with: d.made_with.clone(), origin });
+        self.wanted_dub = Some(id);
+        self.use_sound(Sound::Dub(d.target))
+    }
+
+    /// Deletes a version that is neither heard nor perhaps being made.
+    pub(super) fn delete_version(&mut self, id: i64) -> Result<()> {
+        let key = self.item.as_ref().context("nothing is open")?.key.clone();
+        let d = self.cache.dubs(&key)?.into_iter().find(|d| d.id == id).context("this film has no dub with that number")?.dub;
+        if self.state.versions.iter().any(|v| v.id == id && v.heard) {
+            bail!("the version that is heard cannot be deleted");
+        }
+        if d.ready.is_some() && self.state.making.as_ref().is_some_and(|m| m.here && m.language == d.target) {
+            bail!("this version may be the one that is being made. Stop that first");
+        }
+        self.cache.delete_dub(id)?;
+        if self.chosen_version(&key, &d.target).is_some_and(|m| m == d.made_with) {
+            self.dubbing.chosen = None;
+        }
+        self.list_dubs()?;
+        self.changed = true;
+        Ok(())
+    }
+
     /// Takes a grown dub into the film, if it is the film's.
     fn take_dub(&mut self, key: &str, dub: Arc<Dub>) {
         if self.item.as_ref().is_none_or(|i| i.key != key) {
+            return;
+        }
+        // A version that is not listed yet is read again now and then, until it is stored.
+        let listed = self.state.versions.iter().any(|v| v.language == dub.target && v.made_with == dub.made_with);
+        if !listed && self.dubbing.listed.is_none_or(|t| t.elapsed() > Duration::from_secs(10)) {
+            self.list_dubs().ok();
+        }
+        // Another version than the chosen one is not heard.
+        if self.chosen_version(key, &dub.target).is_some_and(|m| m != dub.made_with) {
             return;
         }
         if !self.state.dubs.contains(&dub.target) && dub.lines.iter().any(|l| l.clip.is_some()) {
@@ -283,7 +425,9 @@ impl Controller {
     pub(super) fn play_dub(&mut self, dub: Arc<Dub>) {
         self.state.dub_ready = dub.ready.clone().unwrap_or_else(|| vec![(0.0, self.state.duration.max(dub.lines.last().map_or(0.0, |l| l.line.end)))]);
         self.state.dub_from = dub.subtitles.as_ref().map(|s| s.name());
+        self.state.dub_spoken = (dub.subtitles.is_none() && !dub.source.is_empty()).then(|| dub.source.clone());
         self.dubbing.playing = Some(dub);
+        self.mark_heard();
     }
 
     /// The maker must know where the film is, to stay ahead of it.

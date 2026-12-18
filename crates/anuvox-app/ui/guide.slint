@@ -1,0 +1,86 @@
+// The short guide the first time the dub button is pressed (section 10): the language to hear,
+// what translates, what is missing, and a voice to listen to. Nothing in it asks Claude a
+// question, and it can be left at once.
+import { Theme, Label, Glass } from "theme.slint";
+
+export global Guide {
+    in-out property <bool> shown;
+    // Languages to dub into, by name, and the same in their own letters.
+    in property <[string]> languages;
+    in property <[string]> own;
+    in-out property <int> chosen: -1;
+    // Whose plan translates, and how that account is.
+    in property <string> account;
+    // What is missing for the chosen language; empty when everything is there.
+    in property <string> needs;
+    in property <bool> speaking;
+    callback choose(int);
+    callback listen();
+    callback start();
+    callback close();
+}
+
+component Button inherits Rectangle {
+    in property <string> text;
+    in property <bool> main;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: max(112px, label.preferred-width + 44px); height: 42px; border-radius: 21px;
+    background: !enabled ? Theme.raised : main ? (touch.has-hover ? #ffc04d : Theme.accent) : (touch.has-hover ? rgba(255, 255, 255, 0.16) : Theme.raised);
+    opacity: enabled ? 1 : 0.5;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    label := Label { width: 100%; height: 100%; text: root.text; font-size: Theme.small; font-weight: 600; horizontal-alignment: center; color: root.main && root.enabled ? Theme.on-accent : Theme.text; }
+    touch := TouchArea { mouse-cursor: root.enabled ? pointer : default; clicked => { if (root.enabled) { root.clicked(); } } }
+}
+
+component Fact inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> value;
+    in property <bool> warning;
+    spacing: 16px;
+    Label { width: 112px; text: root.name; color: Theme.text2; font-size: Theme.small; vertical-alignment: top; }
+    Text { text: root.value; color: root.warning ? Theme.accent : Theme.text; font-family: Theme.font; font-size: Theme.small; wrap: word-wrap; horizontal-stretch: 1; }
+}
+
+export component GuideCard inherits Rectangle {
+    background: rgba(0, 0, 0, 0.55);
+    TouchArea { }
+    card := Glass {
+        width: min(600px, root.width - 48px);
+        height: content.preferred-height;
+        x: (root.width - self.width) / 2; y: max(24px, (root.height - self.height) / 2);
+        border-radius: 26px;
+        tint: rgba(16, 15, 14, 0.92);
+        content := VerticalLayout {
+            padding: 32px; spacing: 18px;
+            Label { text: "Hear films in your language"; font-size: 24px; font-weight: 600; height: 32px; }
+            Text {
+                text: "Choose it once; the settings can change it. The film waits about half a minute for its first dubbed words, then runs on with the new voice.";
+                color: Theme.text2; font-family: Theme.font; font-size: Theme.small; wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                for name[i] in Guide.languages: Rectangle {
+                    height: 84px; border-radius: 18px; background: Theme.panel;
+                    border-width: i == Guide.chosen ? 2px : 1px; border-color: i == Guide.chosen ? Theme.accent : (pick.has-hover ? Theme.faint : Theme.edge);
+                    accessible-role: button; accessible-label: name; accessible-checked: i == Guide.chosen;
+                    Label { x: 18px; y: 14px; height: 30px; text: name; font-size: 19px; font-weight: 600; }
+                    Label { x: 18px; y: 48px; height: 22px; text: Guide.own[i]; color: Theme.text2; font-size: Theme.small; }
+                    pick := TouchArea { mouse-cursor: pointer; clicked => { Guide.choose(i); } }
+                }
+            }
+            Fact { name: "Translation"; value: Guide.account; }
+            if Guide.chosen >= 0: Fact { name: "Needed"; value: Guide.needs == "" ? "Everything is there" : Guide.needs; warning: Guide.needs != ""; }
+            HorizontalLayout {
+                spacing: 12px; padding-top: 6px;
+                Button { text: Guide.speaking ? "Speaking" : "Listen to the voice"; enabled: Guide.chosen >= 0 && !Guide.speaking; clicked => { Guide.listen(); } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Not now"; clicked => { Guide.close(); } }
+                Button { text: "Start"; main: true; enabled: Guide.chosen >= 0 && Guide.needs == ""; clicked => { Guide.start(); } }
+            }
+        }
+    }
+}

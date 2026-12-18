@@ -2,7 +2,7 @@
 //! (`--tour FOLDER`). For checking by eye that everything looks right, and by itself that the
 //! buttons do what they say.
 
-use crate::{App, Player, Script, Settings, view};
+use crate::{App, Guide, Player, Script, Settings, view};
 use anuvox_core::config::{Config, Dirs};
 use anuvox_player::control::{Command, Sound, State, Status};
 use slint::{
@@ -84,6 +84,8 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
     let paused = || -> Box<dyn Fn(&App) -> bool> { Box::new(move |_| state().status == Status::Paused) };
     let (dark, bright) = (send.clone(), send.clone());
     let (open, close, typed, count) = (send.clone(), send.clone(), items.last().cloned().unwrap_or_default(), items.len());
+    // The last film has no dub, so its dub button asks for a language when none is chosen.
+    let (undubbed, guided) = (items.last().cloned().unwrap_or_default(), send.clone());
     // Name, how long to wait before looking, what to do, what must be true then.
     #[rustfmt::skip]
     let steps: Vec<Step> = vec![
@@ -266,6 +268,12 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             let s = state();
             s.notice.as_ref().is_some_and(|n| n.1.contains("subtitles can") && n.1.ends_with("listened to instead")) && s.making.as_ref().is_some_and(|m| m.here && m.problem.is_none())
         })),
+        // It was heard as Japanese, which the user can correct.
+        ("dub-spoken", 600, Box::new(|app| app.set_menu("spoken".into())), Box::new(|app| {
+            let p = app.global::<Player>();
+            let rows = p.get_spoken_languages();
+            p.get_dub_spoken() == "Japanese" && rows.row_count() > 30 && rows.iter().filter(|r| r.on).count() == 1 && rows.iter().any(|r| r.on && r.name == "Japanese")
+        })),
         ("controls-back", 400, Box::new(|app| { app.set_menu("".into()); point(app, 640.0, 300.0) }), Box::new(|app| app.get_glass())),
         ("transcript", 900, Box::new(|app| { click(app, app.get_stage_width() - 184.0, 50.0) }), Box::new(|app| {
             app.get_side() == "transcript" && app.global::<Script>().get_now() >= 0 && app.get_stage_width() < 1000.0
@@ -291,6 +299,11 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             app.set_menu("dub".into());
         }), Box::new(|app| app.global::<Player>().get_making_text().contains("the whole film"))),
         ("dub-finished", 25000, Box::new(|app| app.set_menu("".into())), Box::new(move |_| state().making.is_none() && state().partial_dubs.is_empty() && state().dubs.iter().any(|d| d == "en"))),
+        ("dub-versions", 600, Box::new(|app| app.set_menu("versions".into())), Box::new(move |app| {
+            let rows = app.global::<Player>().get_versions();
+            let english = state().versions.iter().filter(|v| v.language == "en").count();
+            app.get_menu() == "versions" && rows.row_count() == english && english > 0 && rows.iter().filter(|r| r.on).count() == 1
+        })),
         ("copy-saved", 6000, Box::new(|app| app.global::<Player>().invoke_save_copy()), Box::new(|app| {
             let said = app.global::<Player>().get_notice();
             said.strip_prefix("Saved ").is_some_and(|p| p.ends_with(".anuvox.mkv") && std::path::Path::new(p).exists())
@@ -301,6 +314,24 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             key(app, "d");
             app.window().dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
         }), Box::new(move |_| state().sound == Sound::Original)),
+        // The guide at the first dub: no language chosen yet, and a film without a dub.
+        ("guide-film", 3000, Box::new(move |app| {
+            app.set_menu("".into());
+            drop(guided.send(Command::Open { items: vec![undubbed.clone()], add: false }));
+        }), Box::new(move |_| state().dubs.is_empty() && state().status == Status::Playing)),
+        ("guide", 1200, Box::new(|app| {
+            // Clicking the chosen language again leaves none chosen.
+            app.global::<Settings>().invoke_pick("dub_language".into(), 1);
+            app.global::<Player>().invoke_dub();
+        }), Box::new(|app| {
+            let g = app.global::<Guide>();
+            g.get_shown() && g.get_languages().row_count() == 3 && g.get_account().contains("Claude") && !file().contains("dub_language")
+        })),
+        ("guide-chosen", 600, Box::new(|app| app.global::<Guide>().invoke_choose(2)), Box::new(|app| {
+            let g = app.global::<Guide>();
+            g.get_chosen() == 2 && g.get_needs().is_empty()
+        })),
+        ("guide-closed", 400, Box::new(|app| app.global::<Guide>().invoke_close()), Box::new(move |app| !app.global::<Guide>().get_shown() && state().sound == Sound::Original)),
         ("closed", 1500, Box::new(move |_| drop(send.send(Command::Close))), Box::new(move |_| state().status == Status::Idle)),
     ];
     let (weak, n, failed) = (app.as_weak(), RefCell::new(0), Rc::new(RefCell::new(0)));

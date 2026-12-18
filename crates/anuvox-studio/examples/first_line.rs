@@ -34,6 +34,8 @@ fn main() -> anyhow::Result<()> {
         track: 0,
         again: 0,
         origin: Default::default(),
+        version: None,
+        source: None,
         want: Want { position: start, ..Want::default() },
     };
     let began = Instant::now();

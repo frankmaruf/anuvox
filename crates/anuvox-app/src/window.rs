@@ -209,6 +209,9 @@ fn take_in(app: &App, s: State) {
     p.set_readable_subtitles(s.readable_subtitles());
     p.set_problem(s.making.as_ref().and_then(|m| m.problem.clone()).unwrap_or_default().into());
     fill(&p.get_languages(), choices(view::languages(&s)), |m| p.set_languages(m));
+    fill(&p.get_versions(), choices(view::versions(&s)), |m| p.set_versions(m));
+    p.set_dub_spoken(s.dub_spoken.as_deref().and_then(anuvox_core::lang::name).unwrap_or_default().into());
+    fill(&p.get_spoken_languages(), choices(view::spoken(&s)), |m| p.set_spoken_languages(m));
     p.set_volume(s.volume as f32);
     p.set_muted(s.muted);
     p.set_speed(s.speed as f32);
@@ -300,6 +303,13 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
             "repeat-all" => Command::Repeat { mode: Repeat::All },
             "from-subtitles" => Command::DubFrom { subtitles: true },
             "from-speech" => Command::DubFrom { subtitles: false },
+            "delete-versions" => {
+                // All of the heard language but the one that is heard.
+                let s = state();
+                let Sound::Dub(heard) = &s.sound else { return };
+                s.versions.iter().filter(|v| v.language == *heard && !v.heard).for_each(|v| send(Command::DeleteDub { id: v.id }));
+                return;
+            }
             plain => match serde_json::from_value(serde_json::json!({ "do": plain })) {
                 Ok(c) => c,
                 Err(e) => return tracing::error!("the window sends '{plain}': {e}"),
@@ -344,7 +354,11 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
             send(Command::Sound { to });
             false
         }
-        None => true,
+        // The first time: a short guide instead of a bare list of languages.
+        None => {
+            settings.open_guide();
+            false
+        }
     });
     let (send, settings) = (to_player.clone(), page.clone());
     p.on_choose_language(move |n| {
@@ -354,6 +368,14 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
             settings.input("dub_language", Input::Pick(n as usize));
         }
         send(Command::Sound { to: Sound::Dub(l.code.into()) });
+    });
+    let send = to_player.clone();
+    p.on_choose_version(move |id| send(Command::UseDub { id: i64::from(id) }));
+    let send = to_player.clone();
+    p.on_choose_spoken(move |n| {
+        if let Some((code, _)) = anuvox_core::lang::all().nth(n as usize) {
+            send(Command::Spoken { language: code.into() });
+        }
     });
     let (send, settings, weak) = (to_player.clone(), page.clone(), app.as_weak());
     p.on_prepare_dub(move || match view::to_prepare(&state(), &settings.config().player.dub_language) {

@@ -2,14 +2,15 @@
 //! first, and from there to the player and the page.
 
 use crate::{
-    App, Cap, Choice, Player, Setting, Settings as Global,
+    App, Cap, Choice, Guide, Player, Setting, Settings as Global,
     keys::{self, Action, Keys},
     settings::{self, About, Edit, Input, Kind},
     window::{fill, prefer, state, tell},
 };
 use anuvox_core::{
+    cache::{self, Cache},
     config::{Config, Dirs},
-    lang,
+    lang, media,
 };
 use anuvox_player::controller::Settings as ForPlayer;
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
@@ -121,6 +122,68 @@ impl Page {
         on!(on_choose_in_list, |me, n| me.choose_language(n as usize));
         on!(on_remove_key, |me, key| me.set_key(&key, None));
         on!(on_take_key, |me, text, ctrl, alt, shift| me.take_key(&text, ctrl, alt, shift));
+        let guide = app.global::<Guide>();
+        let me = self.clone();
+        guide.on_choose(move |n| me.guide_language(n));
+        let me = self.clone();
+        guide.on_listen(move || {
+            let Some(app) = me.app.upgrade() else { return };
+            if let Some(l) = usize::try_from(app.global::<Guide>().get_chosen()).ok().and_then(|n| lang::TARGETS.iter().rev().nth(n)) {
+                me.try_voice(&format!("voice:{}", l.code));
+            }
+        });
+        let me = self.clone();
+        guide.on_start(move || me.guide_start());
+        let weak = app.as_weak();
+        guide.on_close(move || {
+            if let Some(app) = weak.upgrade() {
+                app.global::<Guide>().set_shown(false);
+            }
+        });
+    }
+
+    /// The guide at the first dub: no language is chosen yet.
+    pub fn open_guide(&self) {
+        let Some(app) = self.app.upgrade() else { return };
+        let g = app.global::<Guide>();
+        let names = lang::TARGETS.iter().rev().map(|l| SharedString::from(l.name)).collect::<Vec<_>>();
+        let own = lang::TARGETS.iter().rev().map(|l| SharedString::from(crate::view::own_name(l.code))).collect::<Vec<_>>();
+        g.set_languages(ModelRc::new(VecModel::from(names)));
+        g.set_own(ModelRc::new(VecModel::from(own)));
+        g.set_chosen(-1);
+        g.set_needs("".into());
+        g.set_shown(true);
+        self.look_around();
+        self.show_guide_account();
+    }
+
+    fn guide_language(&self, n: i32) {
+        let Some(app) = self.app.upgrade() else { return };
+        let Some(l) = usize::try_from(n).ok().and_then(|n| lang::TARGETS.iter().rev().nth(n)) else { return };
+        let g = app.global::<Guide>();
+        g.set_chosen(n);
+        g.set_needs(anuvox_studio::missing(&self.dirs, &self.config.borrow(), l.code).join("\n").into());
+    }
+
+    fn guide_start(&self) {
+        let Some(app) = self.app.upgrade() else { return };
+        let g = app.global::<Guide>();
+        let Some(n) = usize::try_from(g.get_chosen()).ok().filter(|n| *n < lang::TARGETS.len()) else { return };
+        g.set_shown(false);
+        self.input("dub_language", Input::Pick(n));
+        app.global::<Player>().invoke_choose_language(n as i32);
+    }
+
+    /// Whose plan translates, as far as it is known yet.
+    fn show_guide_account(&self) {
+        let Some(app) = self.app.upgrade() else { return };
+        let c = self.config.borrow();
+        let name = c.translation.profile.clone();
+        let login = self.accounts.borrow().get(&name).cloned().unwrap_or_else(|| "One moment".into());
+        let who = if name.is_empty() { "Claude Code as it is installed".to_string() } else { format!("The Claude profile \"{name}\"") };
+        let g = app.global::<Guide>();
+        g.set_account(format!("{who}: {login}. Only the words are sent, to be translated").into());
+        g.set_speaking(!self.speaking.borrow().is_empty());
     }
 
     fn show(&self, section: usize) {
@@ -192,7 +255,7 @@ impl Page {
     }
 
     /// Speaks a sentence with the voice of this language.
-    fn try_voice(&self, id: &str) {
+    pub fn try_voice(&self, id: &str) {
         if !self.speaking.borrow().is_empty() {
             return;
         }
@@ -225,7 +288,11 @@ impl Page {
             versions: self.versions.clone(),
             accounts: self.accounts.borrow().clone(),
             missing,
+            dub_bytes: (section == DUBBING || !words.is_empty()).then(|| cache::sound_bytes(&self.dirs.data.join("clips"))),
         };
+        drop(c);
+        self.show_guide_account();
+        let c = self.config.borrow();
         let all = settings::all(&c, &self.keys.borrow(), &about);
         let found = if words.trim().is_empty() { all.into_iter().filter(|s| s.section == section).collect() } else { settings::find(all, &words) };
         let mut last = None;
@@ -356,7 +423,7 @@ impl Page {
     fn press(self: &Rc<Self>, id: &str) {
         let first_click = *self.sure.borrow() != id;
         match id {
-            "forget" | "usual_keys" if first_click => {
+            "forget" | "usual_keys" | "clear_dubs" if first_click => {
                 *self.sure.borrow_mut() = id.into();
                 return self.refresh();
             }
@@ -370,6 +437,7 @@ impl Page {
                 let edits = self.config.borrow().shortcuts.keys().map(|k| (vec!["shortcuts".to_string(), k.clone()], None)).collect();
                 self.save(edits);
             }
+            "clear_dubs" => self.clear_dubs(),
             "screenshots" => self.choose_folder(),
             "profile" => self.add_profile(),
             voice if voice.starts_with("voice:") => self.try_voice(voice),
@@ -379,6 +447,17 @@ impl Page {
         }
         self.sure.borrow_mut().clear();
         self.refresh();
+    }
+
+    /// Removes the sound of every dub but the open film's and what is being made.
+    fn clear_dubs(&self) {
+        let s = state();
+        let open = s.queue.iter().find(|e| Some(e.id) == s.current).and_then(|e| media::identity(std::path::Path::new(&e.source)).ok());
+        let d = &self.dirs.data;
+        match Cache::open(&d.join("anuvox.db"), &d.join("clips")).and_then(|c| c.trim(0, &open.into_iter().collect::<Vec<_>>(), Duration::from_secs(600))) {
+            Ok(t) => self.say(&format!("The sound of {} dubs is removed, {} MB", t.dubs, t.bytes / 1_000_000)),
+            Err(e) => self.say(&format!("{e:#}")),
+        }
     }
 
     fn choose_folder(self: &Rc<Self>) {

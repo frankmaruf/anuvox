@@ -71,6 +71,7 @@ scenarios! {
     takes_subtitles_that_come_with_their_film
     waits_for_a_dub_and_goes_on_with_it
     a_dub_is_made_from_subtitles_or_by_listening
+    chooses_between_versions_of_a_dub
     never_stands_still_without_need
     a_dub_goes_with_its_film
     subtitles_that_came_by_themselves_go_with_the_original
@@ -803,6 +804,47 @@ fn a_dub_is_made_from_subtitles_or_by_listening(connect: Connect) {
     assert!(c.state().dub_from.is_none() && c.state().making.is_none());
     c.apply(C::PrepareDub { to: "bn".into() });
     assert_eq!(maker.last().unwrap().origin, Origin::Speech, "for this film, until told otherwise");
+}
+
+fn chooses_between_versions_of_a_dub(connect: Connect) {
+    let p = Place::new(connect);
+    let film = p.film("film.mkv", 60.0, &["jpn"]);
+    let key = media::identity(Path::new(&film)).unwrap();
+    let cache = p.cache();
+    let old = Dub { made_with: "old + omnivoice:m.gguf:male, elderly:1:16".into(), ..p.lines("bn", &[5.0, 9.0], None) };
+    let new = Dub { made_with: "new + omnivoice:m.gguf:female, child:1:16".into(), ..p.lines("bn", &[5.0], Some(vec![(0.0, 20.0)])) };
+    cache.save_dub(&key, &old).unwrap();
+    cache.save_dub(&key, &new).unwrap();
+    let mut c = p.player();
+    let maker = Maker::default();
+    c.use_dubber(Box::new(maker.clone()));
+    open(&mut c, &[&film]);
+    c.apply(C::Sound { to: Sound::Dub("bn".into()) });
+    let v = c.state().versions.clone();
+    assert_eq!(v.len(), 2);
+    assert!(v[0].heard && !v[1].heard && v[0].about == "female, child voice, by listening" && !v[0].whole && v[1].whole, "{v:?}");
+    assert_eq!(maker.last().unwrap().version, None, "the newest goes on as the settings say");
+    // The older one, which is whole: nothing is made for it.
+    c.apply(C::UseDub { id: v[1].id });
+    let s = c.state();
+    assert!(s.versions[1].heard && s.making.is_none() && maker.last().is_none() && s.dub_ready.len() == 1 && s.dub_ready[0].1 > 59.0, "{:?} {:?}", s.versions, s.dub_ready);
+    c.apply(C::Sound { to: Sound::Original });
+    c.apply(C::Sound { to: Sound::Dub("bn".into()) });
+    assert!(c.state().versions[1].heard, "chosen for this film, also after the original was heard");
+    c.apply(C::DeleteDub { id: v[1].id });
+    assert!(c.state().versions.len() == 2 && c.state().notice.as_ref().is_some_and(|n| n.1.contains("is heard")));
+    // The newer one is partial: only it may be gone on with.
+    c.apply(C::UseDub { id: v[0].id });
+    let wish = maker.last().unwrap();
+    assert_eq!((wish.version.as_deref(), wish.origin), (Some(new.made_with.as_str()), Origin::Speech));
+    c.apply(C::StopDub);
+    c.apply(C::DeleteDub { id: v[1].id });
+    assert_eq!(c.state().versions.iter().map(|v| v.id).collect::<Vec<_>>(), [v[0].id]);
+    // It was heard as Japanese; it speaks Korean: listened to anew, as the settings say.
+    assert_eq!(c.state().dub_spoken.as_deref(), Some("ja"));
+    c.apply(C::Spoken { language: "ko".into() });
+    let wish = maker.last().unwrap();
+    assert!(wish.source.as_deref() == Some("ko") && wish.version.is_none() && wish.origin == Origin::Best, "{wish:?}");
 }
 
 fn never_stands_still_without_need(connect: Connect) {

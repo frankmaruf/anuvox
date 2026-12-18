@@ -144,6 +144,9 @@ pub struct DubConfig {
     pub wait: bool,
     /// A new dub reads the film's own subtitles when they fit it, instead of listening.
     pub subtitles: bool,
+    /// Sound kept for dubs at most, in GB (FR-CACHE-002). The dubs heard longest ago give
+    /// theirs up first; their words stay.
+    pub limit_gb: f64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -301,7 +304,7 @@ impl Default for OmniVoiceConfig {
 
 impl Default for DubConfig {
     fn default() -> Self {
-        DubConfig { max_rate: 1.25, duck_level: 0.15, mixed_level: 0.45, offset_ms: 0, wait: true, subtitles: true }
+        DubConfig { max_rate: 1.25, duck_level: 0.15, mixed_level: 0.45, offset_ms: 0, wait: true, subtitles: true, limit_gb: 5.0 }
     }
 }
 

@@ -38,7 +38,14 @@ Ten minutes of the Japanese film into Bengali, real recognizer and voice. The tr
 | Reading the subtitles and finding where they belong, once per film | about 5 s |
 | The same in the window on the invisible screen, a film with `film.en.vtt` beside it | English dub from the subtitles, no picture lost |
 
-Not measured: thirty minutes without a gap (the test film has ten), and films with much more talk. 25 lines a minute are about what voice and recognition can do here; beyond that the film will wait now and then.
+**The acceptance check of M3** (requirements, section 13), on 37 minutes of Japanese (the drama and the talk of M0 joined), into Bengali, real recognizer and voice, the stand-in translator with five-second answers, idle computer:
+
+| | Result | Wanted |
+| --- | --- | --- |
+| Thirty minutes watched from the start while they are dubbed | waited once, 24.8 s at the start, **never again** (380 lines) | no dub gaps |
+| A jump of ten minutes ahead, into the talk | the film waited **26.4 s** once, then ran on | within 30 s |
+
+Not measured: films with much more talk. 25 lines a minute are about what voice and recognition can do here; beyond that the film will wait now and then.
 
 ## What works
 
@@ -50,7 +57,10 @@ Not measured: thirty minutes without a gap (the test film has ten), and films wi
 | FR-TS-001 to 004 transcript | Done: follows the film, jumps by a click, search, saving as SRT, VTT, text and Markdown in either language or both |
 | FR-CC-004, 009 Claude profiles | Done: list with login and plan, add by choosing the folder, remove, switch. A change counts from the next question on |
 | FR-DUB-005 voices | Four kinds per language for OmniVoice, with "Listen". Other engines are chosen in the settings file |
-| FR-ASR-001 spoken language | Found by itself and checked at up to three places when unsure. The window cannot correct it yet, the command line can (`--from`) |
+| FR-ASR-001, 002 spoken language | Found by itself and checked at up to three places when unsure. The dub menu says what it was heard as and takes a correction ("Heard as Japanese"), as `--from` does; the language named counts for the film from then on, and listening begins anew in it |
+| FR-DUB-014 versions | The dub menu lists the versions of a language with voice, source and date. One is chosen by a click and stays chosen for the film; a version made with other settings than today's is heard as far as it goes and not gone on with. "Delete the others" keeps the one that is heard. Sound shared with other versions stays |
+| FR-CACHE-002 size limit | Settings, Dubbing: at most 5 GB of dub sound by default. The dubs heard longest ago give theirs up first, whole, after a dub is finished and at each start; their words stay, so making them again costs the voice only, never Claude. A button removes all but the open film's. Sound no dub needs goes after a day |
+| The dubbing guide (section 10) | The first press of the dub button, with no language chosen: language, whose Claude plan translates and whether it is logged in, what is missing, a voice to listen to. It asks Claude nothing and can be left |
 | The sound track that is heard is the one that is dubbed | Done (`--track` on the command line) |
 | FR-ASR-005, 008 subtitles as the source | Done for subtitle tracks with text inside the film and files beside it. Checked against the speech, moved and stretched to fit, refused when they belong to another cut. A setting, a choice per film in the dub menu, `prepare --subtitles` |
 
@@ -59,9 +69,7 @@ Found on the way: the glass of the window had shown a frozen picture since it wa
 ## Not done yet
 
 - **Speakers with their own voices** (FR-ASR-007, FR-DUB-008). One voice speaks everybody. Needs another model.
-- **Choosing between several dubs** of the same language (FR-DUB-014): they are stored side by side, the window plays the newest. `anuvox play --dub NUMBER` takes another.
-- The short guide at the first dub. The settings already say what is missing.
-- Correcting the spoken language or a line by hand, a list of films to prepare, the size limit for stored dubs (FR-CACHE-002).
+- Correcting a line by hand (FR-TS-006) and a list of films to prepare: S items, which section 18.3 puts after M6.
 - **Keys in the system keyring**: in M3's list, but nothing needs one yet. It comes with the first engine that does (M5).
 - Films from the internet (M4). The button does not appear there. Their subtitles (FR-ASR-005 for sites) come with them.
 - Subtitles as pictures (Blu-ray, DVD) would have to be read first; such films are listened to. Searching subtitles online (FR-PLAY-039) is not built.
@@ -129,7 +137,7 @@ The player knows the studio only as an interface, as it knows mpv. Tests use a s
 
 ## Tests
 
-183 automated tests, among them the pieces of a film with beeps as speech, the same with subtitles that are late, stretched, in the dub's language, inside the film or of another film, the studio with stand-ins for every program, and five new player scenarios over both connections to mpv. The tour of the window has 81 steps, 22 of them about dubs, voices, subtitles and the transcript.
+190 automated tests, among them the pieces of a film with beeps as speech, the same with subtitles that are late, stretched, in the dub's language, inside the film or of another film, the studio with stand-ins for every program, and five new player scenarios over both connections to mpv. The tour of the window has 87 steps, 28 of them about dubs, voices, subtitles and the transcript.
 
 - `tools/stand-ins/`: programs that take the place of recognition, Claude and voice. No model, no account, no cost.
 - `cargo run --release -p anuvox-studio --example first_line -- FILM bn 0 600`: how long until the first line, and whether the dub stays ahead. Uses the real settings, and so the Claude plan named there.

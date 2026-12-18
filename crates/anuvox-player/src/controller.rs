@@ -378,6 +378,9 @@ impl Controller {
             C::PrepareDub { to } => self.make_dub(&to, true)?,
             C::StopDub => self.stop_dub(),
             C::DubFrom { subtitles } => self.dub_from(subtitles)?,
+            C::UseDub { id } => self.use_version(id)?,
+            C::Spoken { language } => self.spoken(&language)?,
+            C::DeleteDub { id } => self.delete_version(id)?,
             C::GoOn => self.go_on_without(),
             C::Mode { to } => self.set_mode(to),
             C::NextMode => self.set_mode(match self.state.mode {
@@ -580,9 +583,13 @@ impl Controller {
             let key = self.item.as_ref().context("nothing is open")?.key.clone();
             let dubs = self.cache.dubs(&key)?;
             let wanted = self.wanted_dub.take().and_then(|id| dubs.iter().position(|d| d.id == id));
-            let at = wanted.or_else(|| dubs.iter().position(|d| d.dub.target == *lang));
+            let chosen = self.chosen_version(&key, lang).and_then(|made_with| dubs.iter().position(|d| d.dub.target == *lang && d.dub.made_with == made_with));
+            let at = wanted.or(chosen).or_else(|| dubs.iter().position(|d| d.dub.target == *lang));
             let dub = match at.and_then(|at| dubs.into_iter().nth(at)) {
-                Some(d) => Arc::new(d.dub),
+                Some(d) => {
+                    self.cache.touch_dub(d.id).ok();
+                    Arc::new(d.dub)
+                }
                 None if self.can_dub() => Arc::new(Dub {
                     source: String::new(),
                     target: lang.clone(),
@@ -619,13 +626,14 @@ impl Controller {
         if self.voice.is_none() {
             self.set_original(1.0);
             self.state.dub_ready.clear();
-            self.state.dub_from = None;
+            (self.state.dub_from, self.state.dub_spoken) = (None, None);
             // Nobody listens to it any more. One of the whole film goes on.
             if self.state.making.as_ref().is_some_and(|m| m.here && !m.whole) {
                 self.stop_dub();
             }
         }
         self.state.sound = to;
+        self.mark_heard();
         self.changed = true;
         Ok(())
     }
@@ -854,20 +862,13 @@ impl Controller {
             Event::Property(name, value) => self.property(&name, &value)?,
             Event::Loaded => {
                 self.meet_dub();
+                let stored = self.list_dubs()?;
                 let Some(item) = &self.item else { return Ok(()) };
-                let mut dubs: Vec<String> = Vec::new();
-                let stored = self.cache.dubs(&item.key)?;
-                for d in &stored {
-                    if !dubs.contains(&d.dub.target) {
-                        dubs.push(d.dub.target.clone());
-                    }
-                }
+                let dubs = self.state.dubs.clone();
                 let wanted = self.wanted_dub.and_then(|id| stored.iter().find(|d| d.id == id)).map(|d| d.dub.target.clone());
                 let wanted = wanted.map(Sound::Dub).or(self.wanted_sound.take());
                 let whole: Vec<String> = stored.iter().filter(|d| d.dub.ready.is_none()).map(|d| d.dub.target.clone()).collect();
                 let sound = wanted.unwrap_or_else(|| first_sound(item.sound.as_deref(), &dubs, &whole, &self.settings.player.dub_language));
-                self.state.partial_dubs = dubs.iter().filter(|l| !whole.contains(l)).cloned().collect();
-                self.state.dubs = dubs;
                 self.read_script(stored.into_iter().next().map(|d| Arc::new(d.dub)));
                 self.add_files_again()?;
                 // A dub replaces reading: subtitles appear only when the user asks for them.

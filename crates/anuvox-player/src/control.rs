@@ -104,6 +104,20 @@ pub enum Command {
     DubFrom {
         subtitles: bool,
     },
+    /// The open film speaks this language, by its code: the dub is made by listening in it
+    /// (FR-ASR-002). It counts for the film from then on.
+    Spoken {
+        language: String,
+    },
+    /// Plays this version of a dub, by its number in `versions` (FR-DUB-014).
+    UseDub {
+        id: i64,
+    },
+    /// Deletes a version of a dub that is neither heard nor being made. Its sound stays where
+    /// another version speaks the same words.
+    DeleteDub {
+        id: i64,
+    },
     /// Does not wait for the dub in this film: where it is not ready, the original is heard.
     GoOn,
     /// How the original is heard under the dub.
@@ -230,6 +244,23 @@ pub struct Track {
     pub selected: bool,
 }
 
+/// One dub of the open film.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Version {
+    pub id: i64,
+    pub language: String,
+    /// Local date and time.
+    pub made: String,
+    /// Voice and source of the words, for people.
+    pub about: String,
+    /// The engines it was made with, as stored.
+    pub made_with: String,
+    /// It covers the whole film.
+    pub whole: bool,
+    /// It is the one that is heard.
+    pub heard: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Chapter {
     pub title: String,
@@ -325,6 +356,10 @@ pub struct State {
     /// Subtitles the dub that is heard was made from, for people: "the English subtitles".
     /// Nothing when it was made by listening.
     pub dub_from: Option<String>,
+    /// The language the dub that is heard was made from by listening, by its code.
+    pub dub_spoken: Option<String>,
+    /// Every dub of the open film, newest first. A language can have several.
+    pub versions: Vec<Version>,
     pub subtitle_size: f64,
     pub subtitle_position: f64,
     pub picture: Picture,
@@ -370,6 +405,8 @@ impl Default for State {
             making: None,
             waiting_for_dub: false,
             dub_from: None,
+            dub_spoken: None,
+            versions: vec![],
             subtitle_size: 1.0,
             subtitle_position: 100.0,
             picture: Picture::default(),

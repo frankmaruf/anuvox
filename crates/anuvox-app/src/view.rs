@@ -132,6 +132,26 @@ pub fn languages(s: &State) -> Vec<Choice> {
     TARGETS.iter().rev().enumerate().map(row).collect()
 }
 
+/// The languages a film can speak, with the one that was heard marked.
+pub fn spoken(s: &State) -> Vec<Choice> {
+    let heard = s.dub_spoken.as_deref().unwrap_or_default();
+    let row = |(i, (code, name)): (usize, (&str, &str))| Choice { id: i as i32, name: name.into(), note: String::new(), on: anuvox_core::lang::same(code, heard), voice: false };
+    if heard.is_empty() { vec![] } else { anuvox_core::lang::all().enumerate().map(row).collect() }
+}
+
+/// The versions of the dub that is heard, newest first.
+pub fn versions(s: &State) -> Vec<Choice> {
+    let Sound::Dub(heard) = &s.sound else { return vec![] };
+    let row = |v: &anuvox_player::control::Version| Choice {
+        id: v.id as i32,
+        name: v.made.clone(),
+        note: if v.whole { v.about.clone() } else { format!("{}, in parts", v.about) },
+        on: v.heard,
+        voice: true,
+    };
+    s.versions.iter().filter(|v| v.language == *heard).map(row).collect()
+}
+
 /// What the dub button does now; `None` when a language has to be chosen first.
 pub fn dub_button(s: &State, preferred: &str) -> Option<Sound> {
     if s.sound != Sound::Original && s.mode != Mode::Original {
