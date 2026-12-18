@@ -218,14 +218,15 @@ fn fetch(dirs: &Dirs, config: &Config, address: &str, target: &str) -> Result<Me
     use anuvox_core::online;
     let y = online::ytdlp(dirs, config);
     eprintln!("Asking the site");
-    let o = y.resolve(address)?;
+    let folder = dirs.data.join("online");
+    let said = online::said_file(&folder, &online::key(address));
+    let o = y.resolve_keeping(address, Some(&said))?;
     if o.live {
         bail!("live streams cannot be dubbed yet");
     }
     if let Some(why) = online::unplayable(&o) {
         bail!("{why}");
     }
-    let folder = dirs.data.join("online");
     std::fs::create_dir_all(&folder)?;
     let stem = online::file_stem(&o.key);
     let wanted: Vec<&str> = [Some(target), o.language.as_deref(), Some("en")].into_iter().flatten().collect();
@@ -235,7 +236,7 @@ fn fetch(dirs: &Dirs, config: &Config, address: &str, target: &str) -> Result<Me
     let media = Media::online(&o, &folder);
     if !media.path.is_file() && o.sound_alone {
         eprintln!("Fetching the sound of \"{}\"", o.title);
-        y.fetch_sound_now(address, &media.path).context("the sound could not be fetched")?;
+        y.fetch_sound_now(address, &media.path, &said).context("the sound could not be fetched")?;
     }
     Ok(media)
 }

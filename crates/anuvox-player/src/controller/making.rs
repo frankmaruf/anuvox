@@ -63,6 +63,10 @@ struct Chosen {
     target: String,
     made_with: String,
     origin: Origin,
+    /// The language it was heard in, as named ("": found by listening), and whether each speaker
+    /// has a voice: it goes on as it was made, whatever was asked for since.
+    source: Option<String>,
+    voices: bool,
 }
 
 /// Voice and source of a dub, for people.
@@ -145,8 +149,13 @@ impl Controller {
             None => self.dubbing.origin.as_ref().filter(|(key, _)| *key == item.key).map_or(Origin::Best, |o| o.1.clone()),
         };
         let version = chosen.map(|c| c.made_with.clone());
-        let source = self.dubbing.spoken.as_ref().filter(|(key, _)| *key == item.key).map(|s| s.1.clone());
-        let voices = self.dubbing.voices.as_ref().filter(|(key, _)| *key == item.key).map(|v| v.1);
+        let (source, voices) = match chosen {
+            Some(c) => (c.source.clone(), Some(c.voices)),
+            None => (
+                self.dubbing.spoken.as_ref().filter(|(key, _)| *key == item.key).map(|s| s.1.clone()),
+                self.dubbing.voices.as_ref().filter(|(key, _)| *key == item.key).map(|v| v.1),
+            ),
+        };
         let wish = Wish {
             film: PathBuf::from(&item.source),
             key: item.key.clone(),
@@ -400,7 +409,9 @@ impl Controller {
         if self.state.making.as_ref().is_some_and(|m| m.here && !m.whole && m.language == d.target) {
             self.next_in_line();
         }
-        self.dubbing.chosen = Some(Chosen { key, target: d.target.clone(), made_with: d.made_with.clone(), origin });
+        // Made by listening: in the language named then, or found by listening.
+        let source = d.subtitles.is_none().then(|| d.made_with.split(" + ").find_map(|p| p.strip_prefix("spoken ")).unwrap_or_default().to_string());
+        self.dubbing.chosen = Some(Chosen { key, target: d.target.clone(), made_with: d.made_with.clone(), origin, source, voices: d.speakers });
         self.wanted_dub = Some(id);
         self.use_sound(Sound::Dub(d.target))
     }
@@ -412,7 +423,9 @@ impl Controller {
         if self.state.versions.iter().any(|v| v.id == id && v.heard) {
             bail!("the version that is heard cannot be deleted");
         }
-        if d.ready.is_some() && self.state.making.as_ref().is_some_and(|m| m.here && m.language == d.target) {
+        // What is made goes on with a chosen version, or with the one the settings name.
+        let made_now = self.dubbing.wish.as_ref().is_some_and(|w| w.key == key && w.version.as_ref().is_none_or(|v| *v == d.made_with));
+        if d.ready.is_some() && made_now && self.state.making.as_ref().is_some_and(|m| m.here && m.language == d.target) {
             bail!("this version may be the one that is being made. Stop that first");
         }
         self.cache.delete_dub(id)?;

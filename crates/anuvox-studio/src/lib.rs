@@ -241,21 +241,15 @@ impl Drop for Fetching {
 
 /// Fetches the sound of a link, trying another format where the site refuses one (see
 /// `online::TRIES`).
-async fn fetch_sound(y: &online::Ytdlp, url: &str, to: &std::path::Path) -> Result<()> {
-    let mut refused = Vec::new();
-    for _ in 0..online::TRIES {
-        let mut c = tokio::process::Command::from(y.fetch_sound(url, to, &refused));
-        let out = c.stdin(std::process::Stdio::null()).kill_on_drop(true).output().await?;
-        if out.status.success() && to.is_file() {
+async fn fetch_sound(y: &online::Ytdlp, url: &str, to: &std::path::Path, said: &std::path::Path) -> Result<()> {
+    let mut tries = online::SoundTries::new(url, to, said);
+    while let Some(c) = tries.next(y) {
+        let out = tokio::process::Command::from(c).stdin(std::process::Stdio::null()).kill_on_drop(true).output().await?;
+        if tries.ended(&out)? {
             return Ok(());
         }
-        let said = String::from_utf8_lossy(&out.stderr);
-        let Some(id) = online::refused(&String::from_utf8_lossy(&out.stdout), &said) else { bail!("{}", online::explain(&said)) };
-        tracing::info!("{url}: the site refused its format {id}; another is tried");
-        online::forget_part(to);
-        refused.push(id);
     }
-    bail!("the site refused every format of its sound that was tried ({})", refused.join(", "))
+    Err(tries.gave_up())
 }
 
 /// How long what yt-dlp said about a link is believed: the address of its sound stops working
@@ -274,8 +268,8 @@ async fn from_the_internet(dirs: &Dirs, config: &Config, cache: &Cache, address:
     let o = match known.filter(|(at, _)| now.saturating_sub(*at) < RESOLVED_FOR) {
         Some((_, o)) => o,
         None => {
-            let (y2, url) = (y.clone(), address.to_string());
-            let o = tokio::task::spawn_blocking(move || y2.resolve(&url)).await?.map_err(|e| {
+            let (y2, url, keep) = (y.clone(), address.to_string(), online::said_file(&folder, &online::key(address)));
+            let o = tokio::task::spawn_blocking(move || y2.resolve_keeping(&url, Some(&keep))).await?.map_err(|e| {
                 // A site that cannot be reached, or asks to wait, may answer later; the rest stays as it is.
                 let why = format!("{e:#}");
                 if why.contains("cannot be reached") || why.contains("wait a while") { e } else { Hopeless(why).into() }
@@ -299,9 +293,9 @@ async fn from_the_internet(dirs: &Dirs, config: &Config, cache: &Cache, address:
     let fetching = if !media.path.is_file() && o.sound_alone {
         let mark = media.fetch_mark();
         std::fs::write(&mark, b"")?;
-        let (to, url, done) = (media.path.clone(), address.to_string(), mark.clone());
+        let (to, url, done, said) = (media.path.clone(), address.to_string(), mark.clone(), online::said_file(&folder, &o.key));
         let task = tokio::spawn(async move {
-            if let Err(e) = fetch_sound(&y, &url, &to).await {
+            if let Err(e) = fetch_sound(&y, &url, &to, &said).await {
                 tracing::warn!("the sound of {url} could not be fetched: {e:#}");
             }
             std::fs::remove_file(&done).ok();

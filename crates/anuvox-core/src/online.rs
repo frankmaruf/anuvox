@@ -180,6 +180,48 @@ fn run(cmd: &mut Command) -> Result<Vec<u8>> {
 /// it can, since parts of it are read from the middle.
 pub const SOUND: &str = "bestaudio[protocol^=http][protocol!*=m3u8]/bestaudio/best[ext=mp4]/best";
 
+/// How long a site that asks to wait ("429 Too Many Requests") is given before subtitles are
+/// asked for again, once.
+const SUBTITLES_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Fetches subtitles in these languages, in this order, into a folder, as `stem.LANG.EXT`,
+/// where they are found as the film's subtitles: straight from their addresses, one at a time,
+/// since a site that is asked much at once asks to wait. Such a one is asked again once, after a
+/// pause. A file that is there is not fetched again. A failure is no reason to stop; it is told.
+pub fn fetch_subtitle_files(files: &[(String, String, String)], languages: &[&str], folder: &Path, stem: &str) -> Vec<String> {
+    fetch_subtitles_pausing(files, languages, folder, stem, SUBTITLES_AGAIN_AFTER)
+}
+
+fn fetch_subtitles_pausing(files: &[(String, String, String)], languages: &[&str], folder: &Path, stem: &str, pause: std::time::Duration) -> Vec<String> {
+    let once = |address: &str, ext: &str, tmp: &Path| {
+        std::process::Command::new("ffmpeg")
+            .args(["-nostdin", "-v", "error", "-y", "-rw_timeout", "20000000", "-i", address, "-c", "copy", "-f", if ext == "srt" { "srt" } else { "webvtt" }])
+            .arg(tmp)
+            .stdin(Stdio::null())
+            .output()
+    };
+    let mut failed = Vec::new();
+    for want in languages {
+        let Some((lang, address, ext)) = files.iter().find(|(l, ..)| crate::lang::same(want, l)) else { continue };
+        let to = folder.join(format!("{stem}.{lang}.{ext}"));
+        if to.is_file() {
+            continue;
+        }
+        let tmp = folder.join(format!("{stem}.{lang}.part"));
+        let mut got = once(address, ext, &tmp);
+        if got.as_ref().is_ok_and(|out| !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("429")) {
+            std::thread::sleep(pause);
+            got = once(address, ext, &tmp);
+        }
+        match got {
+            Ok(out) if out.status.success() && std::fs::rename(&tmp, &to).is_ok() => {}
+            Ok(out) => failed.push(format!("{lang}: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or_default())),
+            Err(e) => failed.push(format!("{lang}: {e}")),
+        }
+    }
+    failed
+}
+
 /// How many formats are tried, one after another, when a site refuses the one chosen. yt-dlp
 /// goes to the next choice only when one is missing, never when a site refuses to give it; a
 /// site sometimes refuses one format of a film and gives the others.
@@ -354,65 +396,114 @@ impl Ytdlp {
 
     /// Asks what a link is. Takes a few seconds.
     pub fn resolve(&self, url: &str) -> Result<Online> {
+        self.resolve_keeping(url, None)
+    }
+
+    /// Asks what a link is, and keeps the site's answer in `keep` (see `said_file`), so that
+    /// fetching its sound need not ask again.
+    pub fn resolve_keeping(&self, url: &str, keep: Option<&Path>) -> Result<Online> {
         let out = run(self.command().args(["-J", "-f", SOUND, "--", url]))?;
         let j: serde_json::Value = serde_json::from_slice(&out).context("yt-dlp gave an answer that cannot be read")?;
+        if let Some(keep) = keep {
+            // Only time is lost if it cannot be kept.
+            let tmp = keep.with_extension("part");
+            let kept = keep.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&tmp, &out).is_ok() && std::fs::rename(&tmp, keep).is_ok();
+            if !kept {
+                tracing::debug!("what the site said about {url} could not be kept");
+            }
+        }
         Ok(read(url, &j))
     }
 
     /// Fetches subtitles in these languages into a folder, as `stem.LANG.EXT`, where they are
-    /// found as the film's subtitles: straight from their addresses, one request each, all at
-    /// once, since a site can take seconds for each. A failure is no reason to stop; it is told.
+    /// found as the film's subtitles. See `fetch_subtitle_files`.
     pub fn fetch_subtitles(o: &Online, languages: &[&str], folder: &Path, stem: &str) -> Vec<String> {
-        let one = |lang: &str, address: &str, ext: &str| -> Option<String> {
-            let to = folder.join(format!("{stem}.{lang}.{ext}"));
-            if to.is_file() {
-                return None;
-            }
-            let tmp = folder.join(format!("{stem}.{lang}.part"));
-            let got = std::process::Command::new("ffmpeg")
-                .args(["-nostdin", "-v", "error", "-y", "-rw_timeout", "20000000", "-i", address, "-c", "copy", "-f", if ext == "srt" { "srt" } else { "webvtt" }])
-                .arg(&tmp)
-                .stdin(Stdio::null())
-                .output();
-            match got {
-                Ok(out) if out.status.success() && std::fs::rename(&tmp, &to).is_ok() => None,
-                Ok(out) => Some(format!("{lang}: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or_default())),
-                Err(e) => Some(format!("{lang}: {e}")),
-            }
-        };
-        let wanted = o.subtitle_files.iter().filter(|(l, ..)| languages.iter().any(|w| crate::lang::same(w, l)));
-        std::thread::scope(|s| {
-            let fetches: Vec<_> = wanted.map(|(lang, address, ext)| s.spawn(move || one(lang, address, ext))).collect();
-            fetches.into_iter().filter_map(|f| f.join().ok().flatten()).collect()
-        })
+        fetch_subtitle_files(&o.subtitle_files, languages, folder, stem)
     }
 
     /// The command that fetches the sound of a link into `to`, leaving out formats the site
     /// refused. yt-dlp writes `to.part` and renames it when it is complete, so a file that is
     /// there is whole. A stopped fetch begins again: what it left may be of another format than
     /// the one chosen now, and going on from it would join two. It prints the id of the format
-    /// before fetching it, so that a refused one is known (see `refused`).
-    pub fn fetch_sound(&self, url: &str, to: &Path, refused: &[String]) -> Command {
+    /// before fetching it, so that a refused one is known (see `refused`). With `said`, what the
+    /// site said before is used instead of asking it again.
+    pub fn fetch_sound(&self, url: &str, to: &Path, refused: &[String], said: Option<&Path>) -> Command {
         let mut c = self.command();
-        c.args(["-q", "--no-continue", "--print", "before_dl:%(format_id)s", "--no-simulate", "-f", &without(SOUND, refused), "-o"]).arg(to).args(["--", url]);
+        c.args(["-q", "--no-continue", "--print", "before_dl:%(format_id)s", "--no-simulate", "-f", &without(SOUND, refused), "-o"]).arg(to);
+        match said {
+            Some(said) => c.arg("--load-info-json").arg(said),
+            None => c.args(["--", url]),
+        };
         c
     }
 
     /// Fetches the sound of a link into `to`, here and now, trying another format where the
     /// site refuses one.
-    pub fn fetch_sound_now(&self, url: &str, to: &Path) -> Result<()> {
-        let mut refused_ones = Vec::new();
-        for _ in 0..TRIES {
-            let out = self.fetch_sound(url, to, &refused_ones).stdin(Stdio::null()).output().context("cannot start yt-dlp")?;
-            if out.status.success() && to.is_file() {
+    pub fn fetch_sound_now(&self, url: &str, to: &Path, said: &Path) -> Result<()> {
+        let mut tries = SoundTries::new(url, to, said);
+        while let Some(mut c) = tries.next(self) {
+            let out = c.stdin(Stdio::null()).output().context("cannot start yt-dlp")?;
+            if tries.ended(&out)? {
                 return Ok(());
             }
-            let (printed, said) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            let Some(id) = refused(&printed, &said) else { bail!("{}", explain(&said)) };
-            forget_part(to);
-            refused_ones.push(id);
         }
-        bail!("the site refused every format of its sound that was tried ({})", refused_ones.join(", "))
+        Err(tries.gave_up())
+    }
+}
+
+/// Where what a site said about a link is kept while its sound is fetched.
+pub fn said_file(folder: &Path, key: &str) -> PathBuf {
+    folder.join(format!("{}.info.json", file_stem(key)))
+}
+
+/// How long what a site said is used: the addresses in it stop working after some hours.
+pub const SAID_GOOD_FOR: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// The tries of a fetch of sound. A format the site refuses is left out the next time. What the
+/// site said when it was asked about the link is used again rather than asking it each time,
+/// which saves seconds a try; refused twice that way, it is asked afresh, since the refusals
+/// may belong to that answer.
+pub struct SoundTries<'a> {
+    url: &'a str,
+    to: &'a Path,
+    said: &'a Path,
+    pub refused: Vec<String>,
+    from_said: bool,
+    refused_from_said: usize,
+}
+
+impl<'a> SoundTries<'a> {
+    pub fn new(url: &'a str, to: &'a Path, said: &'a Path) -> Self {
+        SoundTries { url, to, said, refused: vec![], from_said: false, refused_from_said: 0 }
+    }
+
+    /// The command of the next try, if another is worth it.
+    pub fn next(&mut self, y: &Ytdlp) -> Option<Command> {
+        if self.refused.len() >= TRIES {
+            return None;
+        }
+        let fresh = std::fs::metadata(self.said).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age < SAID_GOOD_FOR));
+        self.from_said = fresh && self.refused_from_said < 2;
+        Some(y.fetch_sound(self.url, self.to, &self.refused, self.from_said.then_some(self.said)))
+    }
+
+    /// What a try that has ended says: done, or worth another try.
+    pub fn ended(&mut self, out: &std::process::Output) -> Result<bool> {
+        if out.status.success() && self.to.is_file() {
+            std::fs::remove_file(self.said).ok();
+            return Ok(true);
+        }
+        let said = String::from_utf8_lossy(&out.stderr);
+        let Some(id) = refused(&String::from_utf8_lossy(&out.stdout), &said) else { bail!("{}", explain(&said)) };
+        tracing::info!("{}: the site refused its format {id}; another is tried", self.url);
+        forget_part(self.to);
+        self.refused_from_said += usize::from(self.from_said);
+        self.refused.push(id);
+        Ok(false)
+    }
+
+    pub fn gave_up(&self) -> anyhow::Error {
+        anyhow::anyhow!("the site refused every format of its sound that was tried ({})", self.refused.join(", "))
     }
 }
 
@@ -497,8 +588,64 @@ mod tests {
         let to = dir.path().join("sound.webm");
         // What a stopped fetch of another format left.
         std::fs::write(dir.path().join("sound.webm.part"), vec![1u8; 1200]).unwrap();
-        y.fetch_sound_now(&format!("https://stand.in/watch?v=p&f={}", film.display()), &to).unwrap();
+        y.fetch_sound_now(&format!("https://stand.in/watch?v=p&f={}", film.display()), &to, &dir.path().join("p.info.json")).unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), std::fs::read(&film).unwrap());
+    }
+
+    #[test]
+    fn refused_formats_are_tried_again_without_asking_the_site_each_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path().join("film.bin");
+        std::fs::write(&film, vec![7u8; 5000]).unwrap();
+        let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/stand-ins/yt-dlp");
+        let y = Ytdlp { program, options: vec![] };
+        let asked = dir.path().join("asked");
+        let pages = || std::fs::read_to_string(&asked).unwrap_or_default().lines().count();
+        // A refusal: the site is asked once, when the link is resolved.
+        let url = format!("https://stand.in/watch?v=q&f={}&refuse=251&asked={}", film.display(), asked.display());
+        let (to, said) = (dir.path().join("q.webm"), said_file(dir.path(), "q"));
+        y.resolve_keeping(&url, Some(&said)).unwrap();
+        y.fetch_sound_now(&url, &to, &said).unwrap();
+        assert_eq!((pages(), std::fs::read(&to).unwrap() == std::fs::read(&film).unwrap()), (1, true));
+        assert!(!said.exists(), "what the site said is not kept once the sound is there");
+        // Two refused from what it said: the site is asked afresh.
+        std::fs::remove_file(&asked).unwrap();
+        let url = format!("https://stand.in/watch?v=r&f={}&refuse=251,140&asked={}", film.display(), asked.display());
+        let (to, said) = (dir.path().join("r.webm"), said_file(dir.path(), "r"));
+        y.resolve_keeping(&url, Some(&said)).unwrap();
+        y.fetch_sound_now(&url, &to, &said).unwrap();
+        assert_eq!((pages(), to.is_file()), (2, true));
+        // Nothing kept: the site is asked for each try.
+        std::fs::remove_file(&asked).unwrap();
+        let url = format!("https://stand.in/watch?v=s&f={}&refuse=251&asked={}", film.display(), asked.display());
+        y.fetch_sound_now(&url, &dir.path().join("s.webm"), &said_file(dir.path(), "s")).unwrap();
+        assert_eq!(pages(), 2);
+    }
+
+    #[test]
+    fn subtitles_are_asked_again_once_when_the_site_asks_to_wait() {
+        use std::io::{BufRead, BufReader, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/ja.vtt", server.local_addr().unwrap());
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = asked.clone();
+        std::thread::spawn(move || {
+            for mut s in server.incoming().flatten() {
+                BufReader::new(&s).lines().map_while(Result::ok).take_while(|l| !l.is_empty()).for_each(drop);
+                let body = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nこんにちは\n";
+                if count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                    write!(s, "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").ok();
+                } else {
+                    write!(s, "HTTP/1.1 200 OK\r\nContent-Type: text/vtt\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).ok();
+                }
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let files = vec![("ja".to_string(), address, "vtt".to_string())];
+        let failed = fetch_subtitles_pausing(&files, &["ja", "en"], dir.path(), "film", std::time::Duration::from_millis(100));
+        assert!(failed.is_empty(), "{failed:?}");
+        assert!(std::fs::read_to_string(dir.path().join("film.ja.vtt")).unwrap().contains("こんにちは"));
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     #[test]

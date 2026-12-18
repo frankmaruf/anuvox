@@ -98,7 +98,7 @@ export component Assistant inherits Panel {
     property <int> version: Chat.version;
     changed version => { latest.running = true; }
     // After the new turn is laid out.
-    latest := Timer { interval: 30ms; running: true; triggered => { self.running = false; list.viewport-y = min(0px, list.visible-height - list.viewport-height); } }
+    latest := Timer { interval: 30ms; running: true; triggered => { self.running = false; list.content-y = min(0px, list.visible-height - list.content-height); } }
     list := ListView {
         x: 8px; y: choices.y + choices.preferred-height + 12px; width: parent.width - 16px; height: parent.height - self.y - root.input-height - 24px;
         horizontal-scrollbar-policy: always-off;

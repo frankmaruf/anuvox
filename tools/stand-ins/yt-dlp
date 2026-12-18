@@ -2,13 +2,15 @@
 # usage as yt-dlp, for tests: no site is ever asked. The address says what to answer:
 #   .../unsupported, .../unavailable, .../drm   fail as yt-dlp does (texts of yt-dlp 2026.12.06)
 #   ...?f=FILE&d=SECONDS&lang=LANG&subs=LANG    a film whose sound and picture are FILE
-#   ...&refuse=ID   the site refuses its format ID, the first one chosen, and gives the others
-url=""; out=""; json=""; skip=""; format=""; print=""; again=""
+#   ...&refuse=ID,ID   the site refuses these formats, chosen in this order, and gives the others
+#   ...&asked=FILE  a line is added to FILE each time the site is asked (not --load-info-json)
+url=""; out=""; json=""; skip=""; format=""; print=""; again=""; info=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -J|-j|--dump-json|--dump-single-json) json=1 ;;
     --skip-download) skip=1 ;;
     --no-continue) again=1 ;;
+    --load-info-json) info=$2; shift ;;
     -o|--output) out=$2; shift ;;
     -f|--format) format=$2; shift ;;
     -O|--print) print=$2; shift ;;
@@ -19,27 +21,32 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+# What was said before: the address is in it, as with yt-dlp.
+[ -n "$info" ] && url=$(sed -n 's/.*"webpage_url": "\([^"]*\)".*/\1/p' "$info")
 case "$url" in
   *unsupported*) echo "ERROR: Unsupported URL: $url" >&2; exit 1 ;;
   *unavailable*) echo "ERROR: [youtube] aaaaaaaaaaa: This video is unavailable" >&2; exit 1 ;;
   *drm*) [ -n "$json" ] && echo '{"title": "Watch Something | Shop", "formats": []}'; exit 0 ;;
 esac
 get() { echo "$url" | tr '?&' '\n\n' | sed -n "s/^$1=//p" | head -1; }
-file=$(get f); seconds=$(get d); lang=$(get lang); subs=$(get subs); refuse=$(get refuse)
+file=$(get f); seconds=$(get d); lang=$(get lang); subs=$(get subs); refuse=$(get refuse); asked=$(get asked)
 [ -n "$seconds" ] || seconds=30
-# The format chosen: the refused one, unless the choice leaves it out.
+[ -n "$asked" ] && [ -z "$info" ] && echo asked >> "$asked"
+# The format chosen: the first refused one the choice does not leave out.
 id=good; at=$file
-case "$format" in
-  *"format_id!='$refuse'"*) ;;
-  *) [ -n "$refuse" ] && id=$refuse && at="http://127.0.0.1:9/refused" ;;
-esac
+for r in $(echo "$refuse" | tr ',' ' '); do
+  case "$format" in
+    *"format_id!='$r'"*) ;;
+    *) id=$r; at="http://127.0.0.1:9/refused"; break ;;
+  esac
+done
 if [ -n "$json" ]; then
   s=""; [ -n "$subs" ] && s="\"$subs\": [{\"ext\": \"vtt\", \"url\": \"$file.$subs.vtt\"}]"
   l="null"; [ -n "$lang" ] && l="\"$lang\""
   # Picture and sound come apart, as from YouTube: the top of the answer is the sound alone.
   v='"vcodec": "h264", "acodec": "none", "protocol": "https"'
   a="{\"format_id\": \"$id\", \"format\": \"$id - audio only\", \"url\": \"$at\", \"vcodec\": \"none\", \"acodec\": \"opus\", \"protocol\": \"https\"}"
-  printf '{"id": "standin", "title": "A film from the stand-in", "duration": %s, "format_id": "720+%s", "url": "%s", "ext": "mkv", "vcodec": "none", "protocol": "https", "language": %s, "formats": [{"format_id": "360", "height": 360, "url": "%s", %s}, {"format_id": "720", "height": 720, "url": "%s", %s}, %s], "requested_formats": [{"format_id": "720", "height": 720, "url": "%s", %s}, %s], "subtitles": {%s}}\n' "$seconds" "$id" "$at" "$l" "$file" "$v" "$file" "$v" "$a" "$file" "$v" "$a" "$s"
+  printf '{"id": "standin", "webpage_url": "%s", "title": "A film from the stand-in", "duration": %s, "format_id": "720+%s", "url": "%s", "ext": "mkv", "vcodec": "none", "protocol": "https", "language": %s, "formats": [{"format_id": "360", "height": 360, "url": "%s", %s}, {"format_id": "720", "height": 720, "url": "%s", %s}, %s], "requested_formats": [{"format_id": "720", "height": 720, "url": "%s", %s}, %s], "subtitles": {%s}}\n' "$url" "$seconds" "$id" "$at" "$l" "$file" "$v" "$file" "$v" "$a" "$file" "$v" "$a" "$s"
   exit 0
 fi
 # A fetch: the file is written where it was asked for, by way of .part as yt-dlp does.

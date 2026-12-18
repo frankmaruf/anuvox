@@ -55,11 +55,16 @@ The acceptance check of M4 asks for three YouTube videos and one other site, pla
 
 ## Not done yet
 
-- A site that does not name the spoken language (the Spanish TEDx talk): its subtitles in that language are not fetched, and the film is dubbed by listening.
-- A dub goes on from the source it began with. When the site refuses the subtitles once ("429 Too Many Requests") as a dub begins, that film is dubbed from other subtitles or by listening until "Dub from" chooses again.
-- The first dubbed line on YouTube can pass the 30 s target: 34.2 s for the short film whose three sound formats were refused, each refusal costing about 3 s.
-- A read from a site gives up after 10 s of silence, also on sites read without a fetch (archive.org), where nothing takes over. Not measured again there.
-- A site that has only whole films (archive.org) dubs slowly while watching.
+- A dub goes on from the source it began with. When the site still refuses the subtitles ("429 Too Many Requests") after the second ask, that film is dubbed from other subtitles or by listening until "Dub from" chooses again; opening it again asks for the missing ones.
+- A site that has only whole films (archive.org) dubs slowly while watching: fetching whole films was ruled out.
+
+## Fixed 2026-12-19
+
+- **The site's answer is used again.** What yt-dlp said when a link was resolved is kept beside the sound (`online/STEM.info.json`, deleted once the sound is there, believed for an hour) and given to the fetch with `--load-info-json`, so neither the first try nor one after a refused format asks the site again: a try now takes 0.6 to 1.0 s instead of 3.4 s. Refused twice that way, the site is asked afresh, since the refusals may belong to that answer.
+- **A site that does not name the spoken language** (the Spanish TEDx talk): the language is heard first, then the site's subtitles in it are fetched and read. Subtitles are fetched only in the languages that can be used, so a video with dozens of them is not asked for all.
+- **Subtitles are fetched one at a time**, in the order they would be read; one the site refuses with "429" is asked for again once, after 3 s. Each takes about half a second.
+- **A read from a site gives up after 10 s of silence only while a fetch can take over**; without one (archive.org), a slow site is waited for, as before M4.
+- First dubbed line into Bengali, stand-in translator answering in 5 s, real recognizer, voices and speakers, from the sound formats' refusals onward included: Japanese short film **19.4 s** (was 34.2), from its Japanese subtitles; Spanish TEDx talk **25.9, 28.9 and 31.5 s** in three runs, now from its Spanish subtitles (was 26.8 s by listening; finding the language takes about 9 s of it, as it did when listening); Japanese TEDx talk **18.7 s** (was 21.5). In one run two formats were refused and retried in 0.7 and 0.6 s.
 - Lists and channels as a queue, SponsorBlock, logins through a browser, keeping a video, the dub as a separate file for a stream: S items, after M6.
 - Windows: yt-dlp comes with the program there (M7).
 

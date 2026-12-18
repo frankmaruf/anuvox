@@ -253,11 +253,20 @@ impl<'a> Ear<'a> {
         // Which language is spoken decides between the rest. The file may say, but that can
         // be wrong; it is asked only when it matters.
         let mut spoken = self.media.audio_languages.get(self.media.track).cloned().flatten();
-        let unusual = |o: &Offer| o.language.as_deref().is_some_and(|l| !crate::lang::same(l, target) && !crate::lang::same(l, "en"));
+        let unusual = |l: &str| !crate::lang::same(l, target) && !crate::lang::same(l, "en");
         // A site says it as it was uploaded; a file's own word can be wrong.
         let believed = spoken.is_some() && self.media.site;
-        if first.is_none() && !must && offers.iter().any(unusual) && !believed {
+        // A site that does not say what its film speaks may still have subtitles in that
+        // language: they are fetched once it has been heard.
+        let site_offers = self.media.site_subtitles.iter().any(|(l, ..)| unusual(l));
+        if first.is_none() && !must && (offers.iter().any(|o| o.language.as_deref().is_some_and(unusual)) || site_offers) && !believed {
             spoken = self.spoken().await.or(spoken);
+            if let Some(l) = spoken.clone().filter(|_| site_offers) {
+                let media = self.media.clone();
+                if tokio::task::spawn_blocking(move || media.fetch_site_subtitles(&l)).await.unwrap_or(false) {
+                    offers = subtitles::offers(self.media);
+                }
+            }
         }
         if first.is_none() && !must {
             offers.retain(|o| subtitles::likely(o, target, spoken.as_deref()));
@@ -1722,6 +1731,33 @@ mod tests {
         assert!(heard.subtitles.is_none() && heard.source == "ja", "French for a Bengali dub of a Japanese film: listened to");
         let read = f.from(Origin::Subtitles(None), "bn", &asr, &mut words).await.unwrap();
         assert_eq!(read.subtitles.and_then(|s| s.language).as_deref(), Some("fr"));
+    }
+
+    #[tokio::test]
+    async fn a_site_that_does_not_say_its_language_gives_subtitles_in_it_once_heard() {
+        use std::io::{BufRead, BufReader, Write};
+        let beeps = talk(300.0);
+        let mut f = film(300.0, &beeps);
+        f.subtitles("served.srt", &beeps, Sync::SAME);
+        let body = std::fs::read(f.dir.path().join("served.srt")).unwrap();
+        std::fs::remove_file(f.dir.path().join("served.srt")).unwrap();
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/ja.srt", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut s in server.incoming().flatten() {
+                BufReader::new(&s).lines().map_while(Result::ok).take_while(|l| !l.is_empty()).for_each(drop);
+                write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/x-subrip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).ok();
+                s.write_all(&body).ok();
+            }
+        });
+        // The site names no language; it offers Japanese and Korean subtitles made by people.
+        f.media.site = true;
+        f.media.site_subtitles = vec![("ko".into(), format!("{address}?ko"), "srt".into()), ("ja".into(), address, "srt".into())];
+        let (asr, mut words) = (Beeps::default(), Words::default());
+        let dub = f.from(Origin::Best, "bn", &asr, &mut words).await.unwrap();
+        assert_eq!(dub.subtitles.and_then(|s| s.language).as_deref(), Some("ja"), "read the Japanese, once it was heard to be Japanese");
+        assert_eq!((dub.source.as_str(), asr.heard.load(SeqCst)), ("ja", 0));
+        assert!(f.dir.path().join("film.ja.srt").is_file() && !f.dir.path().join("film.ko.srt").exists(), "only what is used is fetched");
     }
 
     /// A film whose beeps have these pitches: voices of people.

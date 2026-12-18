@@ -40,6 +40,9 @@ pub struct Media {
     pub agent: Option<String>,
     /// It is from the internet: the site says what it speaks, and gives its subtitles.
     pub site: bool,
+    /// Subtitles made by people that the site offers and that may not be fetched yet:
+    /// language, address, kind of file. They are fetched beside the sound as `STEM.LANG.EXT`.
+    pub site_subtitles: Vec<(String, String, String)>,
 }
 
 /// A subtitle track inside the file.
@@ -110,7 +113,19 @@ impl Media {
             .collect();
         let audio_languages: Vec<_> = of("audio").iter().map(|s| tag(s, "language")).collect();
         let seconds = j["format"]["duration"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0.0);
-        Ok(Media { id: identity(&path)?, seconds, audio_tracks: audio_languages.len(), track: 0, audio_languages, subtitles, path, stream: None, agent: None, site: false })
+        Ok(Media {
+            id: identity(&path)?,
+            seconds,
+            audio_tracks: audio_languages.len(),
+            track: 0,
+            audio_languages,
+            subtitles,
+            path,
+            stream: None,
+            agent: None,
+            site: false,
+            site_subtitles: vec![],
+        })
     }
 
     /// A film from the internet, as yt-dlp described it. Its sound is fetched into `folder`;
@@ -128,6 +143,7 @@ impl Media {
             stream: o.sound.as_ref().filter(|_| o.sound_seekable).map(|s| s.0.clone()),
             agent: o.agent.clone(),
             site: true,
+            site_subtitles: o.subtitle_files.clone(),
         }
     }
 
@@ -136,8 +152,12 @@ impl Media {
         match &self.stream {
             Some(address) if !self.path.is_file() => {
                 let mut args: Vec<OsString> = self.agent.iter().flat_map(|a| ["-user_agent".into(), a.into()]).collect();
-                // A site that stops giving anything is given up on after a while.
-                args.extend(["-rw_timeout".into(), SITE_SILENT_FOR.into(), "-i".into(), address.into()]);
+                // A site that stops giving anything is given up on after a while, where the file
+                // being fetched can take over. Without one, a slow site is waited for.
+                if self.fetching() {
+                    args.extend(["-rw_timeout".into(), SITE_SILENT_FOR.into()]);
+                }
+                args.extend(["-i".into(), address.into()]);
                 args
             }
             _ => vec!["-i".into(), input(&self.path)],
@@ -156,6 +176,21 @@ impl Media {
         let mut part = self.path.clone().into_os_string();
         part.push(".part");
         Path::new(&part).exists() || self.fetch_mark().exists()
+    }
+
+    /// Fetches the site's subtitles in this language beside the sound, if it offers them and
+    /// they are not there yet. Says whether there is a new file.
+    pub fn fetch_site_subtitles(&self, language: &str) -> bool {
+        let (Some(folder), Some(stem)) = (self.path.parent(), self.path.file_stem()) else { return false };
+        let missing = |l: &str| self.site_subtitles.iter().any(|(s, _, ext)| crate::lang::same(s, l) && !folder.join(format!("{}.{s}.{ext}", stem.to_string_lossy())).is_file());
+        if !self.site || !missing(language) {
+            return false;
+        }
+        let failed = crate::online::fetch_subtitle_files(&self.site_subtitles, &[language], folder, &stem.to_string_lossy());
+        if !failed.is_empty() {
+            tracing::warn!("subtitles of the site could not be fetched: {}", failed.join("; "));
+        }
+        !missing(language)
     }
 
     /// Listens to another audio track, if there is one with this number.

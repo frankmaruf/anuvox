@@ -912,6 +912,22 @@ fn chooses_between_versions_of_a_dub(connect: Connect) {
     assert_eq!(maker.last().unwrap().source.as_deref(), Some(""), "found by listening again");
     c.apply(C::Voices { each: true });
     assert_eq!(maker.last().unwrap().voices, Some(true));
+    // A version chosen goes on as it was made, whatever was asked for since: this one with a
+    // voice for each speaker, heard as Korean.
+    let korean =
+        Dub { made_with: "new + omnivoice:m.gguf:female, child:1:16 + speakers:p voices-1 + spoken ko".into(), speakers: true, ..p.lines("bn", &[5.0], Some(vec![(0.0, 20.0)])) };
+    cache.save_dub(&key, &korean).unwrap();
+    let korean_id = cache.dubs(&key).unwrap().into_iter().find(|d| d.dub.made_with == korean.made_with).unwrap().id;
+    c.apply(C::Voices { each: false });
+    c.apply(C::UseDub { id: korean_id });
+    let wish = maker.last().unwrap();
+    assert_eq!((wish.version.as_deref(), wish.voices, wish.source.as_deref()), (Some(korean.made_with.as_str()), Some(true), Some("ko")), "{wish:?}");
+    c.apply(C::UseDub { id: v[0].id });
+    let wish = maker.last().unwrap();
+    assert_eq!((wish.voices, wish.source.as_deref()), (Some(false), Some("")), "found by listening, one voice: {wish:?}");
+    // Another partial version than the one being made can go.
+    c.apply(C::DeleteDub { id: korean_id });
+    assert!(c.state().versions.iter().all(|v| v.id != korean_id), "{:?} {:?}", c.state().versions, c.state().notice);
 }
 
 fn never_stands_still_without_need(connect: Connect) {
