@@ -129,6 +129,12 @@ async fn a_wish_to_write_is_asked_and_does_nothing_when_refused() {
     ask(&mut c, "Save the names");
     let (text, _, wishes) = answer(&mut b, &mut c, Decision::Deny).await.unwrap();
     assert_eq!((text.as_str(), wishes.as_slice(), p.written("one")), ("I was not allowed to write the file.", [Risk::Write].as_slice(), false));
+    // A tool of a kind Anuvox cannot describe is refused without asking.
+    p.behave("one", "other");
+    ask(&mut c, "Mail it");
+    let (text, _, wishes) = answer(&mut b, &mut c, Decision::Allow).await.unwrap();
+    assert_eq!((text.as_str(), wishes.len()), ("The mail was refused.", 0));
+    p.behave("one", "write");
     ask(&mut c, "Save them now");
     let (text, _, _) = answer(&mut b, &mut c, Decision::Allow).await.unwrap();
     assert_eq!((text.as_str(), p.written("one")), ("I wrote the file.", true));

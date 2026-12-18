@@ -2,8 +2,8 @@
 //! and stops go in; pieces of answers, tools at work, wishes and ends come out. What is said is
 //! kept per film in Anuvox's database, as text, so it goes on with another backend.
 //!
-//! The settings are read again for every question: a change of backend, model or Claude profile
-//! applies to the next one (FR-AI-004, FR-CC-009).
+//! The settings are read again for every question: a change of backend, model or Claude profile,
+//! which the panel writes there, applies to the next one (FR-AI-004, FR-CC-009).
 
 use crate::engines;
 use anuvox_core::{
@@ -28,24 +28,27 @@ use std::{
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
-/// Choices made in the assistant panel for the next questions. `None` keeps the settings'.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Choice {
-    /// Empty: Claude Code. Otherwise a provider's name.
-    pub backend: Option<String>,
-    pub model: Option<String>,
-    pub profile: Option<String>,
-    /// "Trusted" for this run of Anuvox only (FR-SEC-002): never kept.
-    pub trusted: bool,
-}
-
 #[derive(Clone, Debug)]
 pub enum Ask {
-    Question { key: String, text: String, film: Film },
-    Decide { id: String, decision: Decision },
+    Question {
+        key: String,
+        text: String,
+        film: Film,
+    },
+    Decide {
+        id: String,
+        decision: Decision,
+    },
     Stop,
-    Choose(Choice),
-    Forget { key: String },
+    /// "Trusted" for this run of Anuvox only (FR-SEC-002): never kept.
+    Trust(bool),
+    Forget {
+        key: String,
+    },
+    /// What was said about a film before.
+    History {
+        key: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -73,6 +76,10 @@ pub enum News {
         question: String,
         why: String,
         others: Vec<String>,
+    },
+    History {
+        key: String,
+        said: Vec<Said>,
     },
 }
 
@@ -157,19 +164,19 @@ fn make(config: &Config, secrets: &dyn Secrets, m: &Made, work: PathBuf) -> Resu
     })
 }
 
-/// What the settings and the panel's choice make for the next question.
-fn wanted(config: &Config, choice: &Choice) -> Made {
+/// What the settings, and trust given for now, make for the next question.
+fn wanted(config: &Config, trusted: bool) -> Made {
     let a = &config.assistant;
-    let backend = choice.backend.clone().unwrap_or_else(|| a.backend.clone());
+    let backend = a.backend.clone();
     let claude = backend.is_empty();
-    let profile = choice.profile.clone().unwrap_or_else(|| if a.profile.is_empty() { config.translation.profile.clone() } else { a.profile.clone() });
-    let access = claude.then_some(match (choice.trusted, a.level) {
+    let profile = if a.profile.is_empty() { config.translation.profile.clone() } else { a.profile.clone() };
+    let access = claude.then_some(match (trusted, a.level) {
         (true, _) => Access::Trusted,
         (false, Level::ReadOnly) => Access::ReadOnly,
         (false, Level::Ask) => Access::Ask,
     });
     Made {
-        model: choice.model.clone().unwrap_or_else(|| a.model.clone()),
+        model: a.model.clone(),
         effort: a.effort.clone(),
         profile: if claude { profile } else { String::new() },
         allowed: a.allowed_dirs.iter().filter_map(|d| std::fs::canonicalize(d).ok()).collect(),
@@ -180,7 +187,7 @@ fn wanted(config: &Config, choice: &Choice) -> Made {
 }
 
 async fn work(dirs: &Dirs, secrets: &dyn Secrets, mut asks: UnboundedReceiver<Ask>, tell: &mpsc::Sender<News>) {
-    let mut choice = Choice::default();
+    let mut trusted = false;
     let mut current: Option<(Made, String, Box<dyn Backend>)> = None;
     let mut waiting: VecDeque<(String, String, Film)> = VecDeque::new();
     loop {
@@ -192,8 +199,13 @@ async fn work(dirs: &Dirs, secrets: &dyn Secrets, mut asks: UnboundedReceiver<As
             },
         };
         let (key, text, film) = match next {
-            Ask::Choose(c) => {
-                choice = c;
+            Ask::Trust(t) => {
+                trusted = t;
+                continue;
+            }
+            Ask::History { key } => {
+                let said = Library::open(&dirs.data.join("anuvox.db")).and_then(|l| l.conversation(&key)).map(|c| c.said).unwrap_or_default();
+                tell.send(News::History { key, said }).ok();
                 continue;
             }
             Ask::Forget { key } => {
@@ -227,7 +239,7 @@ async fn work(dirs: &Dirs, secrets: &dyn Secrets, mut asks: UnboundedReceiver<As
         };
         let mut conversation = library.conversation(&key).unwrap_or_default();
         conversation.said.push(Said { role: Role::User, text: text.clone(), by: None, at: now() });
-        let want = wanted(&config, &choice);
+        let want = wanted(&config, trusted);
         // A Claude Code process works in a folder of the film's own, holding its transcript.
         let work_dir = dirs.cache.join("assistant").join(&blake3::hash(key.as_bytes()).to_hex()[..16]);
         if current.as_ref().is_none_or(|(m, k, _)| *m != want || (want.backend.is_empty() && *k != key)) {
@@ -254,7 +266,11 @@ async fn work(dirs: &Dirs, secrets: &dyn Secrets, mut asks: UnboundedReceiver<As
                     a = asks.recv() => match a {
                         Some(Ask::Decide { id, decision }) => drop(decide.send((id, decision))),
                         Some(Ask::Stop) | None => break None,
-                        Some(Ask::Choose(c)) => choice = c,
+                        Some(Ask::Trust(t)) => trusted = t,
+                        Some(Ask::History { key: k }) => {
+                            let said = library.conversation(&k).map(|c| c.said).unwrap_or_default();
+                            tell.send(News::History { key: k, said }).ok();
+                        }
                         Some(Ask::Question { key, text, film }) => waiting.push_back((key, text, film)),
                         Some(Ask::Forget { key: k }) if k != key => drop(library.save_conversation(&k, &Conversation::default())),
                         Some(Ask::Forget { .. }) => {

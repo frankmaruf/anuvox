@@ -244,17 +244,23 @@ impl Backend for ClaudeAssistant {
                     let (id, req) = (e["request_id"].as_str().unwrap_or_default().to_string(), &e["request"]);
                     let tool = req["tool_name"].as_str().unwrap_or("a tool").to_string();
                     let (risk, what) = wish(&tool, &req["input"]);
-                    events.send(Event::Ask(Wish { id: id.clone(), tool, risk, what })).ok();
-                    let decided = tokio::time::timeout(WAIT_FOR_DECISION, async {
-                        while let Some((asked, d)) = decisions.recv().await {
-                            if asked == id {
-                                return d;
-                            }
-                        }
+                    // A tool of a kind Anuvox cannot describe is refused without asking.
+                    let decided = if risk == Risk::Other {
+                        events.send(Event::Working(format!("{tool} is not allowed"))).ok();
                         Decision::Deny
-                    })
-                    .await
-                    .unwrap_or(Decision::Deny);
+                    } else {
+                        events.send(Event::Ask(Wish { id: id.clone(), tool, risk, what })).ok();
+                        tokio::time::timeout(WAIT_FOR_DECISION, async {
+                            while let Some((asked, d)) = decisions.recv().await {
+                                if asked == id {
+                                    return d;
+                                }
+                            }
+                            Decision::Deny
+                        })
+                        .await
+                        .unwrap_or(Decision::Deny)
+                    };
                     let response = match decided {
                         Decision::Allow => json!({"behavior": "allow", "updatedInput": req["input"]}),
                         Decision::Deny => json!({"behavior": "deny", "message": "The user did not allow this."}),

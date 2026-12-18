@@ -11,7 +11,7 @@ use anuvox_llm::{
     chat::{Decision, End, Film, FilmLine},
     stand_in::{KEY, StandIn},
 };
-use anuvox_studio::assistant::{Ask, Assistant, Choice, News};
+use anuvox_studio::assistant::{Ask, Assistant, News};
 use std::{path::Path, sync::Arc, time::Duration};
 
 struct Place {
@@ -82,6 +82,13 @@ base_url = "{openai}"
         Assistant::start(&self.dirs, Arc::new(secrets)).unwrap()
     }
 
+    /// What the panel does: the choice goes into the settings.
+    fn choose(&self, backend: &str, model: &str, profile: &str) {
+        let v = |s: &str| if s.is_empty() { None } else { Some(s.into()) };
+        anuvox_core::config::Config::change(&self.dirs, &[(&["assistant", "backend"], v(backend)), (&["assistant", "model"], v(model)), (&["assistant", "profile"], v(profile))])
+            .unwrap();
+    }
+
     fn behave(&self, profile: &str, how: &str) {
         std::fs::write(self.root.join(profile).join("behave"), how).unwrap();
     }
@@ -131,17 +138,25 @@ fn one_conversation_goes_on_through_every_backend() {
     let a = p.assistant();
     question(&a, "Who is she?");
     assert_eq!(answer(&a), "You asked: Who is she? Earlier questions: 0.");
-    a.ask(Ask::Choose(Choice { backend: Some("Stand-in".into()), model: Some("stand-in-large".into()), ..Choice::default() }));
+    p.choose("Stand-in", "stand-in-large", "");
     question(&a, "And him?");
     assert_eq!(answer(&a), "You asked: And him? Earlier questions: 1.");
-    a.ask(Ask::Choose(Choice { backend: Some("Stand-in Claude".into()), model: Some("stand-in-large".into()), ..Choice::default() }));
+    p.choose("Stand-in Claude", "stand-in-large", "");
     question(&a, "Where are they?");
     assert_eq!(answer(&a), "You asked: Where are they? Earlier questions: 2.");
     // Back to Claude Code with another profile: a new session, told what was said.
-    a.ask(Ask::Choose(Choice { backend: Some(String::new()), profile: Some("two".into()), ..Choice::default() }));
+    p.choose("", "", "two");
     question(&a, "Why?");
     assert_eq!(answer(&a), "You asked: Why? Earlier questions: 0.");
     let heard = std::fs::read_to_string(p.root.join("two/heard")).unwrap();
+    a.ask(Ask::History { key: "film".into() });
+    let said = loop {
+        if let Some(News::History { said, .. }) = a.news() {
+            break said;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(said.len(), 8);
     assert!(heard.contains("User: Who is she?") && heard.contains("User: Where are they?"), "{heard}");
     drop(a);
     let c = Library::open(&p.dirs.data.join("anuvox.db")).unwrap().conversation("film").unwrap();
@@ -186,7 +201,7 @@ fn a_wish_reaches_the_window_and_a_no_is_kept() {
 fn failures_say_why_and_offer_the_others_and_a_stop_stops() {
     let p = Place::new();
     let a = p.assistant();
-    a.ask(Ask::Choose(Choice { backend: Some("No key yet".into()), model: Some("m".into()), ..Choice::default() }));
+    p.choose("No key yet", "m", "");
     question(&a, "Hi");
     match end(&a, Decision::Deny).0 {
         News::Failed { why, others, question, .. } => {
@@ -195,11 +210,11 @@ fn failures_say_why_and_offer_the_others_and_a_stop_stops() {
         }
         other => panic!("{other:?}"),
     }
-    a.ask(Ask::Choose(Choice { backend: Some("Stand-in".into()), ..Choice::default() }));
+    p.choose("Stand-in", "", "");
     question(&a, "Hi");
     assert!(matches!(end(&a, Decision::Deny).0, News::Failed { why, .. } if why.contains("choose a model")));
     // A stop ends a slow answer; the next question is answered.
-    a.ask(Ask::Choose(Choice::default()));
+    p.choose("", "", "");
     p.behave("one", "slow");
     question(&a, "Long one");
     std::thread::sleep(Duration::from_millis(300));
