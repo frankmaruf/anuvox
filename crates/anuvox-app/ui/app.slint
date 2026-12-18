@@ -226,6 +226,8 @@ export component App inherits Window {
             VerticalLayout { padding-left: 10px; padding-right: 10px; spacing: 2px;
                 if Player.can-dub && !Player.whole-dub && !(Player.making && Player.making-here && Player.making-whole): Option { name: "Prepare the whole film"; note: "To watch later without waiting"; icon: "M12 4 v10.5 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 h14"; chosen => { Player.prepare-dub(); } }
                 if Player.whole-dub: Option { name: "Save a copy with this dub"; note: "For other players, beside the film"; icon: "M12 4 v10.5 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 h14"; chosen => { root.menu = ""; Player.save-copy(); } }
+                if Player.can-dub && Player.dub-from != "" && (Player.dubbed || (Player.making && Player.making-here)): Option { name: "Listen to the film instead"; note: "The words come from " + Player.dub-from + " now"; icon: Icons.sound; chosen => { Player.act("from-speech"); } }
+                if Player.can-dub && Player.dub-from == "" && Player.readable-subtitles && (Player.dubbed || (Player.making && Player.making-here)): Option { name: "Read its subtitles instead"; note: "Faster, and nothing is misheard"; icon: Icons.subtitles; chosen => { Player.act("from-subtitles"); } }
                 if Player.making: Option { name: "Stop"; icon: Icons.close; chosen => { Player.act("stop_dub"); } }
             }
         }

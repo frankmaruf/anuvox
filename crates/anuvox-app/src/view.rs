@@ -151,13 +151,17 @@ pub fn to_prepare(s: &State, preferred: &str) -> Option<String> {
 }
 
 /// What is being made, in a sentence or two. `left` is in seconds.
-pub fn making(m: &Making, left: Option<f64>) -> String {
+/// `reading`: the words come from subtitles.
+pub fn making(m: &Making, left: Option<f64>, reading: bool) -> String {
     let name = language(&m.language).unwrap_or(&m.language);
     let film = if m.here { String::new() } else { format!(" for {}", m.title) };
     if let Some(why) = &m.problem {
-        return format!("{name}{film} stopped. {why}");
+        let mut why = why.chars();
+        let first = why.next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default();
+        return format!("{name}{film} stopped. {first}{}", why.as_str());
     }
     let step = match m.step {
+        None | Some(Step::Listening) if reading => "reading the subtitles",
         None | Some(Step::Listening) => "listening to the film",
         Some(Step::Translating) => "translating",
         Some(Step::Speaking) => "speaking",
@@ -354,9 +358,10 @@ mod tests {
         let m = Making { title: "Film".into(), here: true, language: "bn".into(), whole: true, step: Some(Step::Speaking), done: 0.431, problem: None };
         let s = State { dubs: vec!["bn".into(), "hi".into(), "en".into()], partial_dubs: vec!["bn".into(), "hi".into()], making: Some(m.clone()), ..playing() };
         assert_eq!(languages(&s).iter().map(|c| c.note.as_str()).collect::<Vec<_>>(), ["Being made, 43 % so far", "Prepared in parts", "Prepared"]);
-        assert_eq!(making(&m, Some(200.0)), "Bengali, the whole film: 43 %, about 4 minutes left");
-        assert_eq!(making(&Making { here: false, problem: Some("no".into()), ..m.clone() }, None), "Bengali for Film stopped. no");
-        assert!(making(&Making { whole: false, step: None, ..m }, None).contains("listening"));
+        assert_eq!(making(&m, Some(200.0), false), "Bengali, the whole film: 43 %, about 4 minutes left");
+        assert_eq!(making(&Making { here: false, problem: Some("no way".into()), ..m.clone() }, None, false), "Bengali for Film stopped. No way");
+        assert!(making(&Making { whole: false, step: None, ..m.clone() }, None, false).contains("listening"));
+        assert!(making(&Making { whole: false, step: None, ..m }, None, true).contains("reading the subtitles"));
     }
 
     #[test]

@@ -15,6 +15,7 @@ anuvox play season1/                     # a folder plays in order; several name
 anuvox play                              # go on with what was open last time
 anuvox history                           # what was played, and where it stopped (--clear forgets it)
 anuvox prepare film.mkv --to bn --mux    # also write film.anuvox.mkv with the dub as a second audio track
+anuvox prepare film.mkv --to bn --subtitles off   # listen even when the film has subtitles (or: a track number, a file)
 anuvox export film.mkv                   # transcript and translation as SRT files
 anuvox transcribe film.mkv               # only recognize the speech, print it as SRT
 anuvox dubs film.mkv                     # all dubs made for a file; choose one with --dub NUMBER
@@ -22,6 +23,8 @@ anuvox profile list                      # Claude Code profiles, and which one t
 ```
 
 In the window, the button with the wave dubs the film while you watch. The film waits a moment for the voice, about half a minute the first time. A right click on it offers the other languages and preparing the whole film.
+
+A film with subtitles, inside it or beside it (`film.en.srt`), is dubbed from them when they fit it: faster, nothing is misheard, and English subtitles need no translation for an English dub. Settings, Dubbing turns this off; the dub menu switches for one film.
 
 The original file is only ever read. `--from ja` overrides the detected language. Each language keeps its own dub; `play --to hi` or `--to original` chooses one, and the choice is remembered for that film.
 

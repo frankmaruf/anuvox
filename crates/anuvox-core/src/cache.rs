@@ -164,6 +164,11 @@ impl Cache {
         &self.clips
     }
 
+    /// Another folder for files, beside the clips.
+    pub fn folder(&self, name: &str) -> PathBuf {
+        self.clips.with_file_name(name)
+    }
+
     pub fn clip_name(key: &str) -> String {
         format!("{}/{key}.wav", &key[..2])
     }
@@ -252,7 +257,7 @@ mod tests {
     #[test]
     fn a_dub_with_another_voice_does_not_replace_the_first() {
         let c = cache();
-        let dub = |with: &str, gain| Dub { source: "ja".into(), target: "bn".into(), made_with: with.into(), gain, lines: vec![], ready: None, track: 0 };
+        let dub = |with: &str, gain| Dub { source: "ja".into(), target: "bn".into(), made_with: with.into(), gain, lines: vec![], ready: None, track: 0, subtitles: None };
         for (with, gain) in [("voice A", 1.0), ("voice B", 1.0), ("voice A", 2.0)] {
             c.save_dub("m", &dub(with, gain)).unwrap();
         }

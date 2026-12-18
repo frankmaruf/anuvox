@@ -201,7 +201,7 @@ Priority: **M** = must have for version 1, **S** = should have, **L** = later.
 | FR-ASR-005 | If the media already has subtitles (embedded track, sidecar `.srt`/`.vtt`/`.ass`, or subtitles offered by the site), offer to use them as the source text instead of speech recognition. This is faster, cheaper and usually more accurate. | M |
 | FR-ASR-006 | Handle a change of language inside one media item (re-detect when recognition confidence drops). | L |
 | FR-ASR-007 | Tell speakers apart (speaker A, speaker B), with a guess of male or female and age group. Needed for FR-DUB-008. The data format holds a speaker per line since M1. | M |
-| FR-ASR-008 | Subtitles used as source are checked against the detected speech and shifted or stretched when they are out of sync. | M |
+| FR-ASR-008 | Subtitles used as source are checked against the detected speech and shifted or stretched when they are out of sync. **Built in M3 (2026-12-18):** subtitles in the dub's language come first and are spoken as written, then the spoken language, then English; those that fit nowhere, or belong to another cut, are refused and the film is listened to (M3-progress.md). | M |
 
 ### 5.3 Translation
 

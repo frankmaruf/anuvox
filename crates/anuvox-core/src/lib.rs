@@ -14,6 +14,7 @@ pub mod pieces;
 pub mod prepare;
 pub mod script;
 pub mod srt;
+pub mod subtitles;
 pub mod timing;
 pub mod wav;
 

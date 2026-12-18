@@ -27,11 +27,26 @@ pub struct Media {
     pub audio_tracks: usize,
     /// The audio track that is listened to, counted from zero.
     pub track: usize,
-    subtitle_codecs: Vec<String>,
+    /// Language of each audio track, as the file names it.
+    pub audio_languages: Vec<Option<String>>,
+    pub subtitles: Vec<SubtitleTrack>,
+}
+
+/// A subtitle track inside the file.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SubtitleTrack {
+    pub codec: String,
+    pub language: Option<String>,
+    pub title: Option<String>,
+    /// Only for what is not spoken in the film's language, such as signs.
+    pub forced: bool,
+    /// With descriptions of sounds, for the deaf.
+    pub hearing_impaired: bool,
+    pub default: bool,
 }
 
 /// An ffmpeg input argument that cannot be mistaken for an option or a protocol.
-fn input(path: &Path) -> OsString {
+pub(crate) fn input(path: &Path) -> OsString {
     let mut s = OsString::from("file:");
     s.push(path);
     s
@@ -66,13 +81,26 @@ pub fn identity(path: &Path) -> Result<String> {
 impl Media {
     pub fn open(path: &Path) -> Result<Media> {
         let path = path.canonicalize().with_context(|| format!("cannot open {}", path.display()))?;
-        let out = run(Command::new("ffprobe").args(["-v", "error", "-of", "json", "-show_entries", "format=duration:stream=codec_type,codec_name"]).arg(input(&path)))?;
+        let entries = "format=duration:stream=codec_type,codec_name:stream_tags=language,title:stream_disposition=default,forced,hearing_impaired";
+        let out = run(Command::new("ffprobe").args(["-v", "error", "-of", "json", "-show_entries", entries]).arg(input(&path)))?;
         let j: serde_json::Value = serde_json::from_slice(&out)?;
         let streams = j["streams"].as_array().cloned().unwrap_or_default();
-        let of = |kind: &str| streams.iter().filter(|s| s["codec_type"] == kind).map(|s| s["codec_name"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>();
+        let of = |kind: &str| streams.iter().filter(|s| s["codec_type"] == kind).cloned().collect::<Vec<_>>();
+        let tag = |s: &serde_json::Value, name: &str| s["tags"][name].as_str().map(str::trim).filter(|t| !t.is_empty() && *t != "und").map(String::from);
+        let subtitles = of("subtitle")
+            .iter()
+            .map(|s| SubtitleTrack {
+                codec: s["codec_name"].as_str().unwrap_or_default().into(),
+                language: tag(s, "language"),
+                title: tag(s, "title"),
+                forced: s["disposition"]["forced"] == 1,
+                hearing_impaired: s["disposition"]["hearing_impaired"] == 1,
+                default: s["disposition"]["default"] == 1,
+            })
+            .collect();
+        let audio_languages: Vec<_> = of("audio").iter().map(|s| tag(s, "language")).collect();
         let seconds = j["format"]["duration"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0.0);
-        let audio_tracks = of("audio").len();
-        Ok(Media { id: identity(&path)?, seconds, audio_tracks, track: 0, subtitle_codecs: of("subtitle"), path })
+        Ok(Media { id: identity(&path)?, seconds, audio_tracks: audio_languages.len(), track: 0, audio_languages, subtitles, path })
     }
 
     /// Listens to another audio track, if there is one with this number.
@@ -125,7 +153,7 @@ impl Media {
         enc.args(["-v", "error", "-y", "-i"]).arg(input(&self.path));
         enc.args(["-f", "f32le", "-ar", &RATE.to_string(), "-ac", "2", "-i", "pipe:0"]);
         enc.args(["-map", "0:v?", "-map", "0:a", "-map", "0:s?", "-map", "0:t?", "-map", "1:a", "-c", "copy"]);
-        for (i, _) in self.subtitle_codecs.iter().enumerate().filter(|(_, c)| *c == "mov_text") {
+        for (i, _) in self.subtitles.iter().enumerate().filter(|(_, t)| t.codec == "mov_text") {
             enc.args([format!("-c:s:{i}"), "srt".into()]); // Matroska has no mov_text
         }
         enc.args([format!("-c:a:{n}"), "libopus".into(), format!("-b:a:{n}"), "160k".into()]);

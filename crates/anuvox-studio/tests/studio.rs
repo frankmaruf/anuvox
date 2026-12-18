@@ -8,7 +8,7 @@ use anuvox_core::{
     engine::Audio,
     media,
     pieces::Want,
-    prepare::Dub,
+    prepare::{Dub, Origin},
     wav,
 };
 use anuvox_studio::Studio;
@@ -51,7 +51,7 @@ impl Place {
         std::fs::read_to_string(self.dir.path().join("stand-ins").join(profile).join(file)).map_or(0, |t| t.lines().count())
     }
     fn wish(&self, want: Want) -> Wish {
-        Wish { film: self.film.clone(), key: media::identity(&self.film).unwrap(), target: "bn".into(), track: 0, again: 0, want }
+        Wish { film: self.film.clone(), key: media::identity(&self.film).unwrap(), target: "bn".into(), track: 0, again: 0, origin: Origin::Best, want }
     }
     /// Programs that belong to this place and still run. Every stand-in has its folder somewhere
     /// on its command line or works in one of its files.

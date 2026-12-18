@@ -7,8 +7,9 @@ use anuvox_core::{
     library::Library,
     media::Media,
     mix::{Clip, Mixer},
-    prepare::{Dub, Engines, Options, prepare, transcript},
+    prepare::{Dub, Engines, Options, Origin, prepare, transcript},
     srt,
+    subtitles::{self, Pick},
 };
 use anuvox_llm::claude_code::ClaudeTranslator;
 use anuvox_player::{
@@ -51,6 +52,11 @@ enum Cmd {
         /// Sound track to dub from, counted from 1
         #[arg(long, default_value_t = 1)]
         track: usize,
+        /// Where the words come from: "auto" (the film's subtitles when they fit it, otherwise
+        /// listening), "off" (always listen), the number of a subtitle track of the file
+        /// (counted from 1) or a subtitle file. Without it, as the settings say
+        #[arg(long)]
+        subtitles: Option<String>,
         /// Also write a copy of the file with the dub as a second audio track
         #[arg(long)]
         mux: bool,
@@ -139,12 +145,13 @@ async fn run(command: Cmd) -> Result<()> {
     let dirs = Dirs::system()?;
     let config = Config::load(&dirs)?;
     match command {
-        Cmd::Prepare { file, to, from, track, mux, output } => {
+        Cmd::Prepare { file, to, from, track, subtitles, mux, output } => {
             let media = Media::open(&file)?;
             if !(1..=media.audio_tracks).contains(&track) {
                 bail!("{} has {} sound tracks", file.display(), media.audio_tracks);
             }
-            prepare_file(&dirs, &config, media.with_track(track - 1), lang::target(&to)?, from, mux, output).await
+            let words = origin(&media, subtitles.as_deref(), config.dub.subtitles)?;
+            prepare_file(&dirs, &config, media.with_track(track - 1), lang::target(&to)?, from, words, mux, output).await
         }
         Cmd::Transcribe { file, from } => {
             let mut progress = Progress::new();
@@ -311,7 +318,31 @@ impl Progress {
     }
 }
 
-async fn prepare_file(dirs: &Dirs, config: &Config, media: Media, target: Lang, source: Option<String>, mux: bool, output: Option<PathBuf>) -> Result<()> {
+/// Where the words of a dub come from, as `--subtitles` says, and whether a new dub may read
+/// subtitles of its own choice.
+fn origin(media: &Media, given: Option<&str>, settings: bool) -> Result<(Origin, bool)> {
+    Ok(match given {
+        None => (Origin::Best, settings),
+        Some("auto") => (Origin::Best, true),
+        Some("off") => (Origin::Speech, false),
+        Some(n) if n.parse::<usize>().is_ok() => {
+            let n: usize = n.parse()?;
+            let text = media.subtitles.iter().enumerate().filter(|(_, t)| subtitles::is_text(&t.codec)).map(|(i, _)| (i + 1).to_string()).collect::<Vec<_>>();
+            if !text.contains(&n.to_string()) {
+                let have = if text.is_empty() { "none".to_string() } else { text.join(", ") };
+                bail!("{} has no subtitle track {n} with text. Those with text: {have}", media.path.display());
+            }
+            (Origin::Subtitles(Some(Pick::Track(n - 1))), true)
+        }
+        Some(file) => {
+            let path = Path::new(file).canonicalize().with_context(|| format!("cannot open {file}"))?;
+            (Origin::Subtitles(Some(Pick::File(path))), true)
+        }
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn prepare_file(dirs: &Dirs, config: &Config, media: Media, target: Lang, source: Option<String>, words: (Origin, bool), mux: bool, output: Option<PathBuf>) -> Result<()> {
     let copy = output.unwrap_or_else(|| media.dubbed_path());
     if mux && copy.exists() {
         bail!("{} already exists. Choose another name with --output", copy.display());
@@ -332,7 +363,7 @@ async fn prepare_file(dirs: &Dirs, config: &Config, media: Media, target: Lang, 
     let mut translator = ClaudeTranslator::new(claude, target);
     let mut progress = Progress::new();
     let began = Instant::now();
-    let opts = Options { target, source, max_rate: config.dub.max_rate };
+    let opts = Options { target, source, max_rate: config.dub.max_rate, origin: words.0, subtitles: words.1 };
     let engines = Engines { asr: &asr, translator: &mut translator, tts: tts.as_ref() };
     let result = prepare(&media, &mut cache, engines, &opts, &mut |s, d, t| progress.show(s, d, t)).await;
     progress.close();
@@ -355,6 +386,9 @@ fn summary(media: &Media, dub: &Dub, took: f64) {
     let late: Vec<f64> = dub.lateness().filter(|l| *l > 0.3).collect();
     let speed = if took < 2.0 { "already prepared".into() } else { format!("{took:.0} s, {:.1}x real time", media.seconds / took) };
     println!("{}: {spoken} of {} lines dubbed ({} -> {}), {speed}", media.path.display(), dub.lines.len(), dub.source, dub.target);
+    if let Some(s) = &dub.subtitles {
+        println!("  the words come from {}", s.name());
+    }
     println!(
         "  {faster} lines spoken faster to fit, {} start more than 0.3 s late (latest {:.1} s); voice level {:+.1} dB",
         late.len(),

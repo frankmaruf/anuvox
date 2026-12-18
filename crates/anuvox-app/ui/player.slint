@@ -36,6 +36,10 @@ export global Player {
     in property <bool> waiting-for-dub;
     // The dub that is heard covers the whole film.
     in property <bool> whole-dub;
+    // Subtitles the dub that is heard was made from, as "the English subtitles"; empty for listening.
+    in property <string> dub-from;
+    // The film has subtitles in letters, which a dub could be made from.
+    in property <bool> readable-subtitles;
     in property <[Choice]> languages;
     in property <string> voice;
     in property <float> volume;

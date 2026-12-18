@@ -9,7 +9,8 @@ use crate::{
     lang::Lang,
     media::{self, Media},
     mix,
-    prepare::{Dub, DubLine, Engines, Options},
+    prepare::{Dub, DubLine, Engines, Options, Origin},
+    subtitles::{self, Heard as Sampled, Offer, Pick, Subtitles, Sync, Unfit},
     timing, wav,
 };
 use anyhow::{Context, Result, bail};
@@ -85,6 +86,31 @@ fn covers(ready: &[(f64, f64)], from: f64, to: f64) -> bool {
     ready.iter().any(|(a, b)| *a <= from + 0.01 && *b >= to - 0.01)
 }
 
+/// Subtitles that could not be read.
+#[derive(Debug)]
+struct Unreadable(String);
+
+impl std::fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unreadable {}
+
+/// Subtitles in the language of the dub: they are spoken as they are written.
+struct AsWritten;
+
+#[async_trait::async_trait]
+impl Translator for AsWritten {
+    fn id(&self) -> String {
+        "as written".into()
+    }
+    async fn translate(&mut self, items: &[TranslateItem]) -> Result<Vec<(u32, String)>> {
+        Ok(items.iter().map(|i| (i.id, i.too_long.clone().unwrap_or_else(|| i.text.clone()))).collect())
+    }
+}
+
 /// The part of the work that needs neither translation nor voice.
 pub(crate) struct Ear<'a> {
     media: &'a Media,
@@ -98,6 +124,15 @@ pub(crate) struct Ear<'a> {
     chip_free: Notify,
     borders: RefCell<BTreeMap<usize, f64>>,
     language: RefCell<Option<String>>,
+    /// Subtitles that are read instead of listening, and where they belong.
+    written: Option<(Subtitles, Sync)>,
+}
+
+/// What is known of subtitles once they have been held against the speech.
+#[derive(Serialize, Deserialize)]
+enum Held {
+    Fits(Sync),
+    Unfit(String),
 }
 
 /// The sound of one piece and the speech in it.
@@ -142,6 +177,7 @@ impl<'a> Ear<'a> {
             chip_free: Notify::new(),
             borders: RefCell::default(),
             language: RefCell::default(),
+            written: None,
         };
         *ear.borders.borrow_mut() = cache.recall(&ear.note("borders"))?.unwrap_or_default();
         *ear.language.borrow_mut() = source.map(Into::into).or(cache.recall(&ear.note("language"))?);
@@ -158,9 +194,102 @@ impl<'a> Ear<'a> {
         ((self.media.seconds / PIECE).round() as usize).max(1)
     }
 
-    /// The spoken language, once it is known.
+    /// The spoken language, once it is known; of subtitles, theirs, which may be unknown.
     pub fn language(&self) -> Option<String> {
-        self.language.borrow().clone()
+        match &self.written {
+            Some((s, _)) => Some(s.offer.language.clone().unwrap_or_default()),
+            None => self.language.borrow().clone(),
+        }
+    }
+
+    /// The subtitles that are read, if they are.
+    pub fn subtitles(&self) -> Option<&Subtitles> {
+        self.written.as_ref().map(|w| &w.0)
+    }
+
+    /// Reads the film's subtitles instead of listening, if they fit it. `before` is the source
+    /// of a dub that is being continued.
+    pub async fn take_subtitles(&mut self, opts: &Options, before: Option<Option<&Pick>>, folder: &Path) -> Result<()> {
+        let target = opts.target.code;
+        let (first, must) = match &opts.origin {
+            Origin::Speech => return Ok(()),
+            Origin::Best => match before {
+                Some(None) => return Ok(()), // it was listened to
+                Some(Some(p)) => (Some(p), false),
+                None if opts.subtitles => (None, false),
+                None => return Ok(()),
+            },
+            Origin::Subtitles(p) => (p.as_ref(), true),
+        };
+        let spoken = self.media.audio_languages.get(self.media.track).cloned().flatten();
+        let mut offers = subtitles::ranked(subtitles::offers(self.media), target, spoken.as_deref());
+        if let Some(pick) = first {
+            match offers.iter().position(|o| o.pick == *pick) {
+                Some(i) => offers[..=i].rotate_right(1),
+                None if must => return Err(Hopeless(format!("{pick:?} is not among the film's subtitles")).into()),
+                None => {}
+            }
+            if must {
+                offers.truncate(1);
+            }
+        }
+        let mut why = Vec::new();
+        for offer in offers.iter().take(3) {
+            match self.fit(offer, folder).await {
+                Ok(written) => {
+                    tracing::info!("reading {} instead of listening", offer.name());
+                    self.written = Some(written);
+                    return Ok(());
+                }
+                Err(e) if e.is::<Unfit>() || e.is::<Unreadable>() => why.push(format!("{}: {e}", offer.name())),
+                Err(e) => return Err(e),
+            }
+        }
+        match why.as_slice() {
+            [] if must => Err(Hopeless("the film has no subtitles with text".into()).into()),
+            [one] if must => Err(Hopeless(format!("its subtitles cannot be used ({one})")).into()),
+            [first, ..] if must => Err(Hopeless(format!("none of its subtitles can be used ({first})")).into()),
+            _ => {
+                if !why.is_empty() {
+                    tracing::info!("listening instead of reading the subtitles. {}", why.join("; "));
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Reads subtitles and finds where they belong, once for each film.
+    async fn fit(&self, offer: &Offer, folder: &Path) -> Result<(Subtitles, Sync)> {
+        let (media, offer_, folder) = (self.media.clone(), offer.clone(), folder.to_path_buf());
+        let subs = tokio::task::spawn_blocking(move || subtitles::read(&media, &offer_, &folder)).await?.map_err(|e| Unreadable(format!("{e:#}")))?;
+        let note = format!("fit {}{} {} {} {}", self.media.id, self.other_track(), subs.id, self.asr.id(), subtitles::VERSION);
+        if let Some(held) = self.cache.recall::<Held>(&note)? {
+            return match held {
+                Held::Fits(sync) => Ok((subs, sync)),
+                Held::Unfit(why) => Err(Unfit(why).into()),
+            };
+        }
+        let mut heard = Vec::new();
+        {
+            let _turn = self.after_the_voice().await;
+            let dir = tempfile::tempdir()?;
+            let wav = dir.path().join("sample.wav");
+            for (start, end) in subtitles::samples(&subs.cues, self.media.seconds) {
+                self.extract(start, end, &wav).await?;
+                let speech = self.asr.detect_speech(&wav).await?.into_iter().map(|r| Region { start: r.start + start, end: r.end + start }).collect();
+                heard.push(Sampled { start, end, speech });
+            }
+        }
+        match subtitles::sync(&subs.cues, &heard) {
+            Ok(fitted) => {
+                self.cache.keep(&note, &Held::Fits(fitted.sync))?;
+                Ok((subs, fitted.sync))
+            }
+            Err(unfit) => {
+                self.cache.keep(&note, &Held::Unfit(unfit.0.clone()))?;
+                Err(unfit.into())
+            }
+        }
     }
 
     /// Nothing for the first track, which most films are dubbed from.
@@ -169,7 +298,11 @@ impl<'a> Ear<'a> {
     }
 
     fn transcript_key(&self, k: usize) -> String {
-        key(&[&format!("{}{}", self.media.id, self.other_track()), &self.asr.id(), VERSION, self.source.unwrap_or("auto"), &k.to_string()])
+        let film = format!("{}{}", self.media.id, self.other_track());
+        match &self.written {
+            Some((subs, sync)) => key(&[&film, &self.asr.id(), VERSION, "subtitles", &subs.id, subtitles::VERSION, &format!("{} {}", sync.scale, sync.shift), &k.to_string()]),
+            None => key(&[&film, &self.asr.id(), VERSION, self.source.unwrap_or("auto"), &k.to_string()]),
+        }
     }
 
     async fn extract(&self, start: f64, end: f64, to: &Path) -> Result<()> {
@@ -279,7 +412,15 @@ impl<'a> Ear<'a> {
         let sound = self.sound(k).await?;
         let mut lines = Vec::new();
         let mut language = self.language().unwrap_or_default();
-        if !sound.windows.is_empty() {
+        if let Some((subs, sync)) = &self.written {
+            drop(turn);
+            // Times of the piece, as recognition gives them.
+            let speech: Vec<Region> = sound.regions.iter().map(|r| Region { start: r.start + start, end: r.end + start }).collect();
+            lines = subtitles::lines(&subs.cues, *sync, start, end, &speech);
+            for l in &mut lines {
+                (l.start, l.end) = (l.start - start, l.end - start);
+            }
+        } else if !sound.windows.is_empty() {
             language = self.find_language(k, &sound).await?;
             drop(turn);
             let mut segments = Vec::with_capacity(sound.windows.len());
@@ -339,11 +480,20 @@ struct Work<'a> {
 /// that was finished.
 pub async fn make(media: &Media, cache: &Cache, engines: Engines<'_>, opts: &Options, want: watch::Receiver<Want>, tell: Tell<'_>) -> Result<Dub> {
     let Engines { asr, translator, tts } = engines;
-    let ear = Ear::new(media, cache, asr, opts.source.as_deref())?;
+    let mut ear = Ear::new(media, cache, asr, opts.source.as_deref())?;
+    // A dub that exists is gone on with as it was begun: with or without subtitles.
+    let before = cache.dubs(&media.id)?.into_iter().map(|d| d.dub).find(|d| d.target == opts.target.code && d.track == media.track);
+    ear.take_subtitles(opts, before.as_ref().map(|d| d.subtitles.as_ref().map(|s| &s.pick)), &cache.folder("subtitles")).await?;
+    let mut as_written = AsWritten;
+    let reads_target = ear.subtitles().is_some_and(|s| s.offer.language.as_deref().is_some_and(|l| crate::lang::same(l, opts.target.code)));
+    let translator: &mut dyn Translator = if reads_target { &mut as_written } else { translator };
     let engine = translator.id();
     let mut made_with = format!("{engine} + {}", tts.id());
     if media.track > 0 {
         made_with += &format!(" + track {}", media.track + 1);
+    }
+    if let Some(s) = ear.subtitles() {
+        made_with += &format!(" + subtitles {}", s.id);
     }
     let mut known = cache.dubs(&media.id)?.into_iter().map(|d| d.dub).find(|d| {
         let same = d.target == opts.target.code && d.made_with == made_with;
@@ -364,7 +514,17 @@ pub async fn make(media: &Media, cache: &Cache, engines: Engines<'_>, opts: &Opt
             Some(_) => {}
         }
     }
-    let dub = known.unwrap_or_else(|| Dub { source: String::new(), target: opts.target.code.into(), made_with, gain: 1.0, lines: vec![], ready: Some(vec![]), track: media.track });
+    let subtitles = ear.subtitles().map(|s| s.offer.source());
+    let dub = known.unwrap_or_else(|| Dub {
+        source: String::new(),
+        target: opts.target.code.into(),
+        made_with,
+        gain: 1.0,
+        lines: vec![],
+        ready: Some(vec![]),
+        track: media.track,
+        subtitles,
+    });
     translator.learn(cache.recall(&format!("terms {} {}", media.id, opts.target.code))?.unwrap_or_default());
     translator.warm_up();
     let work = Work {
@@ -505,7 +665,7 @@ impl Work<'_> {
             return Ok(());
         }
         let source = self.ear.language().context("the language is not known")?;
-        if source == self.target.code {
+        if source == self.target.code && self.ear.subtitles().is_none() {
             return Err(Hopeless(format!("the speech is already in {}, so there is nothing to dub", self.target.name)).into());
         }
         self.dub.borrow_mut().source = source;
@@ -593,7 +753,10 @@ impl Work<'_> {
         for left in (0..if patient { 3 } else { 1 }).rev() {
             match translator.translate(batch).await {
                 Ok(rows) => {
-                    self.cache.keep(&format!("terms {} {}", self.ear.media.id, self.target.code), &translator.terms())?;
+                    let terms = translator.terms();
+                    if !terms.is_empty() {
+                        self.cache.keep(&format!("terms {} {}", self.ear.media.id, self.target.code), &terms)?;
+                    }
                     return Ok(rows);
                 }
                 Err(e) if left == 0 || e.is::<crate::engine::UsedUp>() => return Err(e),
@@ -1018,8 +1181,28 @@ mod tests {
 
     impl Film {
         async fn make(&self, words: &mut Words, voice: &Voice, want: watch::Receiver<Want>, tell: Tell<'_>) -> Result<Dub> {
-            let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25 };
+            let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false };
             make(&self.media, &self.cache, Engines { asr: &Beeps::default(), translator: words, tts: voice }, &opts, want, tell).await
+        }
+        /// The whole film, with the words from where they are asked for.
+        async fn from(&self, origin: Origin, target: &str, asr: &Beeps, words: &mut Words) -> Result<Dub> {
+            let opts = Options { target: lang::target(target).unwrap(), source: None, max_rate: 1.25, origin, subtitles: true };
+            let want = watch::channel(Want { whole: true, ..Want::default() }).1;
+            make(&self.media, &self.cache, Engines { asr, translator: words, tts: &Voice::default() }, &opts, want, &mut |_, _| ()).await
+        }
+        /// Subtitles beside the film for its beeps, shown at `wrong.map(time)` instead of when
+        /// they are heard, and a little longer than that.
+        fn subtitles(&self, name: &str, beeps: &[f64], wrong: Sync) {
+            let lines: Vec<Line> = (beeps.iter().enumerate())
+                .map(|(i, t)| Line {
+                    id: i as u32 + 1,
+                    start: (t - 0.15 - wrong.shift) / wrong.scale,
+                    end: (t + 1.6 - wrong.shift) / wrong.scale,
+                    text: format!("said {i}"),
+                    speaker: None,
+                })
+                .collect();
+            std::fs::write(self.dir.path().join(name), crate::srt::write(&lines)).unwrap();
         }
         async fn whole(&self, words: &mut Words, voice: &Voice) -> Result<Dub> {
             self.make(words, voice, watch::channel(Want { whole: true, ..Want::default() }).1, &mut |_, _| ()).await
@@ -1201,6 +1384,69 @@ mod tests {
         let mut words = Words { used_up: true, ..Default::default() };
         let e = f.whole(&mut words, &Voice::default()).await.unwrap_err();
         assert!(e.chain().any(|c| c.is::<UsedUp>()) && words.calls == 1, "{e:#}, {} calls", words.calls);
+    }
+
+    /// Beeps at uneven times, as people speak.
+    fn talk(seconds: f64) -> Vec<f64> {
+        let (mut out, mut t) = (vec![], 3.0);
+        for i in 0u32.. {
+            if t >= seconds - 3.0 {
+                break;
+            }
+            out.push(t);
+            t += 2.2 + f64::from(i * 7 % 5) * 0.7 + f64::from(i * 3 % 4) * 0.45;
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn subtitles_beside_the_film_are_read_instead_of_listening() {
+        let beeps = talk(400.0);
+        let f = film(400.0, &beeps);
+        f.subtitles("film.en.srt", &beeps, Sync { scale: 25.0 / 23.976, shift: -3.0 });
+        let (asr, mut words) = (Beeps::default(), Words::default());
+        let dub = f.from(Origin::Best, "bn", &asr, &mut words).await.unwrap();
+        assert_eq!(asr.heard.load(SeqCst), 0, "nothing was recognized");
+        assert_eq!(dub.subtitles, Some(subtitles::Source { pick: Pick::File(f.dir.path().join("film.en.srt")), language: Some("en".into()) }));
+        assert_eq!((dub.source.as_str(), dub.lines.len()), ("en", beeps.len()));
+        for (i, (l, t)) in dub.lines.iter().zip(&beeps).enumerate() {
+            assert!((l.line.start - t).abs() < 0.02 && l.line.text == format!("said {i}") && l.clip.is_some(), "{i}: {:?} for {t}", l.line);
+        }
+        // Gone on with as it was begun, at no cost; listening makes a dub of its own beside it.
+        let calls = words.calls;
+        assert_eq!(f.from(Origin::Best, "bn", &asr, &mut words).await.unwrap(), dub);
+        assert_eq!((words.calls, asr.heard.load(SeqCst)), (calls, 0));
+        let heard = f.from(Origin::Speech, "bn", &asr, &mut words).await.unwrap();
+        assert!(heard.subtitles.is_none() && heard.lines[3].line.text == "beep 3" && asr.heard.load(SeqCst) > 0);
+        assert_eq!(f.cache.dubs(&f.media.id).unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn subtitles_in_the_language_of_the_dub_are_spoken_as_written() {
+        let beeps = talk(300.0);
+        let f = film(300.0, &beeps);
+        f.subtitles("film.en.srt", &beeps, Sync::SAME);
+        f.subtitles("film.bengali.srt", &beeps, Sync { scale: 1.0, shift: 1.5 });
+        let (asr, mut words) = (Beeps::default(), Words::default());
+        let dub = f.from(Origin::Best, "bn", &asr, &mut words).await.unwrap();
+        assert_eq!((words.calls, asr.heard.load(SeqCst), dub.source.as_str()), (0, 0, "bn"), "no translation, no listening");
+        assert!(dub.made_with.starts_with("as written + ") && dub.lines.iter().all(|l| l.translation == l.line.text && l.clip.is_some()));
+        // English subtitles of a film that is spoken in English give no English dub: they are the same.
+        let english = f.from(Origin::Subtitles(Some(Pick::File(f.dir.path().join("film.en.srt")))), "en", &asr, &mut words).await.unwrap();
+        assert_eq!((english.source.as_str(), words.calls), ("en", 0));
+    }
+
+    #[tokio::test]
+    async fn subtitles_of_another_film_are_not_used() {
+        let beeps = talk(400.0);
+        let f = film(400.0, &beeps);
+        let other: Vec<f64> = talk(500.0).into_iter().skip(9).map(|t| t * 0.93 - 20.0).filter(|t| *t > 1.0).collect();
+        f.subtitles("film.srt", &other, Sync::SAME);
+        let (asr, mut words) = (Beeps::default(), Words::default());
+        let e = f.from(Origin::Subtitles(None), "bn", &asr, &mut words).await.unwrap_err();
+        assert!(e.is::<Hopeless>() && e.to_string().contains("cannot be used (the subtitles: they do not match its speech)"), "{e:#}");
+        let dub = f.from(Origin::Best, "bn", &asr, &mut words).await.unwrap();
+        assert!(dub.subtitles.is_none() && asr.heard.load(SeqCst) > 0, "listened instead");
     }
 
     #[tokio::test]

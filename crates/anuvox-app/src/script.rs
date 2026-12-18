@@ -25,7 +25,12 @@ thread_local! {
 
 fn said(l: &anuvox_core::prepare::DubLine) -> Said {
     let (time, original) = (view::clock(l.line.start).into(), l.line.text.as_str().into());
-    if l.translation.is_empty() { Said { time, first: original, second: "".into() } } else { Said { time, first: l.translation.as_str().into(), second: original } }
+    // Subtitles in the language of the dub are spoken as written: once is enough.
+    if l.translation.is_empty() || l.translation == l.line.text {
+        Said { time, first: original, second: "".into() }
+    } else {
+        Said { time, first: l.translation.as_str().into(), second: original }
+    }
 }
 
 /// Whether all words are in the line, in whichever language.

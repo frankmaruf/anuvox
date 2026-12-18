@@ -9,7 +9,7 @@ use crate::{
 use anuvox_core::{
     dubber::{Dubber, News, Wish},
     pieces::Want,
-    prepare::Dub,
+    prepare::{Dub, Origin},
 };
 use anyhow::{Context, Result, bail};
 use serde_json::json;
@@ -47,6 +47,8 @@ pub(super) struct Dubbing {
     pub moved: bool,
     told: Instant,
     again: u32,
+    /// Where the words come from, for a film whose user said so.
+    origin: Option<(String, Origin)>,
 }
 
 impl Default for Dubbing {
@@ -63,6 +65,7 @@ impl Default for Dubbing {
             moved: false,
             told: Instant::now(),
             again: 0,
+            origin: None,
         }
     }
 }
@@ -102,7 +105,8 @@ impl Controller {
         let want = Want { position: self.state.position, jumps: 0, whole };
         // mpv counts the tracks of the file itself from one, and those from other files after them.
         let heard = self.state.tracks.iter().find(|t| t.kind == TrackKind::Audio && t.selected && !t.external).map_or(0, |t| t.id as usize - 1);
-        let wish = Wish { film: PathBuf::from(&item.source), key: item.key.clone(), track: heard, target: language.into(), again: self.dubbing.again, want };
+        let origin = self.dubbing.origin.as_ref().filter(|(key, _)| *key == item.key).map_or(Origin::Best, |o| o.1.clone());
+        let wish = Wish { film: PathBuf::from(&item.source), key: item.key.clone(), track: heard, target: language.into(), again: self.dubbing.again, origin, want };
         maker.wish(Some(wish.clone()));
         if let Some(other) = self.dubbing.wish.take_if(|w| w.want.whole && w.key != wish.key) {
             self.dubbing.later = Some((other, std::mem::take(&mut self.dubbing.title)));
@@ -136,6 +140,18 @@ impl Controller {
         }
     }
 
+    /// Makes the dub that is heard or made anew, from subtitles or from listening.
+    pub(super) fn dub_from(&mut self, subtitles: bool) -> Result<()> {
+        let key = self.item.as_ref().context("nothing is open")?.key.clone();
+        self.dubbing.origin = Some((key.clone(), if subtitles { Origin::Subtitles(None) } else { Origin::Speech }));
+        let making = self.state.making.as_ref().filter(|m| m.here).map(|m| (m.language.clone(), m.whole));
+        let heard = if let Sound::Dub(l) = &self.state.sound { Some((l.clone(), false)) } else { None };
+        match making.or(heard) {
+            Some((language, whole)) => self.make_dub(&language, whole),
+            None => Ok(()),
+        }
+    }
+
     pub(super) fn stop_dub(&mut self) {
         if self.dubbing.wish.is_some() {
             self.next_in_line();
@@ -159,7 +175,7 @@ impl Controller {
             m.here = false;
         }
         (self.dubbing.playing, self.dubbing.held, self.dubbing.impatient, self.dubbing.moved) = (None, false, false, false);
-        self.state.waiting_for_dub = false;
+        (self.state.waiting_for_dub, self.state.dub_from) = (false, None);
         self.state.dub_ready.clear();
         self.read_script(None);
     }
@@ -250,6 +266,7 @@ impl Controller {
 
     pub(super) fn play_dub(&mut self, dub: Arc<Dub>) {
         self.state.dub_ready = dub.ready.clone().unwrap_or_else(|| vec![(0.0, self.state.duration.max(dub.lines.last().map_or(0.0, |l| l.line.end)))]);
+        self.state.dub_from = dub.subtitles.as_ref().map(|s| s.name());
         self.dubbing.playing = Some(dub);
     }
 

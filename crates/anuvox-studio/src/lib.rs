@@ -167,7 +167,7 @@ async fn make(dirs: &Dirs, wish: &Wish, want: watch::Receiver<Want>, tell: &Send
     let hopeless = |e: anyhow::Error| Hopeless(format!("{e:#}"));
     let (asr, tts) = (engines::recognizer(dirs, &config).map_err(hopeless)?, engines::voice(dirs, &config, target).map_err(hopeless)?);
     let mut translator = Claude::new(dirs, &config, target).map_err(hopeless)?;
-    let opts = Options { target, source: None, max_rate: config.dub.max_rate };
+    let opts = Options { target, source: None, max_rate: config.dub.max_rate, origin: wish.origin.clone(), subtitles: config.dub.subtitles };
     let parts = Engines { asr: &asr, translator: &mut translator, tts: tts.as_ref() };
     let (key, tell_one) = (wish.key.clone(), tell.clone());
     let seconds = media.seconds;

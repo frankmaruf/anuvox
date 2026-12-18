@@ -204,7 +204,9 @@ fn take_in(app: &App, s: State) {
     p.set_making(s.making.is_some());
     p.set_making_here(s.making.as_ref().is_some_and(|m| m.here));
     p.set_making_whole(s.making.as_ref().is_some_and(|m| m.whole));
-    p.set_making_text(s.making.as_ref().map(|m| view::making(m, time_left(m))).unwrap_or_default().into());
+    p.set_making_text(s.making.as_ref().map(|m| view::making(m, time_left(m), m.here && s.dub_from.is_some())).unwrap_or_default().into());
+    p.set_dub_from(s.dub_from.clone().unwrap_or_default().into());
+    p.set_readable_subtitles(s.readable_subtitles());
     p.set_problem(s.making.as_ref().and_then(|m| m.problem.clone()).unwrap_or_default().into());
     fill(&p.get_languages(), choices(view::languages(&s)), |m| p.set_languages(m));
     p.set_volume(s.volume as f32);
@@ -296,6 +298,8 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
             "repeat-off" => Command::Repeat { mode: Repeat::Off },
             "repeat-one" => Command::Repeat { mode: Repeat::One },
             "repeat-all" => Command::Repeat { mode: Repeat::All },
+            "from-subtitles" => Command::DubFrom { subtitles: true },
+            "from-speech" => Command::DubFrom { subtitles: false },
             plain => match serde_json::from_value(serde_json::json!({ "do": plain })) {
                 Ok(c) => c,
                 Err(e) => return tracing::error!("the window sends '{plain}': {e}"),

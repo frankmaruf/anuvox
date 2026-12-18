@@ -1,6 +1,6 @@
 # Anuvox M3: Dubbing in the app, design and progress
 
-**State 2026-12-18:** the dub button works. A film can be dubbed while it is watched, and prepared as a whole from the window. Tested with the real recognizer and voice, once briefly with the real Claude, otherwise with stand-ins, always on an invisible screen and silently. **The owner has not heard it yet.**
+**State 2026-12-18:** the dub button works. A film can be dubbed while it is watched, and prepared as a whole from the window. A film with subtitles is dubbed from them, without listening, when they fit it. Tested with the real recognizer and voice, once briefly with the real Claude, otherwise with stand-ins, always on an invisible screen and silently. **The owner has not heard it yet.**
 
 Started before M2 has had its week of real use (see requirements, section 13, M3). What is built here does not depend on how that week goes: films without a dub play as before, and a dub remains something that can be switched off.
 
@@ -11,6 +11,7 @@ Started before M2 has had its week of real use (see requirements, section 13, M3
 3. Open the transcript (Ctrl+T, or the first button at the top right), click a line, search a word.
 4. In the dub menu (right button on the dub button): "Prepare the whole film", and afterwards "Save a copy with this dub".
 5. Settings, Dubbing: "Listen" to the four voices. **Which one is good enough in Bengali is for the owner's ear to say.**
+6. A film with subtitles, inside it or beside it as `film.en.srt`: the dub takes its words from them, and the first line comes sooner. The dub menu says so and offers "Listen to the film instead". English subtitles and an English dub need no translation at all, and so no Claude.
 
 ## Measured on the owner's computer
 
@@ -28,6 +29,14 @@ Ten minutes of the Japanese film into Bengali, real recognizer and voice. The tr
 | Starts of 160 known lines found within 300 ms | 135, as with the whole film at once | as before |
 | Programs still running one second after the window was killed hard | 0 | 0 |
 
+**From subtitles** (the same film, its human English subtitles, real speech detection and voice):
+
+| | Result |
+| --- | --- |
+| First line of an English dub (the subtitles are spoken as written, no Claude) | **10.1 s**; 115 lines, none more than 0.3 s late |
+| First line of a Bengali dub (stand-in translator, five seconds per answer) | 18.9 s |
+| Reading the subtitles and finding where they belong, once per film | about 5 s |
+
 Not measured: thirty minutes without a gap (the test film has ten), and films with much more talk. 25 lines a minute are about what voice and recognition can do here; beyond that the film will wait now and then.
 
 ## What works
@@ -42,18 +51,20 @@ Not measured: thirty minutes without a gap (the test film has ten), and films wi
 | FR-DUB-005 voices | Four kinds per language for OmniVoice, with "Listen". Other engines are chosen in the settings file |
 | FR-ASR-001 spoken language | Found by itself and checked at up to three places when unsure. The window cannot correct it yet, the command line can (`--from`) |
 | The sound track that is heard is the one that is dubbed | Done (`--track` on the command line) |
+| FR-ASR-005, 008 subtitles as the source | Done for subtitle tracks with text inside the film and files beside it. Checked against the speech, moved and stretched to fit, refused when they belong to another cut. A setting, a choice per film in the dub menu, `prepare --subtitles` |
 
 Found on the way: the glass of the window had shown a frozen picture since it was built (see M2), closing the window in the middle of a dub would have started programs without end, subtitles that had come on by themselves counted as the user's choice.
 
 ## Not done yet
 
-- **Existing subtitles as the source** (FR-ASR-005, 008). Would skip recognition and its mistakes. The most useful next step.
 - **Speakers with their own voices** (FR-ASR-007, FR-DUB-008). One voice speaks everybody. Needs another model.
 - **Choosing between several dubs** of the same language (FR-DUB-014): they are stored side by side, the window plays the newest. `anuvox play --dub NUMBER` takes another.
 - The short guide at the first dub. The settings already say what is missing.
 - Correcting the spoken language or a line by hand, a list of films to prepare, the size limit for stored dubs (FR-CACHE-002).
 - **Keys in the system keyring**: in M3's list, but nothing needs one yet. It comes with the first engine that does (M5).
-- Films from the internet (M4). The button does not appear there.
+- Films from the internet (M4). The button does not appear there. Their subtitles (FR-ASR-005 for sites) come with them.
+- Subtitles as pictures (Blu-ray, DVD) would have to be read first; such films are listened to. Searching subtitles online (FR-PLAY-039) is not built.
+- Subtitles inside a film are read by reading the whole file, once: 0.15 s for 200 MB from memory, but perhaps half a minute for a large film on a hard disk, before the first line of its first dub.
 - On Windows none of this has run.
 
 ## Design: a dub is made of pieces
@@ -72,6 +83,17 @@ Two assumptions were checked first:
 
 - **Speech can be found piece by piece.** On ten minutes of the film a piece finds partly other starts than a run over everything (18 of 135 differ). Against two clips with 160 known line starts both are equally good: 123 within 300 ms each way, so the differences are chance, not loss. Listening a few seconds before the cut changes nothing. The sound cut out of the middle of a film is the same as in the whole film to within 1 ms.
 - **Recognition and voice take turns on the graphics chip.** At the same time, beside a running film, voice needed 86 s for 27 s of speech. In turn it needs 22 s and recognition 6 s, almost as without a film. In every case no picture of the film was lost, 4K included.
+
+## Design: subtitles as the source
+
+Subtitles are text someone has already written, usually better than any recognition of film sound, and they cost nothing to read. A new dub therefore looks for them first: the film's own tracks with text, then files named after it beside it or in a folder `Subs` (`film.en.srt`, `Subs/film/2_English.srt`). Signs only (forced tracks) are never taken.
+
+- **Which ones.** Subtitles in the language of the dub first: they are spoken as written, with no translation. Then those in the spoken language, as far as the file names it, since they say what is said. Then English, the most common translation. At most three are tried.
+- **Do they fit?** Six stretches of ninety seconds, spread over the film where most is said, are listened to with the speech detection (about four seconds). Where subtitles begin should be where speech begins after a pause. Every shift up to a minute either way and every common change of frame rate (25, 24 and 23.976 pictures a second, 30 and 29.97) is tried; the best must count at least 1.35 times as much as the best place that puts no stretch where it does. A stretch that clearly fits elsewhere means another cut, and the subtitles are refused. The result is kept, so this happens once per film and subtitle file.
+- **Measured** on the four public clips with human subtitles of M0, moved by 2.5 s, stretched from 25 to 23.976 pictures a second, drifting by a thousandth: all 30 cases found, line starts within 0.19 s of the truth; the best place came to 1.48 to 4.46 times the best elsewhere. The subtitles of one clip held against another clip's speech: all 24 cases refused, at most 1.10 times. The first measure tried, how much of the time subtitles and speech cover together, failed on talks where both run without a pause, and was dropped.
+- **Lines.** A subtitle belongs to the piece that holds its middle, and its line begins where its speech begins. A subtitle under which nobody speaks (credits, descriptions) is left out, and so is everything in brackets, songs, names in capitals before what is said, and styles named for signs and songs. Two people in one subtitle, each with a dash, become two lines when the speech has two beginnings there.
+- **What it was made from** is part of the dub. A dub that exists is gone on with the same way, so nothing is made twice: a film half dubbed by listening goes on by listening. "Listen to the film instead" and "Read its subtitles instead" in the dub menu make another dub beside it.
+- If the subtitles do not fit, the film is listened to, and the reason is in the log. Asked for by name (the menu, `--subtitles`), the dub stops with the reason instead.
 
 ### Who does what
 
@@ -105,8 +127,9 @@ The player knows the studio only as an interface, as it knows mpv. Tests use a s
 
 ## Tests
 
-170 automated tests, among them the pieces of a film with beeps as speech, the studio with stand-ins for every program, and four new player scenarios over both connections to mpv. The tour of the window has 79 steps, 20 of them about dubs, voices and the transcript.
+181 automated tests, among them the pieces of a film with beeps as speech, the same with subtitles that are late, stretched, in the dub's language or of another film, the studio with stand-ins for every program, and five new player scenarios over both connections to mpv. The tour of the window has 82 steps, 23 of them about dubs, voices, subtitles and the transcript.
 
 - `tools/stand-ins/`: programs that take the place of recognition, Claude and voice. No model, no account, no cost.
 - `cargo run --release -p anuvox-studio --example first_line -- FILM bn 0 600`: how long until the first line, and whether the dub stays ahead. Uses the real settings, and so the Claude plan named there.
 - `anuvox-app FILM --check FILE --check-dub bn`: lost pictures while a dub is being made.
+- `cargo run --release -p anuvox-studio --example subtitle_fit -- FILM SUBTITLES VAD_MODEL [SCALE SHIFT]`: spoils subtitles on purpose and shows whether they are found again, or refused.

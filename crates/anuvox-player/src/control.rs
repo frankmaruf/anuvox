@@ -99,6 +99,11 @@ pub enum Command {
     },
     /// Stops making a dub. What is finished stays.
     StopDub,
+    /// Makes the dub of the open film from its own subtitles, or from listening to it, instead
+    /// of the way it is made now. Counts for this film.
+    DubFrom {
+        subtitles: bool,
+    },
     /// Does not wait for the dub in this film: where it is not ready, the original is heard.
     GoOn,
     /// How the original is heard under the dub.
@@ -317,6 +322,9 @@ pub struct State {
     pub making: Option<Making>,
     /// The film stands still until the next words are dubbed. It still counts as playing.
     pub waiting_for_dub: bool,
+    /// Subtitles the dub that is heard was made from, for people: "the English subtitles".
+    /// Nothing when it was made by listening.
+    pub dub_from: Option<String>,
     pub subtitle_size: f64,
     pub subtitle_position: f64,
     pub picture: Picture,
@@ -361,6 +369,7 @@ impl Default for State {
             can_dub: false,
             making: None,
             waiting_for_dub: false,
+            dub_from: None,
             subtitle_size: 1.0,
             subtitle_position: 100.0,
             picture: Picture::default(),
@@ -412,6 +421,11 @@ pub fn read_shortcuts<'a, T, E>(
 impl State {
     pub fn selected(&self, kind: TrackKind) -> i64 {
         self.tracks.iter().find(|t| t.kind == kind && t.selected).map_or(0, |t| t.id)
+    }
+
+    /// The film has subtitles in letters, which a dub can be made from.
+    pub fn readable_subtitles(&self) -> bool {
+        self.tracks.iter().any(|t| t.kind == TrackKind::Subtitle && t.codec.as_deref().is_some_and(anuvox_core::subtitles::is_text))
     }
 }
 

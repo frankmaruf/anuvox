@@ -142,6 +142,8 @@ pub struct DubConfig {
     /// The film waits while its next words are still being dubbed. Otherwise it goes on with
     /// the original sound there.
     pub wait: bool,
+    /// A new dub reads the film's own subtitles when they fit it, instead of listening.
+    pub subtitles: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -299,7 +301,7 @@ impl Default for OmniVoiceConfig {
 
 impl Default for DubConfig {
     fn default() -> Self {
-        DubConfig { max_rate: 1.25, duck_level: 0.15, mixed_level: 0.45, offset_ms: 0, wait: true }
+        DubConfig { max_rate: 1.25, duck_level: 0.15, mixed_level: 0.45, offset_ms: 0, wait: true, subtitles: true }
     }
 }
 

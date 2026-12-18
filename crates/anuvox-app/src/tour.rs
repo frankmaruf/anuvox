@@ -254,7 +254,20 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             let s = state();
             !s.waiting_for_dub && s.sound == Sound::Dub("en".into()) && s.making.is_some() && !s.dub_ready.is_empty()
         })),
-        ("controls-back", 400, Box::new(|app| point(app, 640.0, 300.0)), Box::new(|app| app.get_glass())),
+        // The film has subtitles beside it. The stand-in for speech detection hears speech every
+        // five seconds, wherever it listens, so they do not fit here: they are refused, and
+        // listening goes on.
+        ("dub-subtitles-offered", 600, Box::new(|app| app.set_menu("dub".into())), Box::new(|app| {
+            let p = app.global::<Player>();
+            p.get_readable_subtitles() && p.get_dub_from().is_empty() && p.get_dubbed()
+        })),
+        ("dub-subtitles-refused", 4000, Box::new(|app| app.global::<Player>().invoke_act("from-subtitles".into())), Box::new(move |app| {
+            state().making.as_ref().and_then(|m| m.problem.clone()).is_some_and(|p| p.contains("subtitles can")) && app.global::<Player>().get_making_text().contains("stopped")
+        })),
+        ("dub-listening-again", 1500, Box::new(|app| app.global::<Player>().invoke_act("from-speech".into())), Box::new(move |_| {
+            state().making.as_ref().is_some_and(|m| m.here && m.problem.is_none())
+        })),
+        ("controls-back", 400, Box::new(|app| { app.set_menu("".into()); point(app, 640.0, 300.0) }), Box::new(|app| app.get_glass())),
         ("transcript", 900, Box::new(|app| { click(app, app.get_stage_width() - 184.0, 50.0) }), Box::new(|app| {
             app.get_side() == "transcript" && app.global::<Script>().get_now() >= 0 && app.get_stage_width() < 1000.0
         })),
@@ -267,7 +280,8 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             "駅".chars().for_each(|c| key(app, &c.to_string()));
         }), Box::new(|app| {
             let rows = app.global::<Script>().get_rows();
-            rows.row_count() > 0 && rows.iter().all(|r| r.second.contains('駅'))
+            // A line not translated yet shows what was said first.
+            rows.row_count() > 0 && rows.iter().all(|r| r.first.contains('駅') || r.second.contains('駅'))
         })),
         ("transcript-none", 500, Box::new(|app| key(app, "x")), Box::new(|app| app.global::<Script>().get_rows().row_count() == 0)),
         ("transcript-again", 700, special(Key::Escape), Box::new(|app| app.get_side() == "transcript" && app.global::<Script>().get_rows().row_count() > 10)),

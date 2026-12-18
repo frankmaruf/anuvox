@@ -27,7 +27,15 @@ fn main() -> anyhow::Result<()> {
     };
     let mut jumped = None::<Instant>;
     let mut studio = Studio::start(&Dirs::system()?)?;
-    let mut wish = Wish { film: film.into(), key: media::identity(film.as_ref())?, target: target.clone(), track: 0, again: 0, want: Want { position: start, ..Want::default() } };
+    let mut wish = Wish {
+        film: film.into(),
+        key: media::identity(film.as_ref())?,
+        target: target.clone(),
+        track: 0,
+        again: 0,
+        origin: Default::default(),
+        want: Want { position: start, ..Want::default() },
+    };
     let began = Instant::now();
     studio.wish(Some(wish.clone()));
     // The film waits for five seconds in advance, as the player does.

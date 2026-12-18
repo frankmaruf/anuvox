@@ -377,6 +377,7 @@ impl Controller {
             C::Sound { to } => self.choose_sound(to)?,
             C::PrepareDub { to } => self.make_dub(&to, true)?,
             C::StopDub => self.stop_dub(),
+            C::DubFrom { subtitles } => self.dub_from(subtitles)?,
             C::GoOn => self.go_on_without(),
             C::Mode { to } => self.set_mode(to),
             C::NextMode => self.set_mode(match self.state.mode {
@@ -582,9 +583,16 @@ impl Controller {
             let at = wanted.or_else(|| dubs.iter().position(|d| d.dub.target == *lang));
             let dub = match at.and_then(|at| dubs.into_iter().nth(at)) {
                 Some(d) => Arc::new(d.dub),
-                None if self.can_dub() => {
-                    Arc::new(Dub { source: String::new(), target: lang.clone(), made_with: String::new(), gain: 1.0, lines: vec![], ready: Some(vec![]), track: 0 })
-                }
+                None if self.can_dub() => Arc::new(Dub {
+                    source: String::new(),
+                    target: lang.clone(),
+                    made_with: String::new(),
+                    gain: 1.0,
+                    lines: vec![],
+                    ready: Some(vec![]),
+                    track: 0,
+                    subtitles: None,
+                }),
                 None => bail!("there is no dub in '{lang}' yet"),
             };
             // One with gaps grows while it is heard, if that is possible here.
@@ -611,6 +619,7 @@ impl Controller {
         if self.voice.is_none() {
             self.set_original(1.0);
             self.state.dub_ready.clear();
+            self.state.dub_from = None;
             // Nobody listens to it any more. One of the whole film goes on.
             if self.state.making.as_ref().is_some_and(|m| m.here && !m.whole) {
                 self.stop_dub();

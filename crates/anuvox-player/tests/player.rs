@@ -10,7 +10,8 @@ use anuvox_core::{
     library::Library,
     media,
     pieces::Step,
-    prepare::{Dub, DubLine},
+    prepare::{Dub, DubLine, Origin},
+    subtitles::{Pick, Source},
     wav,
 };
 use anuvox_player::{
@@ -69,6 +70,7 @@ scenarios! {
     forgets_also_the_open_film
     takes_subtitles_that_come_with_their_film
     waits_for_a_dub_and_goes_on_with_it
+    a_dub_is_made_from_subtitles_or_by_listening
     never_stands_still_without_need
     a_dub_goes_with_its_film
     subtitles_that_came_by_themselves_go_with_the_original
@@ -133,7 +135,7 @@ impl Place {
             rate: 1.0,
         };
         let lines = starts.iter().enumerate().map(line).collect();
-        Dub { source: "ja".into(), target: language.into(), made_with: "test".into(), gain: 1.0, lines, ready, track: 0 }
+        Dub { source: "ja".into(), target: language.into(), made_with: "test".into(), gain: 1.0, lines, ready, track: 0, subtitles: None }
     }
 }
 
@@ -771,6 +773,28 @@ fn waits_for_a_dub_and_goes_on_with_it(connect: Connect) {
     until(&mut c, 2.0, "all of it", |s| s.making.is_none() && !s.waiting_for_dub && s.position > 22.2);
     assert_eq!((c.state().status, *script.lock().unwrap().last().unwrap()), (Status::Playing, 3));
     assert!(c.state().notice.is_none(), "{:?}", c.state().notice);
+}
+
+fn a_dub_is_made_from_subtitles_or_by_listening(connect: Connect) {
+    let p = Place::new(connect);
+    let film = p.film("film.mkv", 60.0, &["jpn"]);
+    let mut c = p.player();
+    let maker = Maker::default();
+    c.use_dubber(Box::new(maker.clone()));
+    open(&mut c, &[&film]);
+    c.apply(C::Sound { to: Sound::Dub("bn".into()) });
+    assert_eq!(maker.last().unwrap().origin, Origin::Best, "the maker knows best, unless told");
+    let mut dub = p.lines("bn", &[5.0], Some(vec![(0.0, 8.0)]));
+    dub.subtitles = Some(Source { pick: Pick::Track(0), language: Some("en".into()) });
+    maker.say(News::Grown { key: media::identity(Path::new(&film)).unwrap(), dub: Arc::new(dub), step: Step::Speaking, done: 0.1 });
+    until(&mut c, 2.0, "it says where the words come from", |s| s.dub_from.as_deref() == Some("the English subtitles"));
+    c.apply(C::DubFrom { subtitles: false });
+    let wish = maker.last().unwrap();
+    assert!(wish.origin == Origin::Speech && wish.target == "bn" && !wish.want.whole, "{wish:?}");
+    c.apply(C::Sound { to: Sound::Original });
+    assert!(c.state().dub_from.is_none() && c.state().making.is_none());
+    c.apply(C::PrepareDub { to: "bn".into() });
+    assert_eq!(maker.last().unwrap().origin, Origin::Speech, "for this film, until told otherwise");
 }
 
 fn never_stands_still_without_need(connect: Connect) {

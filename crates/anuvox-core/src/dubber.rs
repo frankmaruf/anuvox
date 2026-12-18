@@ -3,7 +3,7 @@
 
 use crate::{
     pieces::{Step, Want},
-    prepare::Dub,
+    prepare::{Dub, Origin},
 };
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -19,13 +19,15 @@ pub struct Wish {
     pub target: String,
     /// Raised to try again at once, instead of when the time has come.
     pub again: u32,
+    /// Where its words come from.
+    pub origin: Origin,
     pub want: Want,
 }
 
 impl Wish {
     /// Whether this is the same work, if perhaps at another place of the film.
     pub fn same(&self, other: &Wish) -> bool {
-        (&self.key, self.track, &self.target, self.again) == (&other.key, other.track, &other.target, other.again)
+        (&self.key, self.track, &self.target, self.again, &self.origin) == (&other.key, other.track, &other.target, other.again, &other.origin)
     }
 }
 

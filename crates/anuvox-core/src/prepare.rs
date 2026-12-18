@@ -9,6 +9,7 @@ use crate::{
     media::Media,
     mix,
     pieces::{self, Ear, Step, Want},
+    subtitles::{Pick, Source},
     wav,
 };
 use anyhow::{Context, Result, bail};
@@ -45,6 +46,9 @@ pub struct Dub {
     /// The audio track it was made from, counted from zero.
     #[serde(default, skip_serializing_if = "is_first")]
     pub track: usize,
+    /// Made from these subtitles; from listening when there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitles: Option<Source>,
 }
 
 fn is_first(track: &usize) -> bool {
@@ -94,6 +98,22 @@ pub struct Options {
     /// Spoken language, when the user overrides detection.
     pub source: Option<String>,
     pub max_rate: f64,
+    pub origin: Origin,
+    /// A new dub may read the film's subtitles, as [`Origin::Best`] does.
+    pub subtitles: bool,
+}
+
+/// Where the words of a dub come from.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Origin {
+    /// As the dub that exists already; for a new one, the film's subtitles when they fit it
+    /// and the options allow it, and otherwise listening.
+    #[default]
+    Best,
+    /// Recognizing the speech.
+    Speech,
+    /// Subtitles: these, or the best that fit. When none fit, nothing is made.
+    Subtitles(Option<Pick>),
 }
 
 pub struct Engines<'a> {
@@ -257,7 +277,7 @@ mod tests {
         FakeAsr { regions: vec![r(1.0, 2.0), r(3.0, 4.0), r(10.0, 11.5), r(29.0, 29.9)], lang, runs: AtomicUsize::new(0) }
     }
     async fn go(s: &mut Setup, asr: &FakeAsr, tr: &mut FakeTranslator, tts: &FakeTts) -> Result<Dub> {
-        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25 };
+        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false };
         prepare(&s.media, &mut s.cache, Engines { asr, translator: tr, tts }, &opts, &mut |_, _, _| {}).await
     }
 
@@ -310,7 +330,7 @@ mod tests {
             }
         }
         let mut s = setup();
-        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25 };
+        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false };
         let engines = Engines { asr: &asr("ja"), translator: &mut translator(8, 4), tts: &Miscounts };
         assert!(prepare(&s.media, &mut s.cache, engines, &opts, &mut |_, _, _| {}).await.is_err());
         assert!(!s.cache.clips().join(Cache::clip_name(&key(&["miscounts", "bn", "00000001"]))).exists());
@@ -340,7 +360,7 @@ mod tests {
             }
         }
         let mut s = setup();
-        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25 };
+        let opts = Options { target: lang::target("bn").unwrap(), source: None, max_rate: 1.25, origin: Origin::Speech, subtitles: false };
         let engines = Engines { asr: &asr("ja"), translator: &mut translator(8, 4), tts: &Mute };
         let dub = prepare(&s.media, &mut s.cache, engines, &opts, &mut |_, _, _| {}).await.unwrap();
         assert_eq!(dub.lines.iter().filter(|l| l.clip.is_none()).map(|l| l.line.id).collect::<Vec<_>>(), [2]);

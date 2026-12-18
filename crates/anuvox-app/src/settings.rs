@@ -147,6 +147,13 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
     add(section, "duck_level", "Original under the voice", "How loud the film stays while a dubbed line is spoken".into(), Kind::Level(d.duck_level));
     add(section, "mixed_level", "Original under the voice, mixed", "The same for \"dub with the original\", where the actors stay audible".into(), Kind::Level(d.mixed_level));
     add(section, "wait", "Let the film wait for the voice", "When the next words are not dubbed yet. Otherwise the original is heard there".into(), Kind::Switch(d.wait));
+    add(
+        section,
+        "subtitles",
+        "Read the film's own subtitles",
+        "A new dub takes its words from them when they fit the film, instead of listening. Faster, and nothing is misheard".into(),
+        Kind::Switch(d.subtitles),
+    );
     for l in TARGETS.iter().rev() {
         let Some(v) = c.voices.get(l.code) else { continue };
         let (options, at, note) = if v.engine == "omnivoice" {
@@ -251,6 +258,7 @@ pub fn edit(c: &Config, id: &str, input: Input) -> Vec<Edit> {
             VOICES.get(n).map(|v| (vec!["voices".to_string(), code, "voice".into()], Some(v.0.into()))).into_iter().collect()
         }
         ("wait", Input::On(on)) => put("dub", on.into(), on == usual.1.wait),
+        ("subtitles", Input::On(on)) => put("dub", on.into(), on == usual.1.subtitles),
         ("subtitle_box", Input::On(on)) => switch(on, usual.0.subtitle_box),
         ("wheel", Input::Pick(n)) => WHEEL.get(n).map(|w| put("player", w.1.into(), w.0 == usual.0.wheel)).unwrap_or_default(),
         ("online_quality", Input::Pick(n)) => QUALITY.get(n).map(|q| put("player", q.1.into(), q.0 == usual.0.online_quality)).unwrap_or_default(),

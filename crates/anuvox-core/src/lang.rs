@@ -98,6 +98,13 @@ pub fn name(code: &str) -> Option<&'static str> {
     family(code).map(|(_, name)| *name)
 }
 
+/// The two-letter code of a language named by any of its codes or by its English name, as
+/// file names and track titles do: "en", "eng", "English".
+pub fn code(word: &str) -> Option<&'static str> {
+    let first = |codes: &'static str| codes.split(' ').next().unwrap_or(codes);
+    family(word).or_else(|| KNOWN.iter().find(|(_, name)| name.eq_ignore_ascii_case(word.trim()))).map(|(codes, _)| first(codes))
+}
+
 /// Whether two codes mean the same language.
 pub fn same(a: &str, b: &str) -> bool {
     a == b || family(a).is_some_and(|x| Some(x) == family(b))
@@ -116,6 +123,7 @@ mod tests {
     fn knows_languages_by_all_their_codes() {
         assert_eq!((name("ja"), name("jpn"), name("pt-BR"), name("ger"), name("und")), (Some("Japanese"), Some("Japanese"), Some("Portuguese"), Some("German"), None));
         assert!(same("de", "ger") && same("xx", "xx") && !same("ja", "ko") && !same("xx", "yy"));
+        assert_eq!((code("eng"), code("English"), code("pt-BR"), code("sdh")), (Some("en"), Some("en"), Some("pt"), None));
         assert!(TARGETS.iter().all(|t| all().any(|(code, name)| code == t.code && name == t.name)));
     }
 }
