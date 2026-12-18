@@ -1,6 +1,6 @@
 # Anuvox M3: Dubbing in the app, design and progress
 
-**State 2026-12-18:** the dub button works. A film can be dubbed while it is watched, and prepared as a whole from the window. A film with subtitles is dubbed from them, without listening, when they fit it. Tested with the real recognizer and voice, once briefly with the real Claude, otherwise with stand-ins, always on an invisible screen and silently. **The owner has not heard it yet.**
+**State 2026-12-18, evening:** everything of M3 in the requirements is built and its acceptance check passes with the stand-in translator: the dub button, watching and preparing, subtitles as the source, a voice for each speaker, versions, the spoken language corrected in the window, a size limit for dub sound, and the guide at the first dub. Keys in the keyring wait for M5, as recorded. Real Claude was not used today. Tested with the real recognizer and voice, once briefly with the real Claude, otherwise with stand-ins, always on an invisible screen and silently. **The owner has not heard it yet.**
 
 Started before M2 has had its week of real use (see requirements, section 13, M3). What is built here does not depend on how that week goes: films without a dub play as before, and a dub remains something that can be switched off.
 
@@ -12,6 +12,8 @@ Started before M2 has had its week of real use (see requirements, section 13, M3
 4. In the dub menu (right button on the dub button): "Prepare the whole film", and afterwards "Save a copy with this dub".
 5. Settings, Dubbing: "Listen" to the four voices. **Which one is good enough in Bengali is for the owner's ear to say.**
 6. A film with subtitles, inside it or beside it as `film.en.srt`: the dub takes its words from them, and the first line comes sooner. The dub menu says so and offers "Listen to the film instead". English subtitles and an English dub need no translation at all, and so no Claude.
+7. **Voices for speakers:** dub a film first as it is (one voice), then choose "A voice for each speaker" in the dub menu: another version is made beside it. "Versions of this dub" switches between the two while the film runs. **Only the owner's ear can say whether the made-up voices are good enough**, in Bengali most of all.
+8. The dub menu says what the film was heard as ("Heard as Japanese"); a wrong one can be corrected there, and "Find it by listening" goes back. A correction translates the film again through Claude.
 
 ## Measured on the owner's computer
 
@@ -46,7 +48,7 @@ Ten minutes of the Japanese film into Bengali, real recognizer and voice. The tr
 | The same with a voice for each speaker | waited once, 24.9 s at the start, **never again** | no dub gaps |
 | A jump of ten minutes ahead, one voice | the film waited **26.4 s** once, then ran on | within 30 s |
 | The same with a voice for each speaker, three runs | **28.8, 27.5 and 13.0 s**, once each, then ran on | within 30 s |
-| Pictures lost in the window (`--check --check-dub bn`, film10), with and without a voice per speaker | 0 and 0. The check's jump lands where nothing is ready yet, so the film waits there for the words (9.3 s); without a dub the same jump takes 61 ms | 0 |
+| Pictures lost in the window while the engines work with a voice per speaker (`--check --check-dub bn`, film10, the second time on the same data, so that the film runs) | **0 of 722**, the jump 49 ms. The first time the film stands while its first words are made, and the check's jump lands where nothing is ready, so it waits there (9 to 12 s); 0 lost as well | 0 |
 
 Not measured: films with much more talk. 25 lines a minute are about what voice and recognition can do here; beyond that the film will wait now and then.
 

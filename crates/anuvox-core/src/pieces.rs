@@ -178,6 +178,11 @@ impl<'a> Ear<'a> {
         // A language named once counts for the film from then on, so that its pieces are all
         // heard in it and found again under the same name.
         let named = format!("spoken {}/{}", media.id, media.track);
+        // Naming the language that was found by listening changes nothing: no new dub, no new
+        // translation for a click on what is marked already.
+        let track = if media.track == 0 { String::new() } else { format!("/{}", media.track + 1) };
+        let found: Option<String> = cache.recall(&format!("language {}{track} {} {VERSION}", media.id, asr.id()))?;
+        let source = source.map(|s| if found.as_deref().is_some_and(|f| crate::lang::same(f, s)) { "" } else { s });
         // Named as nothing: found by listening again, as before it was named.
         let source = match source {
             Some(s) => {
@@ -1834,6 +1839,9 @@ mod tests {
         let calls = words.calls;
         let back = make(&f.media, &f.cache, Engines { asr: &asr, translator: &mut words, tts: &voice, prints: None }, &run(Some("")), whole(), &mut |_, _| ()).await.unwrap();
         assert_eq!((back, words.calls), (first, calls), "the first again, as it was, at no cost");
+        // Naming the language it was found to speak is the same: nothing new.
+        let same = make(&f.media, &f.cache, Engines { asr: &asr, translator: &mut words, tts: &voice, prints: None }, &run(Some("ja")), whole(), &mut |_, _| ()).await.unwrap();
+        assert_eq!((same.made_with.contains("spoken"), words.calls, f.cache.dubs(&f.media.id).unwrap().len()), (false, calls, 2));
     }
 
     #[tokio::test]

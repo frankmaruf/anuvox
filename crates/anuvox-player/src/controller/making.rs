@@ -198,6 +198,10 @@ impl Controller {
     /// The film speaks another language than was heard: listening begins anew in it.
     pub(super) fn spoken(&mut self, code: &str) -> Result<()> {
         let key = self.item.as_ref().context("nothing is open")?.key.clone();
+        // What it was heard as already: nothing to do, and nothing to pay for.
+        if self.state.dub_spoken.as_deref().is_some_and(|heard| anuvox_core::lang::same(heard, code)) {
+            return Ok(());
+        }
         // Nothing named: found by listening again.
         if !code.is_empty() {
             anuvox_core::lang::name(code).with_context(|| format!("'{code}' is no language Anuvox knows"))?;
