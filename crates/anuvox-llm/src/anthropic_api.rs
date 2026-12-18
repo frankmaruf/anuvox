@@ -1,0 +1,162 @@
+//! Anthropic's Messages API through the official SDK. One request shape for every model: no
+//! sampling parameters, no thinking settings (each model thinks as it does by default), tool
+//! choice left to the model; the effort is sent only where the Models API says the model has
+//! that level. No model is named in this code (section 18).
+
+use crate::chat::{Answer, Backend, Decision, End, Event, Film, SYSTEM, TRANSCRIPT_TOOL, TRANSCRIPT_TOOL_ABOUT, transcript_tool_schema};
+use anthropic::{
+    Client,
+    types::messages::{ContentBlock, EffortLevel, MessageCreateParams, MessageParam, OutputConfig, StopDetails, StopReason, Tool, ToolInputSchema},
+    types::models::{ModelInfo, ModelListParams},
+};
+use anuvox_core::{
+    chat::{Conversation, Role},
+    config::Provider,
+};
+use anyhow::{Context, Result, anyhow, bail};
+use async_trait::async_trait;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+
+const TOOL_ROUNDS: usize = 6;
+/// Room for an answer when the Models API does not say the model's limit.
+const MAX_TOKENS: i64 = 16_000;
+
+pub struct AnthropicApi {
+    provider: Provider,
+    model: String,
+    effort: String,
+    client: Client,
+    /// What the Models API said of the model, once asked.
+    info: Option<Option<ModelInfo>>,
+}
+
+/// An SDK error in plain words, without the key.
+fn plain(name: &str, e: impl std::fmt::Display) -> anyhow::Error {
+    let said = e.to_string();
+    let lower = said.to_lowercase();
+    let why = if lower.contains("401") || lower.contains("authentication") || lower.contains("x-api-key") {
+        format!("{name} did not accept the key")
+    } else if lower.contains("429") || lower.contains("rate") || lower.contains("credit") {
+        format!("{name} asks to wait, or the account has no credit left")
+    } else if lower.contains("404") || lower.contains("not_found") {
+        format!("{name} does not know this model or address")
+    } else if lower.contains("connect") || lower.contains("dns") || lower.contains("timed out") {
+        format!("cannot reach {name}")
+    } else {
+        format!("{name} could not answer")
+    };
+    anyhow!("{why} ({said})")
+}
+
+fn effort(level: &str) -> Option<EffortLevel> {
+    Some(match level {
+        "low" => EffortLevel::Low,
+        "medium" => EffortLevel::Medium,
+        "high" => EffortLevel::High,
+        "xhigh" => EffortLevel::XHigh,
+        "max" => EffortLevel::Max,
+        _ => return None,
+    })
+}
+
+impl AnthropicApi {
+    pub fn new(provider: Provider, key: Option<String>, model: String, effort: String) -> Result<AnthropicApi> {
+        let client = Client::builder().api_key(key.unwrap_or_default()).base_url(provider.base_url.trim_end_matches('/')).build().context("the Anthropic client cannot be made")?;
+        Ok(AnthropicApi { provider, model, effort, client, info: None })
+    }
+
+    /// The models the service offers (FR-AI-005), by name.
+    pub async fn models(&self) -> Result<Vec<String>> {
+        Ok(self.list().await?.into_iter().map(|m| m.id).collect())
+    }
+
+    async fn list(&self) -> Result<Vec<ModelInfo>> {
+        let page = self.client.models().list(ModelListParams::default()).await.map_err(|e| plain(&self.provider.name, e))?;
+        Ok(page.data)
+    }
+
+    /// The effort to send: the chosen one, where the model has it.
+    async fn effort(&mut self) -> Option<EffortLevel> {
+        let level = effort(&self.effort)?;
+        if self.info.is_none() {
+            let found = self.list().await.ok().and_then(|all| all.into_iter().find(|m| m.id == self.model));
+            self.info = Some(found);
+        }
+        let caps = self.info.as_ref()?.as_ref()?.capabilities.as_ref()?;
+        let e = &caps.effort;
+        let has = match level {
+            EffortLevel::Low => e.low.supported,
+            EffortLevel::Medium => e.medium.supported,
+            EffortLevel::High => e.high.supported,
+            EffortLevel::Max => e.max.supported,
+            EffortLevel::XHigh => e.xhigh.as_ref().is_some_and(|x| x.supported),
+            _ => false,
+        };
+        (e.supported && has).then_some(level)
+    }
+}
+
+#[async_trait]
+impl Backend for AnthropicApi {
+    fn id(&self) -> String {
+        format!("{}:{}", self.provider.name, self.model)
+    }
+
+    async fn answer(&mut self, conversation: &Conversation, film: &Film, events: &UnboundedSender<Event>, _: &mut UnboundedReceiver<(String, Decision)>) -> Result<Answer> {
+        let Some(question) = conversation.question() else { bail!("there is no question to answer") };
+        let mut messages: Vec<MessageParam> = conversation.said[..conversation.said.len() - 1]
+            .iter()
+            .filter(|s| !s.text.is_empty())
+            .map(|s| if s.role == Role::User { MessageParam::user(s.text.clone()) } else { MessageParam::assistant(s.text.clone()) })
+            .collect();
+        messages.push(MessageParam::user(format!("{}\n{question}", film.context())));
+        let schema = ToolInputSchema::try_from(transcript_tool_schema()).map_err(|e| anyhow!("the transcript tool: {e}"))?;
+        let tool = Tool::new(TRANSCRIPT_TOOL, schema).description(TRANSCRIPT_TOOL_ABOUT);
+        let max_tokens = self.info.as_ref().and_then(|i| i.as_ref()).and_then(|i| i.max_tokens).map_or(MAX_TOKENS, |m| m.min(64_000));
+        let mut params = MessageCreateParams::new(self.model.clone(), messages, max_tokens).system(SYSTEM).add_tool(tool);
+        if let Some(level) = self.effort().await {
+            params = params.output_config(OutputConfig::new().effort(level));
+        }
+        let mut text = String::new();
+        for _ in 0..TOOL_ROUNDS {
+            let mut stream = self.client.messages().create_stream(&params).accumulate().await.map_err(|e| plain(&self.provider.name, e))?;
+            while let Some(event) = stream.try_next().await.map_err(|e| plain(&self.provider.name, e))? {
+                if let Some(t) = event.text_delta() {
+                    text += t;
+                    events.send(Event::Text(t.into())).ok();
+                }
+            }
+            let mut reply = stream.final_message().await.map_err(|e| plain(&self.provider.name, e))?;
+            match reply.stop_reason {
+                Some(StopReason::ToolUse) => {
+                    let results: Vec<_> = reply
+                        .tool_uses()
+                        .map(|call| {
+                            if call.name == TRANSCRIPT_TOOL {
+                                events.send(Event::Working("Reads the transcript".into())).ok();
+                                let input = serde_json::to_value(&call.input).unwrap_or_default();
+                                call.result(film.transcript_tool(&input))
+                            } else {
+                                call.error_result(format!("There is no tool called {}.", call.name))
+                            }
+                        })
+                        .collect();
+                    // The API refuses empty text in a request.
+                    reply.content.retain(|b| !matches!(b, ContentBlock::Text(t) if t.text.is_empty()));
+                    params = params.add_message(reply).add_message(MessageParam::user(results));
+                    text.clear();
+                }
+                Some(StopReason::Refusal) => {
+                    let why = match &reply.stop_details {
+                        Some(StopDetails::Refusal(d)) => d.explanation.clone(),
+                        _ => None,
+                    };
+                    return Ok(Answer { text: reply.text(), end: End::Refused(why) });
+                }
+                Some(StopReason::MaxTokens) => return Ok(Answer { text: reply.text(), end: End::CutOff }),
+                _ => return Ok(Answer { text: reply.text(), end: End::Answered }),
+            }
+        }
+        bail!("{} kept asking for the transcript without answering", self.provider.name)
+    }
+}

@@ -398,7 +398,7 @@ A chat panel inside Anuvox, hidden by default like the transcript. It knows what
 
 | Backend | How | Notes |
 | --- | --- | --- |
-| **Anthropic API** | Direct HTTPS to the Messages API with streaming. There is no official Rust SDK, so this is a small hand-written client. | Current model IDs include `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`. Request rules differ per model (for example, recent models reject sampling parameters and fixed thinking budgets), so the client must build requests per model from documented rules and must handle the `refusal` stop reason. Follow the official docs at build time. |
+| **Anthropic API** | Direct HTTPS to the Messages API with streaming. ~~There is no official Rust SDK, so this is a small hand-written client.~~ **Changed 2026-12-18:** Anthropic now publishes an official Rust SDK (`anthropic` 0.2, public beta); Anuvox uses it behind its own backend interface. | Current model IDs include `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`. Request rules differ per model (for example, recent models reject sampling parameters and fixed thinking budgets), so the client must build requests per model from documented rules and must handle the `refusal` stop reason. Follow the official docs at build time. |
 | **OpenAI** | OpenAI API | Also serves as the reference shape for the compatible providers below. |
 | **DeepSeek** | OpenAI-compatible chat API, base URL `https://api.deepseek.com` | Its speech endpoints are separate, non-OpenAI routes. |
 | **Moonshot (Kimi)** | OpenAI-compatible chat API | Base URL to be confirmed from Moonshot's own documentation. No hosted speech API was found. |

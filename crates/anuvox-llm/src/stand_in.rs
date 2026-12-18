@@ -1,0 +1,269 @@
+//! A stand-in for the services reached with a key, for tests and for trying the window with no
+//! account and no cost: it answers OpenAI's chat API under `/openai/v1` and Anthropic's
+//! Messages API under `/anthropic`, on this computer, and knows one key, `KEY`.
+//!
+//! It answers "You asked: …", asks for the transcript when a question mentions it and then
+//! quotes its first line, declines a question that says "refuse", and keeps every request.
+
+use anyhow::Result;
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::{TcpListener, TcpStream},
+    task::JoinHandle,
+};
+
+pub const KEY: &str = "sk-stand-in-0123456789abcdef";
+
+#[derive(Clone, Debug)]
+pub struct Request {
+    pub method: String,
+    pub path: String,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+}
+
+impl Request {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+    }
+}
+
+pub struct StandIn {
+    pub address: String,
+    pub seen: Arc<Mutex<Vec<Request>>>,
+    task: JoinHandle<()>,
+}
+
+impl Drop for StandIn {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl StandIn {
+    pub async fn start() -> Result<StandIn> {
+        Self::on("127.0.0.1:0").await
+    }
+
+    pub async fn on(address: &str) -> Result<StandIn> {
+        let listener = TcpListener::bind(address).await?;
+        let address = format!("http://{}", listener.local_addr()?);
+        let seen: Arc<Mutex<Vec<Request>>> = Arc::default();
+        let kept = seen.clone();
+        let task = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let kept = kept.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = serve(stream, &kept).await {
+                        tracing::debug!("stand-in: {e:#}");
+                    }
+                });
+            }
+        });
+        Ok(StandIn { address, seen, task })
+    }
+
+    pub fn openai(&self) -> String {
+        format!("{}/openai/v1", self.address)
+    }
+
+    pub fn anthropic(&self) -> String {
+        format!("{}/anthropic", self.address)
+    }
+
+    pub fn requests(&self) -> Vec<Request> {
+        self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+async fn serve(stream: TcpStream, seen: &Mutex<Vec<Request>>) -> Result<()> {
+    let mut stream = BufReader::new(stream);
+    let mut line = String::new();
+    stream.read_line(&mut line).await?;
+    let mut parts = line.split_whitespace();
+    let (method, path) = (parts.next().unwrap_or_default().to_string(), parts.next().unwrap_or_default().to_string());
+    let mut headers = vec![];
+    loop {
+        line.clear();
+        stream.read_line(&mut line).await?;
+        let l = line.trim_end();
+        if l.is_empty() {
+            break;
+        }
+        if let Some((n, v)) = l.split_once(':') {
+            headers.push((n.trim().to_string(), v.trim().to_string()));
+        }
+    }
+    let length: usize = headers.iter().find(|(n, _)| n.eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.parse().ok()).unwrap_or(0);
+    let mut body = vec![0; length];
+    stream.read_exact(&mut body).await?;
+    let request = Request { method, path, headers, body: String::from_utf8_lossy(&body).into_owned() };
+    seen.lock().unwrap_or_else(|e| e.into_inner()).push(request.clone());
+    let (status, kind, out) = answer(&request);
+    let head = format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nConnection: close\r\n\r\n");
+    let stream = stream.get_mut();
+    stream.write_all(head.as_bytes()).await?;
+    stream.write_all(out.as_bytes()).await?;
+    stream.shutdown().await?;
+    Ok(())
+}
+
+/// What the stand-in says to a conversation: text, or a call of the transcript tool, or a refusal.
+enum Reply {
+    Text(String),
+    Transcript,
+    Refuse,
+}
+
+/// Decides from the last messages: (last user text, tool result if it is the last, earlier user turns).
+fn reply(last_user: &str, tool_result: Option<&str>, earlier: usize) -> Reply {
+    if let Some(r) = tool_result {
+        let first = r.lines().nth(1).unwrap_or_default();
+        return Reply::Text(format!("The transcript says: {first}"));
+    }
+    let question = last_user.lines().last().unwrap_or_default();
+    if question.to_lowercase().contains("refuse") {
+        Reply::Refuse
+    } else if question.to_lowercase().contains("transcript") {
+        Reply::Transcript
+    } else {
+        Reply::Text(format!("You asked: {question} Earlier questions: {earlier}."))
+    }
+}
+
+fn halves(text: &str) -> [&str; 2] {
+    let cut = text.find(' ').unwrap_or(text.len());
+    [&text[..cut], &text[cut..]]
+}
+
+fn sse(events: &[(Option<&str>, Value)]) -> String {
+    events.iter().map(|(kind, data)| kind.map_or(String::new(), |k| format!("event: {k}\n")) + &format!("data: {data}\n\n")).collect()
+}
+
+fn answer(r: &Request) -> (&'static str, &'static str, String) {
+    let body: Value = serde_json::from_str(&r.body).unwrap_or(Value::Null);
+    let model = body["model"].as_str().unwrap_or("stand-in").to_string();
+    let path = r.path.split('?').next().unwrap_or_default();
+    if let Some(rest) = path.strip_prefix("/openai/v1") {
+        if r.header("authorization") != Some(&format!("Bearer {KEY}")) {
+            return ("401 Unauthorized", "application/json", json!({"error": {"message": "Incorrect API key provided", "type": "invalid_request_error"}}).to_string());
+        }
+        return match (r.method.as_str(), rest) {
+            ("GET", "/models") => (
+                "200 OK",
+                "application/json",
+                json!({"object": "list", "data": [{"id": "stand-in-small", "object": "model"}, {"id": "stand-in-large", "object": "model"}]}).to_string(),
+            ),
+            ("POST", "/chat/completions") => ("200 OK", "text/event-stream", openai(&body, &model)),
+            _ => ("404 Not Found", "application/json", json!({"error": {"message": "no such route"}}).to_string()),
+        };
+    }
+    if let Some(rest) = path.strip_prefix("/anthropic") {
+        // The official SDK sends the key as a bearer token; raw calls send it as x-api-key.
+        if r.header("x-api-key") != Some(KEY) && r.header("authorization") != Some(&format!("Bearer {KEY}")) {
+            return ("401 Unauthorized", "application/json", json!({"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}).to_string());
+        }
+        return match (r.method.as_str(), rest) {
+            ("GET", "/v1/models") => ("200 OK", "application/json", anthropic_models()),
+            ("POST", "/v1/messages") => ("200 OK", "text/event-stream", anthropic(&body, &model)),
+            _ => ("404 Not Found", "application/json", json!({"type": "error", "error": {"type": "not_found_error", "message": "no such route"}}).to_string()),
+        };
+    }
+    ("404 Not Found", "text/plain", "no such route".into())
+}
+
+fn openai(body: &Value, model: &str) -> String {
+    let messages = body["messages"].as_array().cloned().unwrap_or_default();
+    let last = messages.last().cloned().unwrap_or(Value::Null);
+    let tool = (last["role"] == "tool").then(|| last["content"].as_str().unwrap_or_default().to_string());
+    let users: Vec<&Value> = messages.iter().filter(|m| m["role"] == "user").collect();
+    let question = users.last().and_then(|m| m["content"].as_str()).unwrap_or_default();
+    let chunk = |delta: Value, finish: Value| json!({"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": model, "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]});
+    let mut out = vec![(None, chunk(json!({"role": "assistant", "content": ""}), Value::Null))];
+    match reply(question, tool.as_deref(), users.len().saturating_sub(1)) {
+        Reply::Text(t) => {
+            for piece in halves(&t) {
+                out.push((None, chunk(json!({"content": piece}), Value::Null)));
+            }
+            out.push((None, chunk(json!({}), json!("stop"))));
+        }
+        Reply::Transcript => {
+            out.push((None, chunk(json!({"tool_calls": [{"index": 0, "id": "call_1", "type": "function", "function": {"name": "transcript", "arguments": ""}}]}), Value::Null)));
+            for piece in ["{\"from\":", " 0}"] {
+                out.push((None, chunk(json!({"tool_calls": [{"index": 0, "function": {"arguments": piece}}]}), Value::Null)));
+            }
+            out.push((None, chunk(json!({}), json!("tool_calls"))));
+        }
+        Reply::Refuse => out.push((None, chunk(json!({}), json!("content_filter")))),
+    }
+    if body["stream_options"]["include_usage"] == true {
+        out.push((None, json!({"id": "chatcmpl-1", "object": "chat.completion.chunk", "choices": [], "usage": {"prompt_tokens": 50, "completion_tokens": 9, "total_tokens": 59}})));
+    }
+    sse(&out) + "data: [DONE]\n\n"
+}
+
+fn anthropic_models() -> String {
+    // As the Models API answers: every capability, each with `supported`. The small model knows
+    // no effort levels, so it is never sent one.
+    let yes = |s: bool| json!({"supported": s});
+    let caps = |effort: bool| {
+        json!({"batch": yes(true), "citations": yes(true), "code_execution": yes(false), "image_input": yes(true), "pdf_input": yes(true), "structured_outputs": yes(true),
+            "context_management": {"supported": false, "clear_thinking_20251015": null, "clear_tool_uses_20250919": null, "compact_20260112": null},
+            "effort": {"supported": effort, "low": yes(effort), "medium": yes(effort), "high": yes(effort), "max": yes(false)},
+            "thinking": {"supported": true, "types": {"adaptive": yes(true), "enabled": yes(false)}}})
+    };
+    let model = |id: &str, effort: bool| {
+        json!({"type": "model", "id": id, "display_name": id, "created_at": "2026-01-01T00:00:00Z", "deprecated_at": null, "lifecycle": "active", "line": null,
+            "max_input_tokens": 200000, "max_tokens": 64000, "retires_at": null, "capabilities": caps(effort)})
+    };
+    json!({"data": [model("stand-in-large", true), model("stand-in-small", false)], "has_more": false, "first_id": "stand-in-large", "last_id": "stand-in-small"}).to_string()
+}
+
+fn anthropic(body: &Value, model: &str) -> String {
+    let messages = body["messages"].as_array().cloned().unwrap_or_default();
+    let last = messages.last().cloned().unwrap_or(Value::Null);
+    let blocks = |m: &Value| -> Vec<Value> {
+        if let Some(s) = m["content"].as_str() { vec![json!({"type": "text", "text": s})] } else { m["content"].as_array().cloned().unwrap_or_default() }
+    };
+    let tool = blocks(&last).into_iter().find(|b| b["type"] == "tool_result").map(|b| {
+        b["content"].as_str().map(String::from).unwrap_or_else(|| b["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join(""))
+    });
+    let questions: Vec<String> = messages
+        .iter()
+        .filter(|m| m["role"] == "user")
+        .filter_map(|m| blocks(m).into_iter().find(|b| b["type"] == "text").and_then(|b| b["text"].as_str().map(String::from)))
+        .collect();
+    let question = questions.last().cloned().unwrap_or_default();
+    let start = json!({"type": "message_start", "message": {"id": "msg_stand_in", "type": "message", "role": "assistant", "model": model, "content": [], "stop_reason": null, "stop_sequence": null,
+        "usage": {"input_tokens": 50, "output_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}}});
+    let mut out = vec![(Some("message_start"), start)];
+    let stop = match reply(&question, tool.as_deref(), questions.len().saturating_sub(1)) {
+        Reply::Text(t) => {
+            out.push((Some("content_block_start"), json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})));
+            for piece in halves(&t) {
+                out.push((Some("content_block_delta"), json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": piece}})));
+            }
+            out.push((Some("content_block_stop"), json!({"type": "content_block_stop", "index": 0})));
+            json!({"stop_reason": "end_turn", "stop_sequence": null})
+        }
+        Reply::Transcript => {
+            out.push((
+                Some("content_block_start"),
+                json!({"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "toolu_1", "name": "transcript", "input": {}}}),
+            ));
+            for piece in ["{\"from\":", " 0}"] {
+                out.push((Some("content_block_delta"), json!({"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": piece}})));
+            }
+            out.push((Some("content_block_stop"), json!({"type": "content_block_stop", "index": 0})));
+            json!({"stop_reason": "tool_use", "stop_sequence": null})
+        }
+        Reply::Refuse => {
+            json!({"stop_reason": "refusal", "stop_sequence": null, "stop_details": {"type": "refusal", "category": "cyber", "explanation": "The stand-in declines."}})
+        }
+    };
+    out.push((Some("message_delta"), json!({"type": "message_delta", "delta": stop, "usage": {"output_tokens": 9}})));
+    out.push((Some("message_stop"), json!({"type": "message_stop"})));
+    sse(&out)
+}

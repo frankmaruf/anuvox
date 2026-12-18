@@ -10,9 +10,11 @@ workspace = true
 
 [dependencies]
 anuvox-core.workspace = true
+anthropic.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
 reqwest.workspace = true
+futures-util = "0.3"
 async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
