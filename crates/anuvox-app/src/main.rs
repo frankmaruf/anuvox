@@ -11,6 +11,8 @@ mod clipboard;
 mod copy;
 mod drop;
 mod keys;
+#[cfg(unix)]
+mod one;
 mod page;
 mod picture;
 mod recent;
@@ -79,6 +81,14 @@ fn main() -> Result<()> {
         Ok(c) => (c, vec![]),
         Err(e) => (Config::default(), vec![format!("the settings are not used: {e:#}")]),
     };
+    // A film opened from elsewhere goes to the window that is open (FR-PLAY-035). Checks and
+    // walk-throughs always have a window of their own.
+    #[cfg(unix)]
+    let listener = match (config.player.one_window && args.tour.is_none() && args.check.is_none()).then(|| one::start(&dirs, &args.items)) {
+        Some(one::Start::HandedOver) => return Ok(()),
+        Some(one::Start::Window(l)) => l,
+        None => None,
+    };
 
     let mut options = vec![("vo", "libmpv"), ("osd-bar", "no")];
     if let Some(d) = &args.audio_device {
@@ -96,6 +106,9 @@ fn main() -> Result<()> {
     #[cfg(target_os = "linux")]
     drop::prepare();
     slint::BackendSelector::new().backend_name("winit".into()).renderer_name("femtovg".into()).require_opengl().select().context("no window with OpenGL is possible here")?;
+    // The desktop finds the name, the icon and the file types by it: anuvox.desktop.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    slint::set_xdg_app_id("anuvox").ok();
     let app = App::new().context("the window cannot be opened")?;
     let (send, commands) = channel();
     let (can_draw, drawing) = channel();
@@ -177,12 +190,22 @@ fn main() -> Result<()> {
             }
         });
     }
+    #[cfg(unix)]
+    let listening = listener.map(|(l, path)| {
+        let weak = app.as_weak();
+        one::listen(l, send.clone(), move || drop(weak.upgrade_in_event_loop(|app| app.window().set_minimized(false))));
+        path
+    });
     if let Some(folder) = args.tour {
         tour::start(&app, folder, args.items, send.clone(), window::state);
     } else if !args.items.is_empty() {
         send.send(Command::Open { items: args.items, add: false })?;
     }
     let shown = app.run().context("the window failed");
+    #[cfg(unix)]
+    if let Some(path) = listening {
+        std::fs::remove_file(path).ok();
+    }
     #[cfg(target_os = "linux")]
     drop::end();
     page.write_waiting(); // a slider moved just before the end

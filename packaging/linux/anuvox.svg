@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- Anuvox: the voice wave, Anuvox's signature, in its one accent colour on the dark of a cinema. -->
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#26262e"/>
+      <stop offset="1" stop-color="#121216"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#ground)"/>
+  <rect x="8.5" y="8.5" width="239" height="239" rx="55.5" fill="none" stroke="#ffffff" stroke-opacity="0.08"/>
+  <g fill="#ffb224">
+    <rect x="36" y="104" width="24" height="48" rx="12"/>
+    <rect x="76" y="72" width="24" height="112" rx="12"/>
+    <rect x="116" y="48" width="24" height="160" rx="12"/>
+    <rect x="156" y="80" width="24" height="96" rx="12"/>
+    <rect x="196" y="106" width="24" height="44" rx="12"/>
+  </g>
+</svg>

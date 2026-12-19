@@ -284,6 +284,9 @@ pub struct PlayerConfig {
     pub remember_speed: bool,
     /// Go on with the next file of the same folder, for series.
     pub continue_folder: bool,
+    /// A film opened from elsewhere (the file manager, a link) while Anuvox runs plays in the
+    /// window that is open, instead of a new one (FR-PLAY-035).
+    pub one_window: bool,
     pub hardware_decoding: bool,
     /// Language to dub into whenever a finished dub exists and nothing else was chosen.
     /// Empty: the newest dub.
@@ -324,6 +327,7 @@ impl Default for PlayerConfig {
             remember: true,
             remember_speed: false,
             continue_folder: true,
+            one_window: true,
             hardware_decoding: true,
             dub_language: String::new(),
             screenshots: PathBuf::new(),
@@ -795,6 +799,24 @@ fn set(table: &mut dyn toml_edit::TableLike, place: &[&str], value: Option<toml_
     Ok(())
 }
 
+/// Where the open window of Anuvox listens for films opened elsewhere (FR-PLAY-035): named after
+/// its data folder, so that an Anuvox with other data is never mistaken for it.
+pub fn window_socket(dirs: &Dirs) -> Option<PathBuf> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|d| d.is_dir())?;
+    let name = blake3::hash(dirs.data.as_os_str().as_encoded_bytes()).to_hex();
+    Some(runtime.join(format!("anuvox-{}.sock", &name[..16])))
+}
+
+/// Whether a window of Anuvox with this data is open.
+pub fn window_open(dirs: &Dirs) -> bool {
+    #[cfg(unix)]
+    {
+        window_socket(dirs).is_some_and(|s| std::os::unix::net::UnixStream::connect(s).is_ok())
+    }
+    #[cfg(not(unix))]
+    false
+}
+
 /// "Local only" is on, and an engine off this computer was wanted. Only the settings end it.
 #[derive(Debug)]
 pub struct LocalOnly(pub String);
@@ -825,7 +847,16 @@ pub fn program(name: &Path) -> Result<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .map(|d| d.join(&file))
         .find(|p| p.is_file())
+        .or_else(|| beside_anuvox(&file))
         .with_context(|| format!("program not found on the PATH: {}", file.display()))
+}
+
+/// Programs that come with Anuvox are kept in `lib/anuvox` beside the folder of Anuvox's own
+/// programs, wherever it is installed (`/usr/bin` and `/usr/lib/anuvox`, say).
+fn beside_anuvox(file: &Path) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let found = exe.parent()?.parent()?.join("lib").join("anuvox").join(file);
+    found.is_file().then_some(found)
 }
 
 #[cfg(test)]

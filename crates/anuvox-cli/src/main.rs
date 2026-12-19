@@ -120,6 +120,24 @@ enum Cmd {
         #[command(subcommand)]
         command: Option<ModelsCmd>,
     },
+    /// Write everything of Anuvox into one file: settings, history, transcripts, translations,
+    /// dubs and their sound. Keys stay in the system's keyring and are not in it
+    Backup {
+        file: PathBuf,
+        /// Leave out the sound of the dubs; it is made again when a dub is played
+        #[arg(long)]
+        without_dub_sound: bool,
+        /// Take the downloaded models along too
+        #[arg(long)]
+        with_models: bool,
+    },
+    /// Put a backup in place, with Anuvox closed
+    Restore {
+        file: PathBuf,
+        /// Settings and data that are here already are moved aside first, not lost
+        #[arg(long)]
+        replace: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -229,6 +247,19 @@ async fn run(command: Cmd) -> Result<()> {
         }
         Cmd::Profile { command } => profiles(&dirs, config, command).await,
         Cmd::Models { command } => models(&dirs, &config, command.unwrap_or(ModelsCmd::List)).await,
+        Cmd::Backup { file, without_dub_sound, with_models } => {
+            let size = anuvox_core::backup::backup(&dirs, &file, anuvox_core::backup::Parts { dub_sound: !without_dub_sound, models: with_models })?;
+            println!("Everything is in {} ({}). Keys are not: they stay in the system's keyring", file.display(), models::gigabytes(size));
+            Ok(())
+        }
+        Cmd::Restore { file, replace } => {
+            let r = anuvox_core::backup::restore(&dirs, &file, replace)?;
+            if let Some(before) = r.before {
+                println!("What was here before is in {}", before.display());
+            }
+            println!("Restored what {} backed up. Keys of services have to be entered again", r.made_by);
+            Ok(())
+        }
     }
 }
 

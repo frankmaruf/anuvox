@@ -1,6 +1,7 @@
 //! Anuvox core: the dubbing pipeline, its data types, engine traits, cache and configuration.
 //! No user interface code and no concrete engines live here.
 
+pub mod backup;
 pub mod cache;
 pub mod chat;
 pub mod config;

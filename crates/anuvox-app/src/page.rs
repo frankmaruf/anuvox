@@ -807,6 +807,7 @@ impl Page {
             }
             voice if voice.starts_with("voice:") => self.try_voice(voice),
             "file" => self.open_file(),
+            "backup" => self.back_up(),
             "audio_languages" | "subtitle_languages" => self.open_list(id),
             _ => {}
         }
@@ -848,6 +849,30 @@ impl Page {
         });
         if let Err(e) = opened {
             tracing::error!("no folder dialog: {e}");
+        }
+    }
+
+    /// Everything into one file, chosen in a dialog, written beside the window.
+    fn back_up(self: &Rc<Self>) {
+        let Some(app) = self.app.upgrade() else { return };
+        let dialog = rfd::AsyncFileDialog::new().set_parent(&app.window().window_handle()).set_title("Back up Anuvox").set_file_name("anuvox-backup.tar");
+        let me = self.clone();
+        let opened = slint::spawn_local(async move {
+            let Some(f) = dialog.save_file().await else { return };
+            let (dirs, app, to) = (me.dirs.clone(), me.app.clone(), f.path().to_path_buf());
+            me.say("Backing up…");
+            std::thread::spawn(move || {
+                // A file chosen in the dialog may be overwritten: the dialog asked.
+                std::fs::remove_file(&to).ok();
+                let done = anuvox_core::backup::backup(&dirs, &to, anuvox_core::backup::Parts { dub_sound: true, models: false });
+                later_on_page(&app, move |page| match done {
+                    Ok(size) => page.say(&format!("Everything is in {} ({}). Keys are not", to.display(), models::gigabytes(size))),
+                    Err(e) => page.say(&format!("{e:#}")),
+                });
+            });
+        });
+        if let Err(e) = opened {
+            tracing::error!("no file dialog: {e}");
         }
     }
 

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>anuvox</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary</project_license>
+  <name>Anuvox</name>
+  <summary>Watch films in your own language</summary>
+  <description>
+    <p>
+      A video player that plays everything mpv plays, and can dub a film into English, Hindi or
+      Bengali while you watch: it hears what is said, translates it, and speaks it in a voice for
+      each speaker, in time with the film.
+    </p>
+    <p>
+      Translating can be done by Claude Code, by a service with a key, or by a model on this
+      computer, with no account and no internet.
+    </p>
+  </description>
+  <launchable type="desktop-id">anuvox.desktop</launchable>
+  <icon type="stock">anuvox</icon>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Video</category>
+    <category>Player</category>
+  </categories>
+  <provides>
+    <binary>anuvox</binary>
+    <binary>anuvox-app</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-19"/>
+  </releases>
+</component>

@@ -185,6 +185,13 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
 
     add(section, "resume", "Continue where you stopped", "Films go on at the place you left them".into(), Kind::Switch(p.resume));
     add(section, "continue_folder", "Go on with the next episode", "When a film ends, the next file of its folder starts by itself".into(), Kind::Switch(p.continue_folder));
+    add(
+        section,
+        "one_window",
+        "Films opened elsewhere play here",
+        "From the file manager or a link, while Anuvox is open. Otherwise each opens a window of its own".into(),
+        Kind::Switch(p.one_window),
+    );
     add(section, "remember_speed", "Every film keeps its own speed", "Otherwise the speed stays as it is when the next film starts".into(), Kind::Switch(p.remember_speed));
     let wheel = WHEEL.iter().position(|w| w.0 == p.wheel).unwrap_or(0);
     add(section, "wheel", "Mouse wheel over the film", "Volume, or five seconds back and forward".into(), Kind::Pick(WHEEL.map(|w| w.2.to_string()).into(), wheel));
@@ -424,6 +431,9 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
     let ytdlp = "Fetches yt-dlp from its makers (their releases on GitHub, as the settings file names them), checked against the checksums they publish, and lets it update itself once a day. Sites change every few weeks, and an old yt-dlp stops working with them";
     add(section, "keep_current", "Keep yt-dlp current", ytdlp.into(), Kind::Switch(c.online.keep_current));
     add(section, "file", "Settings file", about.file.display().to_string(), Kind::Button("Open".into()));
+    let backup = "Settings, history, transcripts, translations, dubs and their sound, in one file. On another computer, with Anuvox closed: anuvox restore FILE. \
+        Keys stay in the system's keyring and are not in it; models can be downloaded again";
+    add(section, "backup", "Back up everything", backup.into(), Kind::Button("Back up".into()));
     add(section, "about", "Anuvox", about.versions.clone(), Kind::Fact);
     list
 }
@@ -492,6 +502,7 @@ pub fn edit(c: &Config, id: &str, input: Input) -> Vec<Edit> {
         ("remember", Input::On(on)) => switch(on, usual.0.remember),
         ("remember_speed", Input::On(on)) => switch(on, usual.0.remember_speed),
         ("continue_folder", Input::On(on)) => switch(on, usual.0.continue_folder),
+        ("one_window", Input::On(on)) => switch(on, usual.0.one_window),
         ("hardware_decoding", Input::On(on)) => switch(on, usual.0.hardware_decoding),
         ("local_only", Input::On(on)) => put("privacy", on.into(), !on),
         ("translate_with", Input::Pick(n)) => {
