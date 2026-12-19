@@ -124,6 +124,12 @@ impl OpenAi {
             let status = r.status().as_u16();
             let retry_after = r.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok());
             let text = r.text().await.unwrap_or_default();
+            // Too long for the model's context (llama.cpp: exceed_context_size_error; OpenAI:
+            // context_length_exceeded): asked again as it is, it would fail the same way.
+            let said = text.to_ascii_lowercase();
+            if status == 400 && (said.contains("exceed_context_size") || said.contains("context_length_exceeded") || said.contains("context size")) {
+                return Err(crate::translation::CutOff(format!("the lines are too long for {name}'s context: {}", failure(&name, status, &text))).into());
+            }
             match status {
                 400 if self.json != JsonMode::Words => {
                     self.json = if self.json == JsonMode::Schema { JsonMode::Object } else { JsonMode::Words };

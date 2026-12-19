@@ -55,7 +55,7 @@ Architecture: $ARCH
 Maintainer: Anuvox's owner <nobody@localhost>
 Installed-Size: $SIZE
 Depends: $SHLIBS, ffmpeg
-Recommends: whisper.cpp-tools, libggml1-backend-vulkan, llama.cpp-tools, yt-dlp, espeak-ng
+Recommends: mpv, whisper.cpp-tools, libggml1-backend-vulkan, llama.cpp-tools, yt-dlp, espeak-ng
 Section: video
 Priority: optional
 Description: video player that can dub films into your language

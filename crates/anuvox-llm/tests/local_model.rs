@@ -99,6 +99,10 @@ async fn a_cut_off_answer_is_asked_again_in_halves_and_only_so_many_lines_go_alo
     // Fewer than two halves' worth is not split: only more room helps.
     let e = t.translate(&items(200..209)).await.unwrap_err();
     assert!(e.is::<Hopeless>() && e.to_string().contains("[local_model]"), "{e:#}");
+    // A server that refuses a request longer than its context, instead of cutting the answer.
+    let tiny = crate::spec(dir.path(), "tiny-context.gguf");
+    let mut t = local(&tiny, &now());
+    assert_eq!(t.translate(&items(1..21)).await.unwrap().len(), 20, "asked again in halves");
 }
 
 #[tokio::test(flavor = "multi_thread")]

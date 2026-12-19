@@ -423,6 +423,10 @@ impl Translator for Claude {
         self.inner.id()
     }
     async fn translate(&mut self, items: &[TranslateItem]) -> Result<Vec<(u32, String)>> {
+        // "Local only" switched on counts from this batch, not from when the dub begins anew.
+        if let Ok(config) = Config::load(&self.dirs) {
+            config.may_use(None).map_err(|e| Hopeless(format!("{e:#}")))?;
+        }
         self.follow_settings()?;
         let answer = self.inner.translate(items).await;
         if answer.as_ref().is_err_and(|e| !e.is::<UsedUp>())

@@ -131,6 +131,11 @@ enum Cmd {
         #[arg(long)]
         with_models: bool,
     },
+    /// Say what dubbing into a language needs and does not find
+    Needs {
+        #[arg(long, default_value = "bn")]
+        to: String,
+    },
     /// Put a backup in place, with Anuvox closed
     Restore {
         file: PathBuf,
@@ -250,6 +255,15 @@ async fn run(command: Cmd) -> Result<()> {
         Cmd::Backup { file, without_dub_sound, with_models } => {
             let size = anuvox_core::backup::backup(&dirs, &file, anuvox_core::backup::Parts { dub_sound: !without_dub_sound, models: with_models })?;
             println!("Everything is in {} ({}). Keys are not: they stay in the system's keyring", file.display(), models::gigabytes(size));
+            Ok(())
+        }
+        Cmd::Needs { to } => {
+            let missing = anuvox_studio::missing(&dirs, &config, &to);
+            if missing.is_empty() {
+                println!("Everything that dubbing into {to} needs is there");
+            } else {
+                missing.iter().for_each(|m| println!("{m}"));
+            }
             Ok(())
         }
         Cmd::Restore { file, replace } => {

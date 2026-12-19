@@ -260,7 +260,7 @@ fn local_only_asks_only_what_is_on_this_computer() {
         }
         other => panic!("{other:?}"),
     }
-    assert!(!p.root.join("one/started").exists() && !p.root.join("one/log").exists(), "Claude Code was never started");
+    assert!(!p.root.join("one/args").exists() && !p.root.join("one/heard").exists(), "Claude Code was never started");
     p.choose("Plain", "m", "");
     question(&a, "Hi");
     assert!(matches!(end(&a, Decision::Deny).0, News::Failed { why, .. } if why.contains("Plain is not on this computer")));
@@ -272,4 +272,22 @@ fn local_only_asks_only_what_is_on_this_computer() {
     question(&a, "Hi");
     let n = end(&a, Decision::Deny).0;
     assert!(matches!(&n, News::Answered { said, .. } if said.text.contains("model on this computer")), "{n:?}");
+}
+
+#[test]
+fn local_only_switched_on_in_the_middle_stops_claude_code_at_once() {
+    let p = Place::new();
+    let a = p.assistant();
+    question(&a, "Hi");
+    assert!(matches!(end(&a, Decision::Deny).0, News::Answered { .. }));
+    let asked = || std::fs::read_to_string(p.root.join("one/heard")).map_or(0, |t| t.lines().count());
+    let before = asked();
+    assert!(before > 0, "the stand-in notes each question");
+    anuvox_core::config::Config::change(&p.dirs, &[(&["privacy", "local_only"], Some(true.into()))]).unwrap();
+    question(&a, "And now?");
+    match end(&a, Decision::Deny).0 {
+        News::Failed { why, .. } => assert!(why.contains("local only"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(asked(), before, "the Claude Code that was already there was not asked");
 }

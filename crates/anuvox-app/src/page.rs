@@ -863,9 +863,12 @@ impl Page {
             let (dirs, app, to) = (me.dirs.clone(), me.app.clone(), f.path().to_path_buf());
             me.say("Backing up…");
             std::thread::spawn(move || {
-                // A file chosen in the dialog may be overwritten: the dialog asked.
-                std::fs::remove_file(&to).ok();
-                let done = anuvox_core::backup::backup(&dirs, &to, anuvox_core::backup::Parts { dub_sound: true, models: false });
+                // A file chosen in the dialog may be overwritten, as the dialog asked; the old one
+                // is replaced only once the new one is whole.
+                let fresh = to.with_extension("new.tar");
+                std::fs::remove_file(&fresh).ok();
+                let done = anuvox_core::backup::backup(&dirs, &fresh, anuvox_core::backup::Parts { dub_sound: true, models: false })
+                    .and_then(|size| std::fs::rename(&fresh, &to).map(|()| size).map_err(Into::into));
                 later_on_page(&app, move |page| match done {
                     Ok(size) => page.say(&format!("Everything is in {} ({}). Keys are not", to.display(), models::gigabytes(size))),
                     Err(e) => page.say(&format!("{e:#}")),

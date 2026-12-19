@@ -31,6 +31,14 @@ except Exception: rows = []
 sys.exit(0 if any(sys.argv[2] in (r[0] or "") for r in rows) else 1)
 PY
 }
+# The programs that come with it are found beside it, and the voice finds its own libraries.
+"$W/root/usr/bin/anuvox" needs --to bn > "$W/needs" 2>&1 || true
+grep -q "omnivoice.program\|anuvox-speakers" "$W/needs" && fail "a program that comes with Anuvox is not found: $(cat "$W/needs")"
+if [ -x "$W/root/usr/lib/anuvox/omnivoice-tts" ]; then
+  "$W/root/usr/lib/anuvox/omnivoice-tts" --help > "$W/voice" 2>&1 || true
+  grep -q "error while loading shared libraries\|not found" "$W/voice" && fail "the voice does not start: $(head -3 "$W/voice")"
+  echo "The voice that comes with Anuvox starts: $(head -1 "$W/voice")"
+fi
 echo "== kde-open $TYPE"
 kde-open "$FILM" >/dev/null 2>&1 &
 for _ in $(seq 100); do APP=$(app | head -1); [ -n "$APP" ] && played "$(basename "$FILM")" && break; sleep 0.2; done

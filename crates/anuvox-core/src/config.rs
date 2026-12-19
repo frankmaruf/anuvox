@@ -435,11 +435,14 @@ impl Provider {
 
 /// An address on this computer itself, as `http://localhost:11434/v1` is.
 pub fn loopback(url: &str) -> bool {
-    let Some(rest) = url.strip_prefix("http://").or_else(|| url.strip_prefix("https://")) else { return false };
-    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
-    let host = host.rsplit_once(':').filter(|(h, port)| !h.is_empty() && port.chars().all(|c| c.is_ascii_digit())).map_or(host, |(h, _)| h);
-    matches!(host, "localhost" | "[::1]") || (host.starts_with("127.") && host.split('.').count() == 4 && host.split('.').all(|n| n.parse::<u8>().is_ok()))
+    // Read by the same parser that the connection uses, so that no address can look like one
+    // place here and lead to another there.
+    let Ok(parsed) = reqwest::Url::parse(url) else { return false };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else { return false };
+    host.eq_ignore_ascii_case("localhost") || host.trim_start_matches('[').trim_end_matches(']').parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 /// The model on this computer: llama.cpp's server, started by Anuvox when something is to be
@@ -857,7 +860,7 @@ impl std::error::Error for LocalOnly {}
 pub fn model(dirs: &Dirs, file: &Path) -> Result<PathBuf> {
     let path = if file.is_absolute() { file.to_path_buf() } else { dirs.data.join("models").join(file) };
     if !path.is_file() {
-        bail!("model file is missing: {}", path.display());
+        bail!("model file is missing: {} (Settings, Models downloads it, or `anuvox models`)", path.display());
     }
     Ok(path)
 }
@@ -1061,6 +1064,8 @@ mod tests {
             "http://10.0.0.1",
             "localhost:80",
             "http://127.0.0.1@evil.com",
+            "http://far\\@localhost/v1",
+            "file://localhost/etc",
         ] {
             assert!(!loopback(no), "{no}");
         }

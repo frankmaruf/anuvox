@@ -254,6 +254,13 @@ async fn work(dirs: &Dirs, secrets: &dyn Secrets, mut asks: UnboundedReceiver<As
         let mut conversation = library.conversation(&key).unwrap_or_default();
         conversation.said.push(Said { role: Role::User, text: text.clone(), by: None, at: now() });
         let want = wanted(&config, trusted);
+        // "Local only" counts for every question, also with a backend made before it was on.
+        let service = if want.backend.is_empty() { None } else { config.service(&want.backend) };
+        if let Err(e) = config.may_use(service.as_ref()) {
+            current = None;
+            tell.send(failed(format!("{e:#}"), &want.backend)).ok();
+            continue;
+        }
         // A Claude Code process works in a folder of the film's own, holding its transcript.
         let work_dir = dirs.cache.join("assistant").join(&blake3::hash(key.as_bytes()).to_hex()[..16]);
         if current.as_ref().is_none_or(|(m, k, _)| *m != want || (want.backend.is_empty() && *k != key)) {
