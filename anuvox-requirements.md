@@ -382,7 +382,7 @@ Linux is built first. Windows and macOS follow from the same code (M7). To keep 
 
 ### 9.1 What the assistant is for
 
-**Built in M5 (2026-12-19); the Claude Code backend tried with the real program, a provider with a key not yet:** see M5-progress.md. Claude Code supported from 2.1.346 to 2.1.353.
+**Built in M5 (2026-12-19); the Claude Code backend tried with the real program, a provider with a key not yet:** see M5-progress.md. Claude Code supported from 2.1.348 to 2.1.353.
 
 A chat panel inside Anuvox, hidden by default like the transcript. It knows what is being watched: the transcript so far, the current position, and the media title. Example uses are in section 4.
 

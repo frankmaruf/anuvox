@@ -89,12 +89,14 @@ impl Place {
                 std::fs::write(self.dir(folder).join(file), format!("The code word is {word}.\n"))?;
             }
         }
+        // Claude Code takes the wrapper's place (exec), so that signals reach it as they would.
         let wrapper = format!(
             "#!/bin/bash\n# Records one run of Claude Code: its arguments, input, output and errors.\n\
              d='{out}/rec/'$(date +%s%N); mkdir -p \"$d\"; echo $$ > \"$d/pid\"\n\
              if [[ -f '{out}/argv' ]]; then mapfile -d '' -t a < '{out}/argv'; a+=(\"${{@: -2}}\"); else a=(\"$@\"); fi\n\
              printf '%s\\n' \"${{a[@]}}\" > \"$d/args\"\n\
-             tee \"$d/in\" | '{real}' \"${{a[@]}}\" 2> \"$d/err\" | tee \"$d/out\"\n",
+             exec < <(tee \"$d/in\") > >(tee \"$d/out\") 2> \"$d/err\"\n\
+             exec '{real}' \"${{a[@]}}\"\n",
             out = self.out.display(),
             real = self.real.display()
         );

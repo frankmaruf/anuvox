@@ -11,8 +11,9 @@
 //! - Anything else a tool wants comes to Anuvox as a question (`can_use_tool`, the relay S-3
 //!   proved), and is refused when nobody answers.
 //!
-//! Supported Claude Code versions: 2.1.346 (S-3) to 2.1.353 (flags checked 2026-12-18; every level,
-//! a stop and going on tried with the real program on 2026-12-19: `examples/claude_real_check.rs`).
+//! Supported Claude Code versions: 2.1.348 to 2.1.353 (flags checked 2026-12-18, and
+//! `--setting-sources=` on every installed version; every level, a stop and going on tried with
+//! the real program on 2026-12-19: `examples/claude_real_check.rs`).
 //! Unknown events and fields are ignored: the stream's format may grow.
 
 use crate::{
@@ -36,9 +37,6 @@ use tokio::{
 
 /// A wish nobody answers in this time is refused.
 const WAIT_FOR_DECISION: Duration = Duration::from_secs(300);
-/// How long an idle Claude Code is given to end by itself once its input is closed (about half
-/// a second was seen).
-const CLOSE_WAIT: Duration = Duration::from_secs(2);
 
 /// What Claude Code may do on its own (FR-SEC-002).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,115 +70,15 @@ struct Running {
     /// Closed to let Claude Code end by itself.
     stdin: Option<ChildStdin>,
     out: Lines<BufReader<ChildStdout>>,
+    /// It is answering.
+    busy: bool,
 }
 
 impl Drop for Running {
-    /// Ends Claude Code at once with everything it started, such as a command that still runs.
+    /// Ends Claude Code with everything it started, such as a command that still runs.
     fn drop(&mut self) {
-        #[cfg(unix)]
-        if let Some(pid) = self.child.id().and_then(|p| i32::try_from(p).ok()) {
-            end_all(pid);
-        }
+        crate::process::end(&mut self.child, &mut self.stdin, self.busy);
     }
-}
-
-impl Running {
-    /// Ends an idle Claude Code by closing its input, which lets it tidy up after itself: ended
-    /// by a signal, it leaves its entry in the profile's list of running sessions (seen on
-    /// 2.1.353). What it started and leaves behind is ended after it; if it does not end in
-    /// time, it is ended at once.
-    fn close(mut self) {
-        let pid = self.child.id().and_then(|p| i32::try_from(p).ok()).unwrap_or(0);
-        let below = if pid > 0 { descendants(pid) } else { vec![] };
-        self.stdin = None;
-        let since = std::time::Instant::now();
-        while since.elapsed() < CLOSE_WAIT {
-            if !matches!(self.child.try_wait(), Ok(None)) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        #[cfg(unix)]
-        for d in below.iter().filter(|d| d.alive()) {
-            // SAFETY: a process found below Claude Code, the same one still (by its start), or
-            // the group it leads.
-            unsafe { libc::kill(if d.group == d.pid { -d.pid } else { d.pid }, libc::SIGKILL) };
-        }
-    }
-}
-
-impl Drop for ClaudeAssistant {
-    fn drop(&mut self) {
-        if let Some(r) = self.running.take() {
-            r.close();
-        }
-    }
-}
-
-/// Ends the process group `pid` leads and every process descending from it. Claude Code runs
-/// each command in a session of its own (seen on 2.1.353), outside its group, so its
-/// descendants are found while it is held still. A group is ended whole only when its leader
-/// descends from `pid` too; any other descendant is ended alone.
-#[cfg(unix)]
-fn end_all(pid: i32) {
-    // SAFETY: signals to the group this child leads, which holds Claude Code and nothing else.
-    unsafe { libc::kill(-pid, libc::SIGSTOP) };
-    let below = descendants(pid);
-    let ids: std::collections::HashSet<i32> = below.iter().map(|d| d.pid).collect();
-    for &Below { pid: p, group, .. } in &below {
-        if group == pid || p <= 1 {
-            continue;
-        }
-        let target = if ids.contains(&group) && group > 1 { -group } else { p };
-        // SAFETY: a process found below Claude Code, or a group one of those leads.
-        unsafe { libc::kill(target, libc::SIGKILL) };
-    }
-    // SAFETY: as above.
-    unsafe { libc::kill(-pid, libc::SIGKILL) };
-}
-
-/// A process found below Claude Code.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Below {
-    pid: i32,
-    parent: i32,
-    group: i32,
-    /// When it started, so that another process given the same number later is told apart.
-    start: u64,
-}
-
-impl Below {
-    /// From `/proc/PID/stat`; after the name, which may hold anything, come the state, the
-    /// parent, the group and, nineteen fields later, the start.
-    fn read(pid: i32) -> Option<Below> {
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-        let f: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
-        Some(Below { pid, parent: f.get(1)?.parse().ok()?, group: f.get(2)?.parse().ok()?, start: f.get(19)?.parse().ok()? })
-    }
-
-    fn alive(&self) -> bool {
-        Below::read(self.pid).is_some_and(|now| now.start == self.start)
-    }
-}
-
-/// Every process descending from `root`.
-#[cfg(target_os = "linux")]
-fn descendants(root: i32) -> Vec<Below> {
-    let all: Vec<Below> =
-        std::fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str().and_then(|s| s.parse::<i32>().ok())).filter_map(Below::read).collect();
-    let (mut found, mut todo) = (vec![], vec![root]);
-    while let Some(p) = todo.pop() {
-        for d in all.iter().filter(|d| d.parent == p) {
-            found.push(*d);
-            todo.push(d.pid);
-        }
-    }
-    found
-}
-
-#[cfg(not(target_os = "linux"))]
-fn descendants(_: i32) -> Vec<Below> {
-    vec![]
 }
 
 /// A new session id: a version 4 UUID from the time, the process and a count.
@@ -301,7 +199,7 @@ impl ClaudeAssistant {
             .spawn()
             .with_context(|| format!("cannot start Claude Code at {}", self.claude.binary.display()))?;
         let (stdin, stdout) = (child.stdin.take().context("stdin")?, child.stdout.take().context("stdout")?);
-        Ok(Running { child, stdin: Some(stdin), out: BufReader::new(stdout).lines() })
+        Ok(Running { child, stdin: Some(stdin), out: BufReader::new(stdout).lines(), busy: false })
     }
 
     async fn send(r: &mut Running, line: Value) -> Result<()> {
@@ -344,6 +242,7 @@ impl Backend for ClaudeAssistant {
             Some(r) => r,
             None => self.start(&session, resume)?,
         };
+        r.busy = true;
         Self::send(&mut r, json!({"type": "user", "message": {"role": "user", "content": message}, "parent_tool_use_id": null})).await?;
         let mut text = String::new();
         loop {
@@ -398,6 +297,7 @@ impl Backend for ClaudeAssistant {
                     bail!("Claude Code asked something Anuvox does not handle ({what})");
                 }
                 Some("result") => {
+                    r.busy = false;
                     self.running = Some(r);
                     if let Some(id) = e["session_id"].as_str().filter(|id| !id.is_empty()) {
                         self.session = Some(id.into());
@@ -410,9 +310,7 @@ impl Backend for ClaudeAssistant {
                             .or(errors)
                             .filter(|w| !w.is_empty())
                             .unwrap_or_else(|| e["subtype"].as_str().unwrap_or("no reason given").into());
-                        if let Some(r) = self.running.take() {
-                            r.close();
-                        }
+                        self.running = None;
                         bail!("Claude Code: {why}");
                     }
                     self.known = conversation.said.len() + 1;

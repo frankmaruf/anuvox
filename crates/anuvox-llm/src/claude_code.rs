@@ -93,11 +93,21 @@ pub struct ClaudeTranslator {
 
 struct Session {
     child: Child,
-    stdin: ChildStdin,
+    /// Closed to let Claude Code end by itself.
+    stdin: Option<ChildStdin>,
     out: Lines<BufReader<ChildStdout>>,
     lines: usize,
+    /// It is answering.
+    busy: bool,
     /// The working directory: empty, so the process has nothing to look at.
     _dir: tempfile::TempDir,
+}
+
+impl Drop for Session {
+    /// Ends Claude Code so that it tidies up after itself (crate::process).
+    fn drop(&mut self) {
+        crate::process::end(&mut self.child, &mut self.stdin, self.busy);
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -172,9 +182,10 @@ impl ClaudeTranslator {
 
     fn start(&self) -> Result<Session> {
         let dir = tempfile::tempdir()?;
-        let mut child = self
-            .claude
-            .command()
+        let mut command = self.claude.command();
+        #[cfg(unix)]
+        command.process_group(0);
+        let mut child = command
             .current_dir(dir.path())
             .args(["--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json"])
             .args(["--model", &self.claude.model, "--effort", &self.claude.effort])
@@ -186,7 +197,7 @@ impl ClaudeTranslator {
             .spawn()
             .with_context(|| format!("cannot start Claude Code at {}", self.claude.binary.display()))?;
         let (stdin, stdout) = (child.stdin.take().context("stdin")?, child.stdout.take().context("stdout")?);
-        Ok(Session { child, stdin, out: BufReader::new(stdout).lines(), lines: 0, _dir: dir })
+        Ok(Session { child, stdin: Some(stdin), out: BufReader::new(stdout).lines(), lines: 0, busy: false, _dir: dir })
     }
 
     async fn ask(&mut self, message: &str, lines: usize) -> Result<Answer> {
@@ -199,8 +210,10 @@ impl ClaudeTranslator {
             None => self.start()?,
         };
         let event = json!({"type": "user", "message": {"role": "user", "content": message}});
-        s.stdin.write_all(format!("{event}\n").as_bytes()).await.context("Claude Code closed its input")?;
-        s.stdin.flush().await?;
+        s.busy = true;
+        let stdin = s.stdin.as_mut().context("Claude Code's input is closed")?;
+        stdin.write_all(format!("{event}\n").as_bytes()).await.context("Claude Code closed its input")?;
+        stdin.flush().await?;
         loop {
             let Some(line) = s.out.next_line().await? else {
                 bail!("Claude Code stopped unexpectedly ({})", s.child.wait().await?);
@@ -214,6 +227,7 @@ impl ClaudeTranslator {
                     self.usage = windows.into_iter().flatten().filter_map(|(_, w)| w["utilization"].as_f64()).fold(self.usage, f64::max);
                 }
                 Some("result") => {
+                    s.busy = false;
                     let answer = read_result(&event, self.refused)?;
                     s.lines += lines;
                     self.session = Some(s);
@@ -309,7 +323,7 @@ mod tests {
         let result = r#"{"type":"result","is_error":false,"structured_output":{"lines":[{"id":1,"text":" ok "}],"names":[{"source":"愛子","target":"আইকো"}]}}"#;
         let limit = r#"{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.17},"seven_day":{"utilization":0.08}}}}"#;
         let script = format!(
-            "#!/bin/sh\necho \"$@\" >> '{0}/args'\necho \"$CLAUDE_CONFIG_DIR|$CLAUDECODE\" >> '{0}/env'\nwhile read -r line; do\n case \"$line\" in *die*) exit 3;; esac\n echo 'not json'\n echo '{{\"type\":\"something_new\"}}'\n echo '{limit}'\n echo '{result}'\ndone\n",
+            "#!/bin/sh\ntouch '{0}/running.'$$\ntrap \"sleep 0.3; rm -f '{0}/running.'$$\" EXIT\ntrap 'exit 143' TERM\necho \"$@\" >> '{0}/args'\necho \"$CLAUDE_CONFIG_DIR|$CLAUDECODE\" >> '{0}/env'\nwhile read -r line; do\n case \"$line\" in *die*) exit 3;; esac\n echo 'not json'\n echo '{{\"type\":\"something_new\"}}'\n echo '{limit}'\n echo '{result}'\ndone\n",
             dir.display()
         );
         std::fs::write(&binary, script).unwrap();
@@ -336,5 +350,14 @@ mod tests {
         let args = read("args");
         assert_eq!(args.lines().count(), 2, "a dead process is replaced");
         assert!(args.lines().last().unwrap().contains("愛子 = আইকো"));
+
+        // Ended when told other names and at the end, it is let tidy up after itself.
+        let listed = || std::fs::read_dir(dir.path()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("running.")).count();
+        assert_eq!(listed(), 1);
+        t.learn(BTreeMap::from([("Aiko".to_string(), "আইকো".to_string())]));
+        assert_eq!(listed(), 0, "ended by a signal");
+        t.translate(&[item(1, "x")]).await.unwrap();
+        drop(t);
+        assert_eq!(listed(), 0, "ended by a signal");
     }
 }
