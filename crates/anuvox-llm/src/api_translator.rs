@@ -100,6 +100,15 @@ impl ApiTranslator {
         self
     }
 
+    /// What it sends stays on this computer.
+    pub fn on_this_computer(&self) -> bool {
+        match &self.via {
+            Via::Local { .. } => true,
+            Via::OpenAi(o) => o.on_this_computer(),
+            Via::Anthropic(a) => a.on_this_computer(),
+        }
+    }
+
     /// The model on this computer, as the settings describe it. Its server starts at the first
     /// batch, and ends when this translator and every other user of it are gone.
     pub fn local(spec: LocalSpec, settings: &LocalModelConfig, target: Lang) -> ApiTranslator {
@@ -124,6 +133,12 @@ impl ApiTranslator {
     async fn once(&mut self, items: &[TranslateItem]) -> Result<Vec<(u32, String)>> {
         let paid = !matches!(self.via, Via::Local { .. });
         let spent = self.meter.now().dollars;
+        if paid && self.cap > 0.0 && self.price.is_none() {
+            return Err(Hopeless(
+                "a limit for spending is set, but no price for this model, so nothing can be counted against it: enter the price in Settings, Dubbing, or remove the limit".into(),
+            )
+            .into());
+        }
         if paid && self.cap > 0.0 && spent >= self.cap {
             return Err(
                 UsedUp(format!("${spent:.2} spent on translating in this run of Anuvox, which reaches its limit of ${:.2}: raise it in Settings, Dubbing", self.cap)).into()

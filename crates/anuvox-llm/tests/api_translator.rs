@@ -145,4 +145,10 @@ async fn what_translating_costs_is_counted_and_a_limit_pauses_it() {
     let mut a = translator(&s, ProviderKind::Anthropic, "stand-in-large", "").with_costs(0.0, 0.0, 0.0, other.clone());
     a.translate(&items(1..3)).await.unwrap();
     assert_eq!((other.now().tokens, other.now().dollars, other.now().unpriced), (Tokens { input: 50, output: 9 }, 0.0, true));
+    // A limit with no price could never be reached: nothing is asked until one is given.
+    let none = std::sync::Arc::new(Meter::default());
+    let before = asked(&s).len();
+    let e = translator(&s, ProviderKind::Openai, "stand-in-large", "").with_costs(0.0, 0.0, 1.0, none).translate(&items(1..3)).await.unwrap_err();
+    assert!(e.is::<Hopeless>() && e.to_string().contains("no price"), "{e:#}");
+    assert_eq!(asked(&s).len(), before);
 }

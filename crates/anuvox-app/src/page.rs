@@ -216,6 +216,10 @@ impl Page {
             let login = self.accounts.borrow().get(&name).cloned().unwrap_or_else(|| "One moment".into());
             let who = if name.is_empty() { "Claude Code as it is installed".to_string() } else { format!("The Claude profile \"{name}\"") };
             g.set_account(format!("{who}: {login}. Only the words are sent, to be translated").into());
+        } else if c.translation.provider == THIS_COMPUTER {
+            let t = &c.translation;
+            let model = if t.provider_model.trim().is_empty() { "no model chosen yet (Settings, Models)".to_string() } else { settings::model_title(&t.provider_model) };
+            g.set_account(format!("A model on this computer: {model}. No account, and nothing leaves this computer").into());
         } else {
             let t = &c.translation;
             let model = if t.provider_model.trim().is_empty() { "no model chosen yet".to_string() } else { format!("the model {}", t.provider_model) };

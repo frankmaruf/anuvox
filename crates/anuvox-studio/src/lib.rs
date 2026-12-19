@@ -167,9 +167,11 @@ fn chosen(dirs: &Dirs, target: &str) -> Option<String> {
     let c = Config::load(dirs).ok()?; // a file with a mistake changes nothing
     let t = &c.translation;
     Some(format!(
-        "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+        "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
         c.asr,
         t.spend_cap,
+        t.price_in,
+        t.price_out,
         t.provider,
         t.provider_model,
         t.model,
@@ -340,7 +342,7 @@ async fn from_the_internet(dirs: &Dirs, config: &Config, cache: &Cache, address:
 /// the other.
 enum Translation {
     Claude(Box<Claude>),
-    Api(Box<ApiTranslator>),
+    Api(Box<ApiTranslator>, Dirs),
 }
 
 impl Translation {
@@ -348,14 +350,28 @@ impl Translation {
         Ok(if config.translation.provider.is_empty() {
             Translation::Claude(Box::new(Claude::new(dirs, config, target)?))
         } else {
-            Translation::Api(Box::new(engines::api_translator(dirs, config, secrets, target)?))
+            Translation::Api(Box::new(engines::api_translator(dirs, config, secrets, target)?), dirs.clone())
         })
+    }
+
+    fn on_this_computer(&self) -> bool {
+        match self {
+            Translation::Claude(_) => false,
+            Translation::Api(a, _) => a.on_this_computer(),
+        }
+    }
+
+    fn dirs(&self) -> &Dirs {
+        match self {
+            Translation::Claude(c) => &c.dirs,
+            Translation::Api(_, dirs) => dirs,
+        }
     }
 
     fn inner(&mut self) -> &mut dyn Translator {
         match self {
             Translation::Claude(c) => c.as_mut(),
-            Translation::Api(a) => a.as_mut(),
+            Translation::Api(a, _) => a.as_mut(),
         }
     }
 }
@@ -365,16 +381,23 @@ impl Translator for Translation {
     fn id(&self) -> String {
         match self {
             Translation::Claude(c) => c.id(),
-            Translation::Api(a) => a.id(),
+            Translation::Api(a, _) => a.id(),
         }
     }
     async fn translate(&mut self, items: &[TranslateItem]) -> Result<Vec<(u32, String)>> {
+        // "Local only" switched on counts from this batch, not from when the dub begins anew.
+        if let Ok(config) = Config::load(self.dirs())
+            && config.privacy.local_only
+            && !self.on_this_computer()
+        {
+            config.may_use(None).map_err(|e| Hopeless(format!("{e:#}")))?;
+        }
         self.inner().translate(items).await
     }
     fn terms(&self) -> BTreeMap<String, String> {
         match self {
             Translation::Claude(c) => c.terms(),
-            Translation::Api(a) => a.terms(),
+            Translation::Api(a, _) => a.terms(),
         }
     }
     fn learn(&mut self, terms: BTreeMap<String, String>) {
@@ -423,10 +446,6 @@ impl Translator for Claude {
         self.inner.id()
     }
     async fn translate(&mut self, items: &[TranslateItem]) -> Result<Vec<(u32, String)>> {
-        // "Local only" switched on counts from this batch, not from when the dub begins anew.
-        if let Ok(config) = Config::load(&self.dirs) {
-            config.may_use(None).map_err(|e| Hopeless(format!("{e:#}")))?;
-        }
         self.follow_settings()?;
         let answer = self.inner.translate(items).await;
         if answer.as_ref().is_err_and(|e| !e.is::<UsedUp>())

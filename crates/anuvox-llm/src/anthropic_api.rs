@@ -79,6 +79,10 @@ fn effort(level: &str) -> Option<EffortLevel> {
 }
 
 impl AnthropicApi {
+    pub fn on_this_computer(&self) -> bool {
+        self.provider.on_this_computer()
+    }
+
     pub fn new(provider: Provider, key: Option<String>, model: String, effort: String) -> Result<AnthropicApi> {
         let client = Client::builder().api_key(key.unwrap_or_default()).base_url(provider.base_url.trim_end_matches('/')).build().context("the Anthropic client cannot be made")?;
         Ok(AnthropicApi { provider, model, effort, client, info: None, structured: true })

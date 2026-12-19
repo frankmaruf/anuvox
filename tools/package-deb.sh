@@ -8,9 +8,12 @@
 set -eu
 OUT=$(realpath "$1"); mkdir -p "$OUT"
 cd "$(dirname "$0")/.."; HERE=$(pwd)
-cargo build -q --release -p anuvox-cli -p anuvox-app
 META=$(cargo metadata --format-version 1 --no-deps)
-TARGET=$(python3 -I -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' <<< "$META")
+# A build of its own, in which no folder of this computer is named (panic messages name their
+# source files): the package says nothing about who built it.
+TARGET=$(python3 -I -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' <<< "$META")/package
+CARGO_TARGET_DIR="$TARGET" RUSTFLAGS="--remap-path-prefix=$HOME=home --remap-path-prefix=$HOME/.cargo=cargo --remap-path-prefix=$HERE=anuvox" \
+  cargo build -q --release -p anuvox-cli -p anuvox-app
 VERSION=$(python3 -I -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "anuvox-cli"))' <<< "$META")
 ARCH=$(dpkg --print-architecture)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
@@ -46,6 +49,10 @@ mkdir -p "$W/shlibs/debian"; printf 'Source: anuvox\n\nPackage: anuvox\nArchitec
 SHLIBS=$(cd "$W/shlibs" && dpkg-shlibdeps -O --ignore-missing-info -l"$LIB/omnivoice" "${ELF[@]}" 2> "$W/shlibs/said" | sed -n 's/^shlibs:Depends=//p')
 [ -n "$SHLIBS" ] || { cat "$W/shlibs/said"; echo "the libraries the programs need could not be found"; exit 1; }
 strip --strip-unneeded "$R/usr/bin/anuvox" "$R/usr/bin/anuvox-app"
+# What still names this computer's home: OmniVoice's own build keeps its build folder as a place
+# for its libraries (the script beside it puts the packaged ones first).
+HOMES=$(for f in "${ELF[@]}"; do strings "$f" | grep -c "$HOME" | sed "s|^|$(basename "$f"): |"; done | grep -v ": 0$" || true)
+[ -n "$HOMES" ] && echo "naming $HOME: $HOMES"
 SIZE=$(du -sk "$R/usr" | cut -f1)
 mkdir -p "$R/DEBIAN"
 cat > "$R/DEBIAN/control" <<END

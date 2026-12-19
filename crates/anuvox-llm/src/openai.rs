@@ -88,6 +88,10 @@ impl OpenAi {
         OpenAi { provider, key, model, http, timeout: ANSWER_TIMEOUT, json: JsonMode::Schema }
     }
 
+    pub fn on_this_computer(&self) -> bool {
+        self.provider.on_this_computer()
+    }
+
     /// How long one answer may take: a model on this computer can be slow.
     pub fn with_timeout(mut self, timeout: std::time::Duration) -> OpenAi {
         self.timeout = timeout;

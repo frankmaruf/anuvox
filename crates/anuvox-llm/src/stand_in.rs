@@ -231,7 +231,7 @@ fn openai_translation(body: &Value, model: &str) -> (&'static str, &'static str,
     }
     let asked = body["messages"].as_array().and_then(|m| m.last()).and_then(|m| m["content"].as_str()).unwrap_or_default();
     if model.contains("tiny-context") && asked.split("<transcript>").nth(1).map_or(0, |t| t.lines().filter(|l| l.contains("\"id\"")).count()) > 8 {
-        // As llama.cpp's server refuses a request longer than its context.
+        // As llama.cpp's server is believed to refuse a request longer than its context (not seen yet).
         let said = json!({"error": {"code": 400, "message": "the request exceeds the available context size, try increasing it", "type": "exceed_context_size_error"}});
         return ("400 Bad Request", "application/json", said.to_string());
     }

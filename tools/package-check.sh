@@ -35,9 +35,13 @@ PY
 "$W/root/usr/bin/anuvox" needs --to bn > "$W/needs" 2>&1 || true
 grep -q "omnivoice.program\|anuvox-speakers" "$W/needs" && fail "a program that comes with Anuvox is not found: $(cat "$W/needs")"
 if [ -x "$W/root/usr/lib/anuvox/omnivoice-tts" ]; then
-  "$W/root/usr/lib/anuvox/omnivoice-tts" --help > "$W/voice" 2>&1 || true
+  LD_DEBUG=libs LD_DEBUG_OUTPUT="$W/loaded" "$W/root/usr/lib/anuvox/omnivoice-tts" --help > "$W/voice" 2>&1 || true
   grep -q "error while loading shared libraries\|not found" "$W/voice" && fail "the voice does not start: $(head -3 "$W/voice")"
-  echo "The voice that comes with Anuvox starts: $(head -1 "$W/voice")"
+  # Its ggml from the package, not from where it was built nor from the system.
+  for l in libggml.so.1 libggml-base.so.1; do
+    grep -h "calling init: .*/$l" "$W"/loaded.* | grep -q "$W/root/usr/lib/anuvox/omnivoice/$l" || fail "the voice takes $l from elsewhere: $(grep -h "calling init: .*/$l" "$W"/loaded.* | head -1)"
+  done
+  echo "The voice that comes with Anuvox starts, with its own libraries: $(head -1 "$W/voice")"
 fi
 echo "== kde-open $TYPE"
 kde-open "$FILM" >/dev/null 2>&1 &
