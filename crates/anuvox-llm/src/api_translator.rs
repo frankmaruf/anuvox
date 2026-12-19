@@ -31,7 +31,13 @@ const CONTEXT_LINES: usize = 120;
 /// A batch from a provider may take this long; longer, and it is given up.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(300);
 /// A batch cut off on this computer is asked again in halves, down to this many lines.
-const SMALLEST_HALF: usize = 5;
+const SMALLEST_HALF: usize = 1;
+/// The longest answer the model on this computer may give, in tokens: a line takes some 15 to
+/// 60 (Bengali more than English), and a model that loops or thinks aloud is stopped soon and
+/// asked again in halves instead of filling its whole context.
+fn most_tokens(lines: usize) -> u32 {
+    u32::try_from(256 + 160 * lines).unwrap_or(u32::MAX)
+}
 
 enum Via {
     OpenAi(OpenAi),
@@ -164,7 +170,9 @@ impl ApiTranslator {
                         *client = Some(OpenAi::new(at, None, model.clone()).with_timeout(timeout));
                         *server = Some(started);
                     }
-                    let answer = client.as_mut().ok_or_else(|| anyhow!("the model on this computer did not start"))?.complete_json(&system, &turns, &form).await;
+                    let client = client.as_mut().ok_or_else(|| anyhow!("the model on this computer did not start"))?;
+                    client.set_max_tokens(Some(most_tokens(items.len())));
+                    let answer = client.complete_json(&system, &turns, &form).await;
                     if answer.is_err() && server.as_ref().is_some_and(|s| s.gone()) {
                         return Err(anyhow!("the model on this computer stopped (see {})", spec.log.display()));
                     }

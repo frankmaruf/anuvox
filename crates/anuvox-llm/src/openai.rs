@@ -28,6 +28,8 @@ pub struct OpenAi {
     model: String,
     http: reqwest::Client,
     timeout: std::time::Duration,
+    /// The longest answer to a JSON question, in tokens, if any.
+    max_tokens: Option<u32>,
     /// How a JSON answer is asked for: services differ, and one that refuses a way is asked
     /// the next one.
     json: JsonMode,
@@ -85,11 +87,16 @@ impl OpenAi {
     pub fn new(provider: Provider, key: Option<String>, model: String) -> OpenAi {
         // A server on this computer is reached directly, never through a proxy of the system.
         let http = if provider.on_this_computer() { reqwest::Client::builder().no_proxy().build().unwrap_or_default() } else { reqwest::Client::new() };
-        OpenAi { provider, key, model, http, timeout: ANSWER_TIMEOUT, json: JsonMode::Schema }
+        OpenAi { provider, key, model, http, timeout: ANSWER_TIMEOUT, max_tokens: None, json: JsonMode::Schema }
     }
 
     pub fn on_this_computer(&self) -> bool {
         self.provider.on_this_computer()
+    }
+
+    /// The longest the next JSON answers may be, in tokens: longer, they are cut off.
+    pub fn set_max_tokens(&mut self, most: Option<u32>) {
+        self.max_tokens = most;
     }
 
     /// How long one answer may take: a model on this computer can be slow.
@@ -119,6 +126,9 @@ impl OpenAi {
         let mut waited = false;
         loop {
             let mut body = json!({"model": self.model, "messages": messages});
+            if let Some(most) = self.max_tokens {
+                body["max_tokens"] = json!(most);
+            }
             match self.json {
                 JsonMode::Schema => body["response_format"] = json!({"type": "json_schema", "json_schema": {"name": "translation", "strict": true, "schema": schema}}),
                 JsonMode::Object => body["response_format"] = json!({"type": "json_object"}),
@@ -128,6 +138,9 @@ impl OpenAi {
             let status = r.status().as_u16();
             let retry_after = r.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok());
             let text = r.text().await.unwrap_or_default();
+            // Words of the film, so only when asked for (ANUVOX_LOG=anuvox_llm=trace); no key is in either.
+            tracing::trace!("{name} was asked: {body}");
+            tracing::trace!("{name} answered ({status}): {text}");
             // Too long for the model's context (llama.cpp: exceed_context_size_error; OpenAI:
             // context_length_exceeded): asked again as it is, it would fail the same way.
             let said = text.to_ascii_lowercase();

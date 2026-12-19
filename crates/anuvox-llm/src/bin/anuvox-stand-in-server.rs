@@ -28,7 +28,7 @@ async fn main() -> anyhow::Result<()> {
         for r in &seen[told..] {
             let body: serde_json::Value = serde_json::from_str(&r.body).unwrap_or_default();
             let turns = body["messages"].as_array().map_or(0, Vec::len);
-            println!("request: {} {} model={} turns={turns}", r.method, r.path, body["model"].as_str().unwrap_or_default());
+            println!("request: {} {} model={} turns={turns} max_tokens={}", r.method, r.path, body["model"].as_str().unwrap_or_default(), body["max_tokens"]);
         }
         told = seen.len();
     }

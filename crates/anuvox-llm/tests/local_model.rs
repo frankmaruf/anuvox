@@ -96,9 +96,16 @@ async fn a_cut_off_answer_is_asked_again_in_halves_and_only_so_many_lines_go_alo
     }
     let turns: Vec<usize> = log(&spec).lines().filter_map(|l| l.split("turns=").nth(1)).filter_map(|n| n.trim().parse().ok()).collect();
     assert!(turns.iter().all(|t| *t <= 4), "instructions, at most one earlier batch of 3 or a half of 5 and its answer, and the batch: {turns:?}");
-    // Fewer than two halves' worth is not split: only more room helps.
-    let e = t.translate(&items(200..209)).await.unwrap_err();
+    let first = log(&spec).lines().find(|l| l.contains("POST /v1/chat")).unwrap_or_default().to_string();
+    assert!(first.contains(&format!("max_tokens={}", 256 + 160 * 20)), "an answer has a length it may not pass: {first}");
+    // A model that cuts off every answer: halved down to a single line, then only more room helps.
+    let cut = crate::spec(dir.path(), "cut.gguf");
+    let held = local_server::get(&cut).await.unwrap(); // so that it lives to write down what it got
+    let e = local(&cut, &now()).translate(&items(1..5)).await.unwrap_err();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    drop(held);
     assert!(e.is::<Hopeless>() && e.to_string().contains("[local_model]"), "{e:#}");
+    assert_eq!(log(&cut).lines().filter(|l| l.contains("POST /v1/chat")).count(), 3, "four lines, two, one");
     // A server that refuses a request longer than its context, instead of cutting the answer.
     let tiny = crate::spec(dir.path(), "tiny-context.gguf");
     let mut t = local(&tiny, &now());

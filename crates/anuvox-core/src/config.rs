@@ -470,7 +470,9 @@ impl Default for LocalModelConfig {
     fn default() -> Self {
         LocalModelConfig {
             program: "llama-server".into(),
-            args: ["--model", "{model}", "--host", "127.0.0.1", "--port", "{port}", "--ctx-size", "{context}", "--parallel", "1", "--n-gpu-layers", "99"]
+            // No thinking before answering: a model that thinks (Qwen3.5) wrote 5000 tokens of it
+            // for an answer of 200, four minutes of the graphics chip, with llama.cpp 1.1.0.
+            args: ["--model", "{model}", "--host", "127.0.0.1", "--port", "{port}", "--ctx-size", "{context}", "--parallel", "1", "--n-gpu-layers", "99", "--reasoning", "off"]
                 .map(String::from)
                 .to_vec(),
             context: 8192,
