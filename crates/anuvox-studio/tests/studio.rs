@@ -304,3 +304,57 @@ fn a_provider_translates_when_the_settings_say_so_and_waits_for_its_key() {
     assert_eq!(p.asked("profile"), 0, "Claude Code never stands in");
     assert!(stand_in.requests().iter().all(|r| r.header("authorization") == Some(&format!("Bearer {}", anuvox_llm::stand_in::KEY))));
 }
+
+/// Makes the stand-in's provider translate with `model`, its key known.
+fn translate_through(p: &Place, stand_in: &anuvox_llm::stand_in::StandIn, model: &str) -> Arc<anuvox_core::secrets::Memory> {
+    use anuvox_core::{
+        config::{Provider, ProviderKind},
+        secrets::{Memory, Secrets, provider_key},
+    };
+    let provider = Provider { name: "Stand-in".into(), kind: ProviderKind::Openai, base_url: stand_in.openai(), key: true };
+    let (_, name) = Config::add_provider(&p.dirs, &provider).unwrap();
+    Config::change(&p.dirs, &[(&["translation", "provider"], Some(name.clone().into())), (&["translation", "provider_model"], Some(model.into()))]).unwrap();
+    let secrets = Arc::new(Memory::default());
+    secrets.set(&provider_key(&name), anuvox_llm::stand_in::KEY).unwrap();
+    secrets
+}
+
+fn translations_asked(stand_in: &anuvox_llm::stand_in::StandIn) -> usize {
+    stand_in.requests().iter().filter(|r| r.method == "POST").count()
+}
+
+#[test]
+fn an_answer_that_cannot_come_is_not_paid_for_again() {
+    let p = Place::new(60);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let stand_in = runtime.block_on(anuvox_llm::stand_in::StandIn::start()).unwrap();
+    let secrets = translate_through(&p, &stand_in, "stand-in-cut");
+    let mut s = Studio::start(&p.dirs, secrets).unwrap();
+    s.wish(Some(p.wish(Want { whole: true, ..Want::default() })));
+    let (reason, again) = until(&mut s, 20, "the failure", |n| match n {
+        News::Failed { reason, again_in, .. } => Some((reason, again_in)),
+        n => finished(n).map(|_| panic!("dubbed from cut-off answers")),
+    });
+    assert!(reason.contains("cut off") && again.is_none(), "only another model helps: {reason}");
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(translations_asked(&stand_in), 1, "asked once, not again and again on the provider's account");
+}
+
+#[test]
+fn a_film_dubbed_by_claude_code_is_translated_again_by_a_provider_and_keeps_its_dub() {
+    let p = Place::new(60);
+    let mut s = Studio::start(&p.dirs, Arc::new(anuvox_core::secrets::Memory::default())).unwrap();
+    let wish = p.wish(Want { whole: true, ..Want::default() });
+    s.wish(Some(wish.clone()));
+    let first = until(&mut s, 30, "the dub by Claude Code", finished);
+    drop(s);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let stand_in = runtime.block_on(anuvox_llm::stand_in::StandIn::start()).unwrap();
+    let secrets = translate_through(&p, &stand_in, "stand-in-large");
+    let mut s = Studio::start(&p.dirs, secrets).unwrap();
+    s.wish(Some(wish));
+    let second = until(&mut s, 30, "the dub by the provider", finished);
+    assert!(translations_asked(&stand_in) > 0 && second.made_with != first.made_with, "another version, paid by the provider's account");
+    let stored = Cache::open(&p.dirs.data.join("anuvox.db"), &p.dirs.data.join("clips")).unwrap().dubs(&media::identity(&p.film).unwrap()).unwrap();
+    assert_eq!(stored.len(), 2, "the dub by Claude Code stays");
+}

@@ -12,7 +12,7 @@ use anthropic::{
 use anuvox_core::{
     chat::{Conversation, Role},
     config::Provider,
-    engine::UsedUp,
+    engine::{Hopeless, UsedUp},
 };
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
@@ -135,15 +135,17 @@ impl AnthropicApi {
                 }
                 Err(e) => return Err(call_failed(&name, &e)),
             };
+            // Asked again, the same lines end the same way, on the service's account: only another
+            // model or service can help.
             return match reply.stop_reason {
                 Some(StopReason::Refusal) => {
                     let why = match &reply.stop_details {
                         Some(StopDetails::Refusal(d)) => d.explanation.clone(),
                         _ => None,
                     };
-                    bail!("{name} declined to translate these lines{}", why.map(|w| format!(": {w}")).unwrap_or_default())
+                    Err(Hopeless(format!("{name} declined to translate these lines{}", why.map(|w| format!(": {w}")).unwrap_or_default())).into())
                 }
-                Some(StopReason::MaxTokens) => bail!("{name}'s answer was cut off at the model's length limit"),
+                Some(StopReason::MaxTokens) => Err(Hopeless(format!("{name}'s answer was cut off at the model's length limit; choose another model")).into()),
                 _ => Ok(reply.text()),
             };
         }

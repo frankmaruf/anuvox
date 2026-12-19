@@ -204,7 +204,8 @@ impl Page {
             g.set_account(format!("{who}: {login}. Only the words are sent, to be translated").into());
         } else {
             let t = &c.translation;
-            g.set_account(format!("{}, with the model {}, paid by its account. Only the words are sent, to be translated", t.provider, t.provider_model).into());
+            let model = if t.provider_model.trim().is_empty() { "no model chosen yet".to_string() } else { format!("the model {}", t.provider_model) };
+            g.set_account(format!("{}, with {model}, paid by its account. Only the words are sent, to be translated", t.provider).into());
         }
         g.set_speaking(!self.speaking.borrow().is_empty());
     }

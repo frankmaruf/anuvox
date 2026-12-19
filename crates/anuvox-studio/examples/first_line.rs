@@ -26,8 +26,8 @@ fn main() -> anyhow::Result<()> {
         _ => None,
     };
     let mut jumped = None::<Instant>;
-    // The owner's own settings and keys, as the window uses them.
-    let mut studio = Studio::start(&Dirs::system()?, std::sync::Arc::new(anuvox_core::secrets::Keyring))?;
+    // Run under tools/with-real-engines.sh: keys in memory only, never the owner's keyring.
+    let mut studio = Studio::start(&Dirs::system()?, std::sync::Arc::new(anuvox_core::secrets::Memory::default()))?;
     let mut wish = Wish {
         film: film.into(),
         key: if anuvox_core::online::is_link(film) { anuvox_core::online::key(film) } else { media::identity(film.as_ref())? },

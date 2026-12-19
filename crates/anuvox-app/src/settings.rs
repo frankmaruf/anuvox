@@ -244,7 +244,11 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
             add(section, "assistant_key", &format!("Key for {}", p.name), note, Kind::Secret(key_of(&p.name)));
         }
     }
-    let model_note = if a.backend.is_empty() { "Empty: Claude Code's own choice, for example sonnet or haiku" } else { "The name the service gives it; the panel lists them" };
+    let model_note = if a.backend.is_empty() {
+        "Empty: Claude Code's own choice, for example sonnet or haiku. Then Enter"
+    } else {
+        "The name the service gives it, then Enter; the panel lists them"
+    };
     add(section, "assistant_model", "Model", model_note.into(), Kind::Text(a.model.clone()));
     if a.backend.is_empty() && !c.claude_profiles.is_empty() {
         let names: Vec<String> = std::iter::once("As for translating".to_string()).chain(c.claude_profiles.iter().map(|p| p.name.clone())).collect();

@@ -995,7 +995,8 @@ impl Work<'_> {
                     }
                     return Ok(rows);
                 }
-                Err(e) if left == 0 || e.is::<crate::engine::UsedUp>() => return Err(e),
+                // Used up or hopeless: asking again at once changes nothing.
+                Err(e) if left == 0 || e.is::<crate::engine::UsedUp>() || e.is::<crate::engine::Hopeless>() => return Err(e),
                 Err(e) => tracing::warn!("translation failed, trying again: {e:#}"),
             }
             tokio::time::sleep(wait).await;

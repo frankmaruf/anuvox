@@ -3,7 +3,7 @@
 
 use anuvox_core::{
     config::{Provider, ProviderKind},
-    engine::{TranslateItem, Translator, UsedUp, translated_by},
+    engine::{Hopeless, TranslateItem, Translator, UsedUp, translated_by},
     lang,
 };
 use anuvox_llm::{
@@ -82,10 +82,11 @@ async fn services_differ_in_how_an_answer_comes_and_each_is_read() {
 async fn failures_are_told_plainly_and_no_credit_waits() {
     let s = StandIn::start().await.unwrap();
     for kind in [ProviderKind::Openai, ProviderKind::Anthropic] {
+        // Asking again would end the same way: only another model can help.
         let e = translator(&s, kind, "stand-in-cut", "").translate(&items(1..3)).await.unwrap_err();
-        assert!(e.to_string().contains("cut off") && !e.is::<UsedUp>(), "{kind:?}: {e:#}");
+        assert!(e.to_string().contains("cut off") && e.is::<Hopeless>(), "{kind:?}: {e:#}");
         let e = translator(&s, kind, "stand-in-refuse", "").translate(&items(1..3)).await.unwrap_err();
-        assert!(e.to_string().contains("declined"), "{kind:?}: {e:#}");
+        assert!(e.to_string().contains("declined") && e.is::<Hopeless>(), "{kind:?}: {e:#}");
         let e = translator(&s, kind, "stand-in-broke", "").translate(&items(1..3)).await.unwrap_err();
         assert!(e.is::<UsedUp>() && e.to_string().contains("no credit"), "{kind:?}: {e:#}");
     }

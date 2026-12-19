@@ -6,7 +6,7 @@ use crate::chat::{Answer, Backend, Decision, End, Event, Film, SYSTEM, TRANSCRIP
 use anuvox_core::{
     chat::{Conversation, Role},
     config::Provider,
-    engine::UsedUp,
+    engine::{Hopeless, UsedUp},
 };
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
@@ -135,13 +135,15 @@ impl OpenAi {
             }
             let v: Value = serde_json::from_str(&text).with_context(|| format!("{name} answered in an unexpected form"))?;
             let choice = &v["choices"][0];
+            // Asked again, the same lines end the same way, on the service's account: only another
+            // model or service can help.
             match choice["finish_reason"].as_str() {
-                Some("length") => bail!("{name}'s answer was cut off at the model's length limit"),
-                Some("content_filter") => bail!("{name} declined to translate these lines"),
+                Some("length") => return Err(Hopeless(format!("{name}'s answer was cut off at the model's length limit; choose another model")).into()),
+                Some("content_filter") => return Err(Hopeless(format!("{name} declined to translate these lines")).into()),
                 _ => {}
             }
             if let Some(why) = choice["message"]["refusal"].as_str().filter(|w| !w.is_empty()) {
-                bail!("{name} declined to translate these lines: {why}");
+                return Err(Hopeless(format!("{name} declined to translate these lines: {why}")).into());
             }
             return choice["message"]["content"].as_str().map(String::from).with_context(|| format!("{name} gave no text"));
         }
