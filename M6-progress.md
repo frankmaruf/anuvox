@@ -1,6 +1,6 @@
 # Anuvox M6: Polish and Linux release
 
-**State 2026-12-19: built. Not accepted yet.** The acceptance check (requirements section 13) needs two things only the owner can do: install llama.cpp's server, which needs the owner's password, and open a film from the file manager with the package installed. Everything else of the check has passed with a stand-in for llama.cpp's server: with no network at all, a film never seen was prepared and played in English, Hindi and Bengali, with the real recognizer and voices.
+**State 2026-12-19, evening: built; the acceptance check passed with llama.cpp's real server; not accepted yet.** What remains is the installed package opening a film from the file manager, and the owner's judgement of the local translation, which Anuvox reads as weak in Bengali and Hindi (below). The acceptance check (requirements section 13) needs two things only the owner can do: install llama.cpp's server, which needs the owner's password, and open a film from the file manager with the package installed. Everything else of the check has passed with a stand-in for llama.cpp's server: with no network at all, a film never seen was prepared and played in English, Hindi and Bengali, with the real recognizer and voices.
 
 Started before M5 is accepted, at the owner's request. M5 waits only on a key.
 
@@ -35,6 +35,25 @@ Started before M5 is accepted, at the owner's request. M5 waits only on a key.
 - `tools/dub-commands-check.sh` with the real recognizer and voices, on the final code: every step did what it should.
 - **The package, without installing it**, on the final code (`tools/package-check.sh` on the hidden screen, settings of its own): unpacked; `anuvox needs` from it finds the programs that come with it (only the models are missing on a fresh computer), and its OmniVoice starts with its own libraries; found by the desktop as if installed, chosen for `video/x-matroska` in settings of its own; `kde-open film10.mkv` started the packaged window with the film; `gio open` of a second film while it was open played it there, and no second window opened.
 - The window walk-through on the final code (`88972b3`), on mains power (still the power-saver profile): **118 steps, 0 failed**, the new ones among them (This computer chosen to translate, the way to Models, Models with its buttons, local only on and off, the backup row, the second provider in the lists). The two steps that failed on battery in M5 passed, which makes the battery their likely cause.
+
+## With llama.cpp's real server (2026-12-19, evening)
+
+The owner installed `llama.cpp-tools` (Debian's 1.1.0, build 12774). Qwen3.5 4B was downloaded through Anuvox's own downloader (3.0 GB, checksum right) into a folder for checks, not the owner's.
+
+| | Seen |
+| --- | --- |
+| Start | Model loaded in 5.6 s, on the graphics chip (Vulkan, Radeon 780M) |
+| Answer's form | The JSON schema is kept to |
+| A request longer than the context | Refused with 400 and `exceed_context_size_error`, as assumed: such a batch is halved |
+| The assistant's transcript tool | Called correctly |
+| **Thinking** | **Found and fixed.** Despite `--reasoning-budget 0`, the model thought for 5,000 tokens (15,000 characters) before an answer of 200, four and a half minutes at 19 tokens a second; the first offline check failed on it. `--reasoning off` is now among the usual arguments, and an answer may be at most 256 + 160 tokens a line, so that a model that loops or thinks is stopped soon and asked again in halves, down to one line. Since: 26 to 170 tokens an answer, no thinking |
+| **Names** | **Found and fixed.** In English the model listed 30 whole lines as "names", which then went into every later batch. Only short names and terms are kept now, never a whole line of the batch, at most 60 |
+| Speed | 147 lines (10 minutes of film) in 3.3 minutes into Bengali or English, 3.8 into Hindi: about 3 times faster than the film, while nothing else runs |
+| Memory | The server's own memory 711 MB at most; with the recognizer, the voice and the model at work together the computer never had less than 8.2 GB available (sampled every second) |
+
+**The acceptance check passed** (`tools/offline-check.sh` with `/usr/bin/llama-server`, at `8e17cbd`): with no network, a 2-minute piece of the film never seen before was prepared into English (78 s), Hindi (74 s) and Bengali (66 s), 19 of 19 lines each, and played: 19 of 19 dubbed lines heard in each.
+
+**But the translation is weak, by Anuvox's own reading** (the owner's judgement decides; the side-by-side file is `~/anuvox-m6-review/translation_on_this_computer.md`, Qwen beside Claude and the film's human English, all 147 lines in three languages). English is mostly right. Bengali and Hindi have many lines wrong in meaning, and they differ from run to run: "Mom" (ママ) became "মামা" / "मामा", maternal uncle, in one run of each; names are guessed differently in every run (愛子ちゃん as "আয়শী ছেলে", 隆 as "লং" or "तल"); one Hindi line kept a Japanese word (最近). A model of 4 billion parameters is probably too small for Bengali and Hindi dubs. Gemma 4 E4B, the other model offered, is being downloaded to compare (the connection broke at 48 % and the download went on from there, slowly).
 
 ## Not done yet
 
