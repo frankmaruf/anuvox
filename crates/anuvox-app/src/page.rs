@@ -204,7 +204,7 @@ impl Page {
             g.set_account(format!("{who}: {login}. Only the words are sent, to be translated").into());
         } else {
             let t = &c.translation;
-            g.set_account(format!("{}, with the model {}, paid by its account. Only the words are sent, to be translated", t.provider, t.model).into());
+            g.set_account(format!("{}, with the model {}, paid by its account. Only the words are sent, to be translated", t.provider, t.provider_model).into());
         }
         g.set_speaking(!self.speaking.borrow().is_empty());
     }
@@ -268,6 +268,12 @@ impl Page {
             let done = secrets.set(&provider_key(&name), &key).map(|()| masked(&key));
             later_on_page(&app, move |page| match done {
                 Ok(shown) => {
+                    // A dub waiting for this key goes on now, not when its wait is over.
+                    if page.config.borrow().translation.provider == name
+                        && let Some(app) = page.app.upgrade()
+                    {
+                        app.global::<Player>().invoke_dub_again();
+                    }
                     page.keys_seen.borrow_mut().insert(name, shown);
                     page.say("The key is kept in the system's keyring");
                     page.refresh();
@@ -592,8 +598,12 @@ impl Page {
         self.save(edits);
     }
 
-    /// For sliders, which send a value for every pixel.
+    /// For sliders, which send a value for every pixel, and fields as they are typed in.
     pub fn later(self: &Rc<Self>, id: &str, input: Input) {
+        // A model's name half typed can be the name of another, dearer one: it counts on Enter.
+        if matches!(id, "translation_model" | "assistant_model") {
+            return;
+        }
         let new = settings::edit(&self.config.borrow(), id, input);
         let mut waiting = self.waiting.borrow_mut();
         waiting.retain(|(place, _)| !new.iter().any(|(p, _)| p == place));

@@ -221,6 +221,17 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
                 && rows.iter().any(|r| r.id == "translation_key" && r.kind == "secret" && r.text == "••••cdef")
                 && !rows.iter().any(|r| r.id == "profile")
         })),
+        // A model's name counts on Enter only: half typed, it could name another, dearer model.
+        ("settings-translate-typed", 1000, Box::new(|app| app.global::<Settings>().invoke_typing("translation_model".into(), "stand-in".into())), Box::new(|_| {
+            !file().contains("provider_model")
+        })),
+        // Its key, entered here, goes to the keyring, never into the file.
+        ("settings-translate-key", 1500, Box::new(|app| app.global::<Settings>().invoke_secret("translation_key".into(), "sk-tour-sentinel-7c3e".into())), Box::new(|app| {
+            !file().contains("sk-tour-sentinel") && app.global::<Settings>().get_rows().iter().any(|r| r.id == "translation_key" && r.text == "••••7c3e")
+        })),
+        ("settings-translate-key-back", 1500, Box::new(|app| app.global::<Settings>().invoke_secret("translation_key".into(), anuvox_llm::stand_in::KEY.into())), Box::new(|app| {
+            app.global::<Settings>().get_rows().iter().any(|r| r.id == "translation_key" && r.text == "••••cdef")
+        })),
         ("settings-translate-back", 900, Box::new(|app| app.global::<Settings>().invoke_pick("translate_with".into(), 0)), Box::new(|app| {
             !file().contains("provider = ") && app.global::<Settings>().get_rows().iter().any(|r| r.id == "profile")
         })),

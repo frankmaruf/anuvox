@@ -402,6 +402,7 @@ impl Controller {
             C::Sound { to } => self.choose_sound(to)?,
             C::PrepareDub { to } => self.make_dub(&to, true)?,
             C::StopDub => self.stop_dub(),
+            C::DubAgain => self.dub_again()?,
             C::DubFrom { subtitles } => self.dub_from(subtitles)?,
             C::UseDub { id } => self.use_version(id)?,
             C::Spoken { language } => self.spoken(&language)?,

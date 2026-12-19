@@ -55,7 +55,7 @@ impl std::error::Error for NoKey {}
 pub fn translating_provider(config: &Config) -> Result<Provider> {
     let t = &config.translation;
     let p = config.providers.iter().find(|p| p.name == t.provider).with_context(|| format!("the provider '{}', which translates, is not in the settings", t.provider))?;
-    if t.model.trim().is_empty() {
+    if t.provider_model.trim().is_empty() {
         bail!("choose a model for {} to translate with", p.name);
     }
     if p.key {
@@ -73,7 +73,7 @@ pub fn api_translator(config: &Config, secrets: &dyn Secrets, target: Lang) -> R
     } else {
         None
     };
-    ApiTranslator::new(p, key, config.translation.model.clone(), config.translation.effort.clone(), target)
+    ApiTranslator::new(p, key, config.translation.provider_model.clone(), config.translation.effort.clone(), target)
 }
 
 /// What tells speakers apart, if it is wanted and there.

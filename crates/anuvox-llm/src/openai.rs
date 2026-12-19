@@ -127,7 +127,9 @@ impl OpenAi {
                     tokio::time::sleep(std::time::Duration::from_secs(retry_after.unwrap_or(1))).await;
                     continue;
                 }
-                402 | 429 => return Err(UsedUp(failure(&name, status, &text).to_string()).into()),
+                // No credit waits like a used-up plan; a limit of so many requests a minute is a
+                // failure, which is tried again soon.
+                402 => return Err(UsedUp(failure(&name, status, &text).to_string()).into()),
                 300.. => return Err(failure(&name, status, &text)),
                 _ => {}
             }

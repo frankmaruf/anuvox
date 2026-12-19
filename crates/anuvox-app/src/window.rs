@@ -399,6 +399,8 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
         Some(to) => send(Command::PrepareDub { to }),
         None => weak.upgrade().into_iter().for_each(|app| tell(&app, "Choose a language first")),
     });
+    let send = to_player.clone();
+    p.on_dub_again(move || send(Command::DubAgain));
     let (weak, places) = (app.as_weak(), dirs.clone());
     p.on_save_copy(move || {
         let s = state();

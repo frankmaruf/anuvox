@@ -106,6 +106,9 @@ pub enum Command {
     },
     /// Stops making a dub. What is finished stays.
     StopDub,
+    /// A dub that stopped with a problem is tried again at once, for example after a key was
+    /// entered, which changes nothing the studio watches. Nothing else is done.
+    DubAgain,
     /// Makes the dub of the open film from its own subtitles, or from listening to it, instead
     /// of the way it is made now. Counts for this film.
     DubFrom {

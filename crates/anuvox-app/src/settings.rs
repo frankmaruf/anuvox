@@ -193,12 +193,12 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
     let note = "Claude Code, or a service reached with a key, also the assistant's. Another one makes another version of a dub";
     add(section, "translate_with", "Who translates", note.into(), Kind::Profiles(with, at));
     if let Some(p) = c.providers.iter().find(|p| p.name == t.provider) {
-        let note = if t.model.trim().is_empty() {
-            "Choose one: the name the service gives it. Until then nothing is translated"
+        let note = if t.provider_model.trim().is_empty() {
+            "Choose one: the name the service gives it, then Enter. Until then nothing is translated"
         } else {
-            "The name the service gives it. Another one makes another version of a dub"
+            "The name the service gives it, then Enter. Another one makes another version of a dub"
         };
-        add(section, "translation_model", &format!("Model of {} for translating", p.name), note.into(), Kind::Text(t.model.clone()));
+        add(section, "translation_model", &format!("Model of {} for translating", p.name), note.into(), Kind::Text(t.provider_model.clone()));
         if p.key {
             let note = format!("Its account pays for what it translates. Kept in the system's keyring, never in the settings file. Now: {}", key_of(&p.name));
             add(section, "translation_key", &format!("Key for {}", p.name), note, Kind::Secret(key_of(&p.name)));
@@ -213,7 +213,7 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
     let found = if about.missing.is_empty() { "Everything is there".into() } else { about.missing.join("\n") };
     add(section, "needs", "Programs that dubbing needs", found, Kind::Fact);
     let used = about.dub_bytes.map(|b| format!("{:.1} GB in use. ", b as f64 / 1e9)).unwrap_or_default();
-    let note = format!("{used}The dubs heard longest ago give theirs up first. Their words stay, so making them again costs no Claude");
+    let note = format!("{used}The dubs heard longest ago give theirs up first. Their words stay, so making them again needs no translating");
     add(section, "limit_gb", "Sound kept for dubs, at most", note, Kind::Step(format!("{} GB", d.limit_gb)));
     add(
         section,
@@ -345,12 +345,10 @@ pub fn edit(c: &Config, id: &str, input: Input) -> Vec<Edit> {
             if name.as_deref().unwrap_or_default() == c.translation.provider {
                 return vec![];
             }
-            // A model of one service is no model of another: a provider's is chosen, and Claude
-            // Code goes back to its own.
-            let model = name.as_ref().map(|_| Value::from(""));
-            vec![(vec!["translation".to_string(), "provider".into()], name.map(Into::into)), (vec!["translation".to_string(), "model".into()], model)]
+            // A model of one service is no model of another; Claude Code's own stays as it is.
+            vec![(vec!["translation".to_string(), "provider".into()], name.map(Into::into)), (vec!["translation".to_string(), "provider_model".into()], None)]
         }
-        ("translation_model", Input::Text(m)) => vec![(vec!["translation".to_string(), "model".into()], Some(m.trim().into()))],
+        ("translation_model", Input::Text(m)) => vec![(vec!["translation".to_string(), "provider_model".into()], (!m.trim().is_empty()).then(|| m.trim().into()))],
         ("profile", Input::Pick(n)) => {
             let name = n.checked_sub(1).and_then(|i| c.claude_profiles.get(i)).map(|p| p.name.as_str());
             vec![(vec!["translation".to_string(), "profile".into()], name.map(Into::into))]
@@ -504,8 +502,9 @@ mod tests {
         };
         let at = |p: &Place| if let Kind::Profiles(list, at) = p.kind("translate_with") { (list.len(), at) } else { panic!() };
         assert_eq!(at(&p), (2, 0), "Claude Code and the provider");
+        p.config = Config::change(&p.dirs, &[(&["translation", "model"], Some("mine".into()))]).unwrap();
         let text = p.change("translate_with", Input::Pick(1));
-        assert!(text.contains(&format!("provider = \"{name}\"")) && text.contains("model = \"\""), "a model is chosen, not Claude Code's taken: {text}");
+        assert!(text.contains(&format!("provider = \"{name}\"")) && !text.contains("provider_model"), "a model is chosen, not Claude Code's taken: {text}");
         assert_eq!((at(&p), p.config.assistant.backend.as_str()), ((2, 1), ""), "the assistant keeps Claude Code");
         assert!(matches!(has(&p, "translation_model"), Some(Kind::Text(m)) if m.is_empty()));
         assert!(matches!(has(&p, "translation_key"), Some(Kind::Secret(_))) && has(&p, "profile").is_none());
@@ -513,9 +512,10 @@ mod tests {
         let leaves = all(&p.config, &Keys::new(&p.config.shortcuts).0, &About::default()).into_iter().find(|s| s.id == "leaves").unwrap().note;
         assert!(leaves.contains(&format!("go to {name} (")), "{leaves}");
         p.change("translation_model", Input::Text(" m-1 ".into()));
-        assert_eq!(p.config.translation.model, "m-1");
+        assert_eq!((p.config.translation.provider_model.as_str(), p.config.translation.model.as_str()), ("m-1", "mine"));
         p.change("translate_with", Input::Pick(0));
-        assert_eq!((p.config.translation.provider.as_str(), &p.config.translation.model), ("", &anuvox_core::config::TranslationConfig::default().model));
+        let t = &p.config.translation;
+        assert_eq!((t.provider.as_str(), t.provider_model.as_str(), t.model.as_str()), ("", "", "mine"), "Claude Code's own model, as it was");
         assert!(matches!(has(&p, "profile"), Some(Kind::Profiles(..))) && has(&p, "translation_model").is_none());
     }
 

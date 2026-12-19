@@ -21,6 +21,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 /// Lines of earlier batches sent along with each batch, with their translations.
 const CONTEXT_LINES: usize = 120;
+/// A batch from a model on this computer can be slow; longer than this, and it is given up.
+const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
 enum Via {
     OpenAi(OpenAi),
@@ -70,10 +72,13 @@ impl Translator for ApiTranslator {
         let message = batch_message(items, self.target);
         let mut turns: Vec<(bool, String)> = self.earlier.iter().flat_map(|(asked, answered, _)| [(true, asked.clone()), (false, answered.clone())]).collect();
         turns.push((true, message.clone()));
-        let text = match &mut self.via {
-            Via::OpenAi(o) => o.complete_json(&system, &turns, &form).await?,
-            Via::Anthropic(a) => a.complete_json(&system, &turns, &form).await?,
+        let asked = async {
+            match &mut self.via {
+                Via::OpenAi(o) => o.complete_json(&system, &turns, &form).await,
+                Via::Anthropic(a) => a.complete_json(&system, &turns, &form).await,
+            }
         };
+        let text = tokio::time::timeout(ANSWER_TIMEOUT, asked).await.map_err(|_| anyhow::anyhow!("no answer came in {} s", ANSWER_TIMEOUT.as_secs()))??;
         let rows = take(read_answer(&text)?, items, &mut self.glossary);
         let answered = json!({"lines": rows.iter().map(|(id, text)| json!({"id": id, "text": text})).collect::<Vec<_>>(), "names": []});
         self.earlier.push_back((message, answered.to_string(), items.len()));

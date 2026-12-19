@@ -98,6 +98,8 @@ export global Player {
     callback choose-spoken(int);
     callback prepare-dub();
     callback save-copy();
+    // A dub that stopped with a problem is tried again at once (a key was entered).
+    callback dub-again();
     callback choose-subtitle(int);
     callback choose-output(int);
     callback choose-chapter(int);

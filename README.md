@@ -63,7 +63,7 @@ All keys can be changed in the window under Settings, Shortcuts. In the settings
 
 - `ffmpeg`, `mpv`
 - whisper.cpp tools (`whisper-cli`, `whisper-vad-speech-segments`) and, for GPU speed, its Vulkan backend
-- Claude Code, logged in, for translation, or a service reached with a key (`[translation] provider` and `model`)
+- Claude Code, logged in, for translation, or a service reached with a key (`[translation] provider` and `provider_model`)
 - A voice engine: `omnivoice-tts` from [omnivoice.cpp](https://github.com/ServeurpersoCom/omnivoice.cpp) (tested at commit `c860954`), or `espeak-ng` as a robotic fallback
 - Models in `~/.local/share/anuvox/models/` (names in the settings)
 

@@ -166,7 +166,7 @@ async fn other_wish(wishes: &mut watch::Receiver<Option<Wish>>, now: &Wish, plac
 fn chosen(dirs: &Dirs, target: &str) -> Option<String> {
     let c = Config::load(dirs).ok()?; // a file with a mistake changes nothing
     let t = &c.translation;
-    Some(format!("{:?} {:?} {:?} {:?} {:?} {:?} {:?}", c.asr, t.provider, t.model, t.effort, c.voices.get(target), c.omnivoice, c.voice_engines))
+    Some(format!("{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}", c.asr, t.provider, t.provider_model, t.model, t.effort, c.voices.get(target), c.omnivoice, c.voice_engines))
 }
 
 async fn other_engines(dirs: &Dirs, target: &str) {

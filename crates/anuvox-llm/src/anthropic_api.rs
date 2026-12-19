@@ -129,7 +129,8 @@ impl AnthropicApi {
                     tracing::info!("{name} refused the answer's form as a schema; it is told in words: {e}");
                     continue;
                 }
-                Err(e @ CallError::Api(_)) if matches!(&e, CallError::Api(a) if matches!(a.kind(), ApiErrorKind::RateLimit | ApiErrorKind::PaymentRequired)) => {
+                // No credit waits like a used-up plan; the SDK itself asks again after a rate limit.
+                Err(e @ CallError::Api(_)) if matches!(&e, CallError::Api(a) if a.kind() == ApiErrorKind::PaymentRequired) => {
                     return Err(UsedUp(call_failed(&name, &e).to_string()).into());
                 }
                 Err(e) => return Err(call_failed(&name, &e)),

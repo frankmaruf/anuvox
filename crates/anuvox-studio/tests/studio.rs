@@ -284,7 +284,7 @@ fn a_provider_translates_when_the_settings_say_so_and_waits_for_its_key() {
     // A provider translates; the assistant still asks Claude Code.
     let provider = Provider { name: "Stand-in".into(), kind: ProviderKind::Openai, base_url: stand_in.openai(), key: true };
     let (_, name) = Config::add_provider(&p.dirs, &provider).unwrap();
-    Config::change(&p.dirs, &[(&["translation", "provider"], Some(name.clone().into())), (&["translation", "model"], Some("stand-in-large".into()))]).unwrap();
+    Config::change(&p.dirs, &[(&["translation", "provider"], Some(name.clone().into())), (&["translation", "provider_model"], Some("stand-in-large".into()))]).unwrap();
     let secrets = Arc::new(Memory::default());
     let mut s = Studio::start(&p.dirs, secrets.clone()).unwrap();
     let wish = p.wish(Want { whole: true, ..Want::default() });

@@ -973,6 +973,13 @@ fn never_stands_still_without_need(connect: Connect) {
     // Asking again counts as new, so it is tried at once.
     c.apply(dub());
     assert_eq!(maker.last().unwrap().again, 1);
+    // So does a key entered after a failure; without a problem it changes nothing.
+    maker.say(News::Failed { key: maker.last().unwrap().key, target: "bn".into(), reason: "S has no key yet".into(), again_in: Some(Duration::from_secs(60)) });
+    runs(&mut c, "the key is missing");
+    c.apply(C::DubAgain);
+    assert_eq!(maker.last().unwrap().again, 2);
+    c.apply(C::DubAgain);
+    assert_eq!(maker.last().unwrap().again, 2, "no problem now");
     held(&mut c);
     c.apply(C::GoOn);
     runs(&mut c, "the user does not want to wait");

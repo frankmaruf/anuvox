@@ -225,6 +225,14 @@ impl Controller {
         }
     }
 
+    /// The dub being made, if it stopped with a problem, asked for again: that counts as new.
+    pub(super) fn dub_again(&mut self) -> Result<()> {
+        match self.state.making.as_ref().filter(|m| m.here && m.problem.is_some()).map(|m| (m.language.clone(), m.whole)) {
+            Some((language, whole)) => self.make_dub(&language, whole),
+            None => Ok(()),
+        }
+    }
+
     /// Another version of the dub that is heard, with a voice for each speaker or one for all.
     pub(super) fn voices(&mut self, each: bool) -> Result<()> {
         let key = self.item.as_ref().context("nothing is open")?.key.clone();

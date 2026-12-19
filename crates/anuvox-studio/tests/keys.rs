@@ -45,7 +45,7 @@ fn a_key_is_seen_only_by_its_service() {
         std::fs::write(
             dirs.config.join("config.toml"),
             format!(
-                "schema = 1\n[assistant]\nbackend = \"S\"\nmodel = \"stand-in-large\"\n[translation]\nprovider = \"S\"\nmodel = \"stand-in-large\"\n[[providers]]\nname = \"S\"\nkind = \"{kind}\"\nbase_url = \"{url}\"\n"
+                "schema = 1\n[assistant]\nbackend = \"S\"\nmodel = \"stand-in-large\"\n[translation]\nprovider = \"S\"\nprovider_model = \"stand-in-large\"\n[[providers]]\nname = \"S\"\nkind = \"{kind}\"\nbase_url = \"{url}\"\n"
             ),
         )
         .unwrap();

@@ -404,7 +404,7 @@ async fn prepare_file(dirs: &Dirs, config: &Config, media: Media, target: Lang, 
         with_claude.as_mut().expect("just made")
     } else {
         let t = &config.translation;
-        eprintln!("Translation: {} through {}, paid by its account", t.model, t.provider);
+        eprintln!("Translation: {} through {}, paid by its account", t.provider_model, t.provider);
         with_claude = None;
         with_key = api_translator(config, &anuvox_core::secrets::Keyring, target)?;
         &mut with_key

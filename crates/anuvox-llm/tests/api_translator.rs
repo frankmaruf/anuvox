@@ -89,8 +89,9 @@ async fn failures_are_told_plainly_and_no_credit_waits() {
         let e = translator(&s, kind, "stand-in-broke", "").translate(&items(1..3)).await.unwrap_err();
         assert!(e.is::<UsedUp>() && e.to_string().contains("no credit"), "{kind:?}: {e:#}");
     }
+    // A limit of requests a minute is tried again soon, not waited for like no credit.
     let e = translator(&s, ProviderKind::Openai, "stand-in-busy", "").translate(&items(1..3)).await.unwrap_err();
-    assert!(e.is::<UsedUp>(), "{e:#}");
+    assert!(!e.is::<UsedUp>() && e.to_string().contains("asks to wait"), "{e:#}");
     let provider = Provider { name: "Stand-in".into(), kind: ProviderKind::Openai, base_url: s.openai(), key: true };
     let mut wrong = ApiTranslator::new(provider.clone(), Some("sk-wrong".into()), "stand-in-large".into(), String::new(), lang::target("bn").unwrap()).unwrap();
     let e = wrong.translate(&items(1..3)).await.unwrap_err();
