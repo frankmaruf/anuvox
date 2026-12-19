@@ -167,8 +167,9 @@ fn chosen(dirs: &Dirs, target: &str) -> Option<String> {
     let c = Config::load(dirs).ok()?; // a file with a mistake changes nothing
     let t = &c.translation;
     Some(format!(
-        "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+        "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
         c.asr,
+        t.spend_cap,
         t.provider,
         t.provider_model,
         t.model,

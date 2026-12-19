@@ -9,11 +9,12 @@ use crate::{
     anthropic_api::AnthropicApi,
     local_server::{self, LocalSpec, Server},
     openai::OpenAi,
+    spending::{self, Meter},
     translation::{CutOff, PROMPT_VERSION, batch_message, read_answer, schema, system_prompt, take},
 };
 use anuvox_core::{
     config::{LocalModelConfig, Provider, ProviderKind, THIS_COMPUTER},
-    engine::{Hopeless, TranslateItem, Translator},
+    engine::{Hopeless, TranslateItem, Translator, UsedUp},
     lang::Lang,
 };
 use anyhow::{Result, anyhow, bail};
@@ -50,6 +51,10 @@ pub struct ApiTranslator {
     target: Lang,
     context_lines: usize,
     timeout: Duration,
+    /// Where what it costs is counted, the prices of its model, and the cap of this run.
+    meter: Arc<Meter>,
+    price: Option<(f64, f64)>,
+    cap: f64,
     glossary: BTreeMap<String, String>,
     /// Earlier batches as asked and as answered, the newest last, with their number of lines.
     earlier: VecDeque<(String, String, usize)>,
@@ -73,7 +78,26 @@ impl ApiTranslator {
             }
             ProviderKind::Local => bail!("the model on this computer is made with ApiTranslator::local"),
         };
-        Ok(ApiTranslator { via, id, target, context_lines: CONTEXT_LINES, timeout: ANSWER_TIMEOUT, glossary: BTreeMap::new(), earlier: VecDeque::new() })
+        Ok(ApiTranslator {
+            via,
+            id,
+            target,
+            context_lines: CONTEXT_LINES,
+            timeout: ANSWER_TIMEOUT,
+            meter: spending::session(),
+            price: None,
+            cap: 0.0,
+            glossary: BTreeMap::new(),
+            earlier: VecDeque::new(),
+        })
+    }
+
+    /// What its model costs, in dollars per million tokens read and written (0: not known), and
+    /// the most this run of Anuvox may spend (0: no limit). Counted on `meter`.
+    pub fn with_costs(mut self, price_in: f64, price_out: f64, cap: f64, meter: Arc<Meter>) -> ApiTranslator {
+        self.price = (price_in > 0.0 || price_out > 0.0).then_some((price_in.max(0.0), price_out.max(0.0)));
+        (self.cap, self.meter) = (cap.max(0.0), meter);
+        self
     }
 
     /// The model on this computer, as the settings describe it. Its server starts at the first
@@ -88,6 +112,9 @@ impl ApiTranslator {
             target,
             context_lines: settings.context_lines,
             timeout: Duration::from_secs(settings.answer_seconds.max(1)),
+            meter: spending::session(),
+            price: None,
+            cap: 0.0,
             glossary: BTreeMap::new(),
             earlier: VecDeque::new(),
         }
@@ -95,6 +122,13 @@ impl ApiTranslator {
 
     /// One batch, asked once.
     async fn once(&mut self, items: &[TranslateItem]) -> Result<Vec<(u32, String)>> {
+        let paid = !matches!(self.via, Via::Local { .. });
+        let spent = self.meter.now().dollars;
+        if paid && self.cap > 0.0 && spent >= self.cap {
+            return Err(
+                UsedUp(format!("${spent:.2} spent on translating in this run of Anuvox, which reaches its limit of ${:.2}: raise it in Settings, Dubbing", self.cap)).into()
+            );
+        }
         // The schema as the services can enforce it: every object closed, every field required.
         let form = anthropic::json_schema::transform(schema());
         let system = format!("{} Answer with one JSON object and nothing else, of this form: {form}", system_prompt(self.target, &self.glossary));
@@ -123,7 +157,10 @@ impl ApiTranslator {
                 }
             }
         };
-        let text = tokio::time::timeout(timeout, asked).await.map_err(|_| anyhow!("no answer came in {} s", timeout.as_secs()))??;
+        let (text, tokens) = tokio::time::timeout(timeout, asked).await.map_err(|_| anyhow!("no answer came in {} s", timeout.as_secs()))??;
+        if paid {
+            self.meter.add(tokens, self.price, items.iter().map(|i| i.seconds).sum());
+        }
         let rows = take(read_answer(&text)?, items, &mut self.glossary);
         let answered = json!({"lines": rows.iter().map(|(id, text)| json!({"id": id, "text": text})).collect::<Vec<_>>(), "names": []});
         self.earlier.push_back((message, answered.to_string(), items.len()));

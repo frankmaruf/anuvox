@@ -474,6 +474,9 @@ async fn prepare_file(dirs: &Dirs, config: &Config, media: Media, target: Lang, 
     progress.close();
     let dub = result?;
     summary(&media, &dub, began.elapsed().as_secs_f64());
+    if with_claude.is_none() && config.translation.provider != THIS_COMPUTER {
+        eprintln!("Translation in this run: {}", anuvox_llm::spending::session().now().words());
+    }
     if let Some(t) = with_claude.as_ref().filter(|t| t.usage >= 0.8) {
         eprintln!("Note: this Claude profile has used {:.0}% of a usage window.", t.usage * 100.0);
     }

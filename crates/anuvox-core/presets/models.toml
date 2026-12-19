@@ -14,7 +14,7 @@
 id = "whisper-large-v3-turbo"
 role = "recognition"
 title = "Whisper large-v3-turbo"
-about = "Hears 99 languages; the best of those measured on this computer's graphics chip. With Silero's voice detection."
+about = "99 languages; the best of those measured on this computer's graphics chip. With Silero's voice detection."
 license = "MIT"
 
 [[model.file]]
@@ -52,7 +52,7 @@ sha256 = "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"
 id = "omnivoice"
 role = "voice"
 title = "OmniVoice"
-about = "Speaks English, Hindi, Bengali and 600 more languages, with a voice made up for each speaker. Needs the omnivoice-tts program."
+about = "English, Hindi, Bengali and 600 more languages, with a voice made up for each speaker. Needs the omnivoice-tts program."
 license = "Apache-2.0"
 
 [[model.file]]
@@ -71,7 +71,7 @@ sha256 = "75204fa566a8e30984e7a1066da6557184c9fd099c8f1bc0cb5b9415edfec255"
 id = "campplus-speakers"
 role = "speakers"
 title = "CAM++ speaker prints"
-about = "Tells speakers apart, so that each gets a voice of their own."
+about = "So that each speaker gets a voice of their own."
 license = "Apache-2.0"
 
 [[model.file]]

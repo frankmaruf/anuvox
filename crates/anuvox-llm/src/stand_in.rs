@@ -242,7 +242,9 @@ fn openai_translation(body: &Value, model: &str) -> (&'static str, &'static str,
     } else {
         (json!(translated(last, model)), "stop")
     };
-    let reply = json!({"id": "chatcmpl-2", "object": "chat.completion", "model": model, "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": finish}]});
+    // As services count them: here a thousand tokens read, and ten written for each line.
+    let usage = json!({"prompt_tokens": 1000, "completion_tokens": 10 * lines, "total_tokens": 1000 + 10 * lines});
+    let reply = json!({"id": "chatcmpl-2", "object": "chat.completion", "model": model, "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": finish}], "usage": usage});
     ("200 OK", "application/json", reply.to_string())
 }
 

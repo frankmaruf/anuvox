@@ -188,7 +188,7 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         ("settings-rest", 500, Box::new(|app| { key(app, "q"); key(app, " "); key(app, "m") }), Box::new(move |app| app.get_settings() && state().status == Status::Paused && !state().muted)),
         ("settings-picture", 600, Box::new(|app| { click(app, 84.0, 155.0); click(app, 1153.0, 130.0) }), Box::new(|_| file().contains("hardware_decoding = false"))),
         // From here with real clicks at the places a person would click.
-        ("settings-playback", 700, Box::new(|app| { click(app, 100.0, 109.0); click(app, 1022.0, 333.0) }), Box::new(|_| file().contains("wheel = \"seek\""))),
+        ("settings-playback", 700, Box::new(|app| { click(app, 100.0, 109.0); click(app, 1022.0, 403.0) }), Box::new(|_| file().contains("wheel = \"seek\""))),
         ("settings-languages", 900, Box::new(|app| {
             click(app, 100.0, 201.0);
             click(app, 1128.0, 126.0);
@@ -299,7 +299,7 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         ("settings-local-only-off", 600, Box::new(|app| app.global::<Settings>().invoke_switch("local_only".into(), false)), Box::new(|_| !file().contains("local_only"))),
         ("settings-models", 600, Box::new(|app| click(app, 100.0, 477.0)), Box::new(|app| {
             let rows = app.global::<Settings>().get_rows();
-            rows.iter().filter(|r| r.id.starts_with("model:")).count() >= 6 && rows.iter().any(|r| r.id == "model:whisper-large-v3-turbo" && r.note.contains("the settings use it"))
+            rows.iter().filter(|r| r.id.starts_with("model:")).count() >= 6 && rows.iter().any(|r| r.id == "model:omnivoice" && r.note.contains("the settings use it") && r.options.row_data(0).is_some_and(|o| o == "Download 945 MB"))
         })),
         ("settings-typed-and-left", 900, Box::new(|app| {
             click(app, 100.0, 523.0);
@@ -416,12 +416,12 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         // Another backend in the middle of the conversation: it is told what was said.
         ("assistant-other-backend", 5000, Box::new(|app| {
             let g = app.global::<Chat>();
-            g.invoke_choose_backend(1);
+            g.invoke_choose_backend(2);
             g.invoke_choose_model("stand-in-large".into());
             g.invoke_send("And now?".into());
         }), Box::new(|app| {
             let g = app.global::<Chat>();
-            g.get_backend() == 1 && g.get_turns().iter().any(|t| t.who == "answer" && t.text == "You asked: And now? Earlier questions: 1.")
+            g.get_backend() == 2 && g.get_turns().iter().any(|t| t.who == "answer" && t.text == "You asked: And now? Earlier questions: 1.")
         })),
         // A tool wants to write: the panel comes back by itself, and asks.
         ("assistant-wish", 6000, Box::new(|app| {

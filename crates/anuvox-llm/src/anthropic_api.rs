@@ -102,7 +102,7 @@ impl AnthropicApi {
     /// One answer that should be a JSON object of `schema`, for translating (FR-AI-006): no
     /// tools. `turns` alternate, the user's first. The form is given as a schema; a service that
     /// refuses that (400) is told it in words only, from then on.
-    pub(crate) async fn complete_json(&mut self, system: &str, turns: &[(bool, String)], schema: &serde_json::Value) -> Result<String> {
+    pub(crate) async fn complete_json(&mut self, system: &str, turns: &[(bool, String)], schema: &serde_json::Value) -> Result<(String, crate::spending::Tokens)> {
         let name = self.provider.name.clone();
         let messages: Vec<MessageParam> = turns.iter().map(|(user, t)| if *user { MessageParam::user(t.clone()) } else { MessageParam::assistant(t.clone()) }).collect();
         let effort = self.effort().await;
@@ -146,7 +146,12 @@ impl AnthropicApi {
                     Err(Hopeless(format!("{name} declined to translate these lines{}", why.map(|w| format!(": {w}")).unwrap_or_default())).into())
                 }
                 Some(StopReason::MaxTokens) => Err(crate::translation::CutOff(format!("{name}'s answer was cut off at the model's length limit; choose another model")).into()),
-                _ => Ok(reply.text()),
+                _ => {
+                    let u = &reply.usage;
+                    let read = u.input_tokens + u.cache_creation_input_tokens.unwrap_or(0) + u.cache_read_input_tokens.unwrap_or(0);
+                    let tokens = crate::spending::Tokens { input: u64::try_from(read).unwrap_or(0), output: u64::try_from(u.output_tokens).unwrap_or(0) };
+                    Ok((reply.text(), tokens))
+                }
             };
         }
     }

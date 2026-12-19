@@ -108,7 +108,7 @@ impl OpenAi {
     /// One answer that should be a JSON object of `schema`, for translating (FR-AI-006): no
     /// tools, no stream. `turns` alternate, the user's first. A service that refuses the way the
     /// JSON is asked for (400) is asked the next way, and keeps to that.
-    pub(crate) async fn complete_json(&mut self, system: &str, turns: &[(bool, String)], schema: &Value) -> Result<String> {
+    pub(crate) async fn complete_json(&mut self, system: &str, turns: &[(bool, String)], schema: &Value) -> Result<(String, crate::spending::Tokens)> {
         let name = self.provider.name.clone();
         let mut messages = vec![json!({"role": "system", "content": system})];
         messages.extend(turns.iter().map(|(user, text)| json!({"role": if *user { "user" } else { "assistant" }, "content": text})));
@@ -153,7 +153,8 @@ impl OpenAi {
             if let Some(why) = choice["message"]["refusal"].as_str().filter(|w| !w.is_empty()) {
                 return Err(Hopeless(format!("{name} declined to translate these lines: {why}")).into());
             }
-            return choice["message"]["content"].as_str().map(String::from).with_context(|| format!("{name} gave no text"));
+            let tokens = crate::spending::Tokens { input: v["usage"]["prompt_tokens"].as_u64().unwrap_or(0), output: v["usage"]["completion_tokens"].as_u64().unwrap_or(0) };
+            return choice["message"]["content"].as_str().map(|t| (t.to_string(), tokens)).with_context(|| format!("{name} gave no text"));
         }
     }
 

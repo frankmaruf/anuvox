@@ -96,6 +96,8 @@ pub struct About {
     pub free: Option<u64>,
     /// The first click of a removal, waiting for the second: "model:ID".
     pub sure: String,
+    /// What paid translating has cost in this run of Anuvox, in words.
+    pub spent: String,
 }
 
 /// Where a model stands.
@@ -295,6 +297,14 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
             let note = format!("Its account pays for what it translates. Kept in the system's keyring, never in the settings file. Now: {}", key_of(&p.name));
             add(section, "translation_key", &format!("Key for {}", p.name), note, Kind::Secret(key_of(&p.name)));
         }
+        // What it costs (FR-ENG-005): prices as the service lists them, none assumed.
+        let price = if t.price_in > 0.0 || t.price_out > 0.0 { format!("{} / {}", t.price_in, t.price_out) } else { String::new() };
+        let note = "Dollars per million tokens read / written, as the service lists them for this model, then Enter. For an estimate of what dubs cost";
+        add(section, "translation_price", "Price of the model", note.into(), Kind::Text(price));
+        let cap = if t.spend_cap > 0.0 { format!("{}", t.spend_cap) } else { String::new() };
+        let note = "Dollars in one run of Anuvox, then Enter. When it is reached the dub waits, until it is raised. Empty: no limit";
+        add(section, "spend_cap", "Spend at most", note.into(), Kind::Text(cap));
+        add(section, "spent", "Spent in this run of Anuvox", about.spent.clone(), Kind::Fact);
     } else {
         let account = |name: &str| about.accounts.get(name).cloned().unwrap_or_default();
         let usual = ("Claude Code as it is installed".to_string(), account(""));
@@ -510,10 +520,26 @@ pub fn edit(c: &Config, id: &str, input: Input) -> Vec<Edit> {
             if name.as_deref().unwrap_or_default() == c.translation.provider {
                 return vec![];
             }
-            // A model of one service is no model of another; Claude Code's own stays as it is.
-            vec![(vec!["translation".to_string(), "provider".into()], name.map(Into::into)), (vec!["translation".to_string(), "provider_model".into()], None)]
+            // A model of one service is no model of another, nor its price; Claude Code's own stays as it is.
+            let at = |k: &str| vec!["translation".to_string(), k.to_string()];
+            vec![(at("provider"), name.map(Into::into)), (at("provider_model"), None), (at("price_in"), None), (at("price_out"), None)]
         }
         ("translation_model", Input::Text(m)) => vec![(vec!["translation".to_string(), "provider_model".into()], (!m.trim().is_empty()).then(|| m.trim().into()))],
+        ("translation_price", Input::Text(text)) => {
+            // "0.40 / 2.00", "0.4 2", "0,4; 2": two numbers, read and written.
+            let numbers: Vec<f64> = text.split(|c: char| !(c.is_ascii_digit() || c == '.')).filter(|n| !n.is_empty()).filter_map(|n| n.parse().ok()).collect();
+            let (i, o) = match numbers[..] {
+                [i, o, ..] => (i, o),
+                [both] => (both, both),
+                [] => (0.0, 0.0),
+            };
+            let at = |k: &str| vec!["translation".to_string(), k.to_string()];
+            vec![(at("price_in"), (i > 0.0).then(|| i.into())), (at("price_out"), (o > 0.0).then(|| o.into()))]
+        }
+        ("spend_cap", Input::Text(text)) => {
+            let cap = text.trim().trim_start_matches('$').trim().parse::<f64>().unwrap_or(0.0);
+            vec![(vec!["translation".to_string(), "spend_cap".into()], (cap > 0.0).then(|| cap.into()))]
+        }
         ("profile", Input::Pick(n)) => {
             let name = n.checked_sub(1).and_then(|i| c.claude_profiles.get(i)).map(|p| p.name.as_str());
             vec![(vec!["translation".to_string(), "profile".into()], name.map(Into::into))]
@@ -757,5 +783,28 @@ mod tests {
         assert_eq!(words(small, Held::There, false), ["Use", "Remove"], "another recogniser is in use");
         assert_eq!(words(large, Held::There, true), ["Really remove?"], "in use: only removed, after asking twice");
         assert_eq!(words(voice, Held::There, false), ["Remove"], "there is only one voice to use");
+    }
+
+    #[test]
+    fn a_paid_translator_has_a_price_and_a_limit_and_shows_what_it_spent() {
+        let mut p = Place::new();
+        let (c, _) = Config::add_provider(&p.dirs, &anuvox_core::config::provider_presets()[1]).unwrap();
+        p.config = c;
+        p.change("translate_with", Input::Pick(2));
+        let about = About { spent: "52,300 tokens in, 10,000 out · about $0.04".into(), ..Default::default() };
+        let rows = all(&p.config, &Keys::new(&p.config.shortcuts).0, &about);
+        assert!(rows.iter().any(|s| s.id == "spent" && s.note.contains("about $0.04")));
+        let text = p.change("translation_price", Input::Text("0.40 / 2.00".into()));
+        assert!(text.contains("price_in = 0.4\n") && text.contains("price_out = 2.0\n"), "{text}");
+        assert!(matches!(p.kind("translation_price"), Kind::Text(t) if t == "0.4 / 2"));
+        assert!(p.change("spend_cap", Input::Text("$5".into())).contains("spend_cap = 5.0\n"));
+        assert!(!p.change("spend_cap", Input::Text(String::new())).contains("spend_cap"));
+        // Another translator: another price.
+        let text = p.change("translate_with", Input::Pick(0));
+        assert!(!text.contains("price_"), "{text}");
+        // Claude Code and the model on this computer have none to give.
+        p.change("translate_with", Input::Pick(1));
+        let rows = all(&p.config, &Keys::new(&p.config.shortcuts).0, &About::default());
+        assert!(!rows.iter().any(|s| s.id == "translation_price" || s.id == "spend_cap"));
     }
 }

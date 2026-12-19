@@ -496,6 +496,7 @@ impl Page {
             models_folder: models::folder(&self.dirs),
             free: if section == settings::MODELS { models::free_space(&models::folder(&self.dirs)) } else { None },
             sure: self.sure.borrow().clone(),
+            spent: anuvox_llm::spending::session().now().words(),
         };
         drop(c);
         self.show_guide_account();
@@ -760,7 +761,7 @@ impl Page {
     /// For sliders, which send a value for every pixel, and fields as they are typed in.
     pub fn later(self: &Rc<Self>, id: &str, input: Input) {
         // A model's name half typed can be the name of another, dearer one: it counts on Enter.
-        if matches!(id, "translation_model" | "assistant_model") {
+        if matches!(id, "translation_model" | "assistant_model" | "translation_price" | "spend_cap") {
             return;
         }
         let new = settings::edit(&self.config.borrow(), id, input);

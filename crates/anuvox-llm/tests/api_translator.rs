@@ -121,3 +121,28 @@ async fn anthropics_api_translates_with_a_schema_and_the_effort_where_the_model_
     let formats: Vec<bool> = asked(&s).iter().rev().take(3).map(|b| b["output_config"]["format"].is_null()).collect();
     assert_eq!(formats, [true, true, false], "newest first");
 }
+
+#[tokio::test]
+async fn what_translating_costs_is_counted_and_a_limit_pauses_it() {
+    use anuvox_llm::spending::{Meter, Tokens};
+    let s = StandIn::start().await.unwrap();
+    let meter = std::sync::Arc::new(Meter::default());
+    // A thousand tokens read per batch and ten written per line, at $0.50 and $2 per million.
+    let mut t = translator(&s, ProviderKind::Openai, "stand-in-large", "").with_costs(0.5, 2.0, 0.0012, meter.clone());
+    t.translate(&items(1..5)).await.unwrap();
+    let spent = meter.now();
+    assert_eq!(spent.tokens, Tokens { input: 1000, output: 40 });
+    assert!((spent.dollars - 0.00058).abs() < 1e-9 && (spent.film_seconds - 8.0).abs() < 1e-9, "{spent:?}");
+    t.translate(&items(5..9)).await.unwrap();
+    // $0.00116 so far, under the limit of $0.0012: one more batch is asked, and then no more.
+    t.translate(&items(9..13)).await.unwrap();
+    let before = asked(&s).len();
+    let e = t.translate(&items(13..17)).await.unwrap_err();
+    assert!(e.is::<UsedUp>() && e.to_string().contains("raise it in Settings"), "{e:#}");
+    assert_eq!(asked(&s).len(), before, "nothing asked over the limit");
+    // Anthropic's API counts the same way; with no price the tokens are counted, not dollars.
+    let other = std::sync::Arc::new(Meter::default());
+    let mut a = translator(&s, ProviderKind::Anthropic, "stand-in-large", "").with_costs(0.0, 0.0, 0.0, other.clone());
+    a.translate(&items(1..3)).await.unwrap();
+    assert_eq!((other.now().tokens, other.now().dollars, other.now().unpriced), (Tokens { input: 50, output: 9 }, 0.0, true));
+}

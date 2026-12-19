@@ -2,7 +2,7 @@
 
 Listen to a video in your own language: Anuvox recognizes the speech of a film, translates it and speaks it in Bengali, Hindi or English, in time with the picture.
 
-Status: the window plays films, dubs them while they are watched, and shows what is said. The same works from the command line. New and little used so far. What it should become is in [anuvox-requirements.md](anuvox-requirements.md), the measurements behind the design are in [M0-results.md](M0-results.md), [M1-results.md](M1-results.md), [M2-progress.md](M2-progress.md), [M3-progress.md](M3-progress.md), [M4-progress.md](M4-progress.md) and [M5-progress.md](M5-progress.md).
+Status: the window plays films, dubs them while they are watched, and shows what is said. The same works from the command line. New and little used so far. What it should become is in [anuvox-requirements.md](anuvox-requirements.md), the measurements behind the design are in [M0-results.md](M0-results.md), [M1-results.md](M1-results.md), [M2-progress.md](M2-progress.md), [M3-progress.md](M3-progress.md), [M4-progress.md](M4-progress.md), [M5-progress.md](M5-progress.md) and [M6-progress.md](M6-progress.md).
 
 ## Use
 
@@ -20,6 +20,9 @@ anuvox export film.mkv                   # transcript and translation as SRT fil
 anuvox transcribe film.mkv               # only recognize the speech, print it as SRT
 anuvox dubs film.mkv                     # all dubs made for a file; choose one with --dub NUMBER
 anuvox profile list                      # Claude Code profiles, and which one translation uses
+anuvox models                            # models to download, their size, and which are there and in use
+anuvox models download qwen3.5-4b        # a model for translating on this computer; `models use NAME` uses it
+anuvox backup anuvox.tar                 # everything in one file (not the keys); `anuvox restore anuvox.tar`
 ```
 
 In the window, the button with the wave dubs the film while you watch. The film waits a moment for the voice, about half a minute the first time. A right click on it offers the other languages and preparing the whole film. The first time, a short guide asks for your language. Every speaker gets a voice of their own (man, woman or child) when `anuvox-speakers` is installed (tools/speakers). The dub menu also corrects the language the film was heard as, and lists the versions of a dub to choose or delete. Dub sound is kept within 5 GB; the dubs heard longest ago give theirs up first, and their words stay.
@@ -29,6 +32,8 @@ A film with subtitles, inside it or beside it (`film.en.srt`), is dubbed from th
 Addresses work like files: paste one (Ctrl+V) to play it, choose its quality under More, Quality, and dub it with the same button; `anuvox prepare ADDRESS --to bn` prepares one ahead. The site's subtitles are used where they fit. When a site refuses one format of a video, Anuvox takes another. Settings, Advanced, "Keep yt-dlp current" fetches yt-dlp from its makers and keeps it so. See [M4-progress.md](M4-progress.md).
 
 Ask about the film with Ctrl+K or the speech bubble at the top: Claude Code answers with your Claude login, or a service you add in Settings, Assistant (Anthropic, OpenAI, DeepSeek, Moonshot, OpenRouter, a server on this computer), with its key kept in the system keyring. The conversation goes on when you change the backend. Before Claude Code writes a file, runs a command, goes on the internet or reads outside the folders you allowed, it asks you; words spoken in a film never act by themselves. Translating for dubs can go through such a service too, instead of Claude Code (Settings, Dubbing, Who translates). See [M5-progress.md](M5-progress.md).
+
+**With no account and no internet:** under Who translates (and Who answers), "This computer" is a model Anuvox runs itself with llama.cpp's server (`sudo apt install llama.cpp-tools`). Settings, Models downloads one, with its size shown first, and every model the dub needs; a stopped download goes on where it stopped. Settings, Privacy, "Only on this computer" refuses Claude Code and every service elsewhere. See [M6-progress.md](M6-progress.md).
 
 The original file is only ever read. `--from ja` overrides the detected language. Each language keeps its own dub; `play --to hi` or `--to original` chooses one, and the choice is remembered for that film.
 
@@ -63,15 +68,17 @@ All keys can be changed in the window under Settings, Shortcuts. In the settings
 
 - `ffmpeg`, `mpv`
 - whisper.cpp tools (`whisper-cli`, `whisper-vad-speech-segments`) and, for GPU speed, its Vulkan backend
-- Claude Code, logged in, for translation, or a service reached with a key (`[translation] provider` and `provider_model`)
+- Claude Code, logged in, for translation, or a service reached with a key (`[translation] provider` and `provider_model`), or llama.cpp's `llama-server` (package `llama.cpp-tools`) and a model from Settings, Models, to translate on this computer
 - A voice engine: `omnivoice-tts` from [omnivoice.cpp](https://github.com/ServeurpersoCom/omnivoice.cpp) (tested at commit `c860954`), or `espeak-ng` as a robotic fallback
-- Models in `~/.local/share/anuvox/models/` (names in the settings)
+- Models in `~/.local/share/anuvox/models/` (names in the settings): Settings, Models or `anuvox models` downloads them
 
 Settings are in `~/.config/anuvox/config.toml`. Add a Claude profile with `anuvox profile add NAME FOLDER` and choose it with `anuvox profile use NAME`. `player.audio_languages` and `player.subtitle_languages` choose tracks by language, for example `["ja", "jpn"]`.
 
 Privacy: audio never leaves the machine. The recognized text goes to Claude for translation, or to the provider chosen to translate.
 
-Moving to another computer: copy `~/.local/share/anuvox/` and `~/.config/anuvox/`. Dubs are found again by the content of the film, also when the file was renamed or moved.
+Moving to another computer: `anuvox backup FILE` there, `anuvox restore FILE` here (keys are entered again; models downloaded again, or `--with-models`). Copying `~/.local/share/anuvox/` and `~/.config/anuvox/` works too. Dubs are found again by the content of the film, also when the file was renamed or moved.
+
+Installing: `tools/package-deb.sh out/` builds a Debian package (`sudo apt install ./out/anuvox_*.deb`): Anuvox appears among the programs and in the file manager's "Open with" for every film and sound file mpv plays. A film opened from there while Anuvox is open plays in that window.
 
 ## Add a voice engine
 
@@ -97,6 +104,8 @@ tools/hidden-screen.sh tools/window-tour.sh out film.mkv   # clicks through the 
 tools/hidden-screen.sh tools/window-check.sh film.mkv      # measures it: first picture, lost pictures, seeks
 tools/hidden-screen.sh tools/drop-check.sh a.mkv b.mkv     # drags real files onto it with a simulated mouse
 tools/play-through.sh film.mkv bn          # plays a whole film silently and finds every dubbed line in the sound
+tools/offline-check.sh film.mkv 120 llama-server MODEL.gguf en hi bn   # prepare and play with no network at all
+tools/package-deb.sh out && tools/hidden-screen.sh tools/package-check.sh out/anuvox_*.deb a.mkv b.mkv
 tools/windows-test.sh film.mkv 4k.mkv out   # packs the picture test for a Windows computer
 tools/check-dub.py film.anuvox.mkv latest   # finds every line in a finished dub track
 ```

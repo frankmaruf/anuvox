@@ -115,6 +115,20 @@ pub struct TranslationConfig {
     /// Claude Code's, which a provider never changes.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub provider_model: String,
+    /// What the provider's model costs, in dollars per million tokens read and written, as the
+    /// service lists it; 0 is not known. Prices change, so none is assumed (FR-ENG-005).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub price_in: f64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub price_out: f64,
+    /// The most translating may cost in one run of Anuvox, in dollars; reached, the dub waits.
+    /// 0: no limit.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub spend_cap: f64,
+}
+
+fn is_zero(x: &f64) -> bool {
+    *x == 0.0
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -535,7 +549,16 @@ impl Default for AssistantConfig {
 
 impl Default for TranslationConfig {
     fn default() -> Self {
-        TranslationConfig { model: "sonnet".into(), effort: "low".into(), profile: String::new(), provider: String::new(), provider_model: String::new() }
+        TranslationConfig {
+            model: "sonnet".into(),
+            effort: "low".into(),
+            profile: String::new(),
+            provider: String::new(),
+            provider_model: String::new(),
+            price_in: 0.0,
+            price_out: 0.0,
+            spend_cap: 0.0,
+        }
     }
 }
 
@@ -690,8 +713,9 @@ impl Config {
             }
             // Claude Code translates again, with its own model as it was.
             if known.translation.provider == name {
-                set(file.as_table_mut(), &["translation", "provider"], None)?;
-                set(file.as_table_mut(), &["translation", "provider_model"], None)?;
+                for key in ["provider", "provider_model", "price_in", "price_out"] {
+                    set(file.as_table_mut(), &["translation", key], None)?;
+                }
             }
             Ok(())
         })

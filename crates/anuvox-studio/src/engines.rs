@@ -97,7 +97,8 @@ pub fn api_translator(dirs: &Dirs, config: &Config, secrets: &dyn Secrets, targe
     } else {
         None
     };
-    ApiTranslator::new(p, key, config.translation.provider_model.clone(), config.translation.effort.clone(), target)
+    let t = &config.translation;
+    Ok(ApiTranslator::new(p, key, t.provider_model.clone(), t.effort.clone(), target)?.with_costs(t.price_in, t.price_out, t.spend_cap, anuvox_llm::spending::session()))
 }
 
 /// What tells speakers apart, if it is wanted and there.

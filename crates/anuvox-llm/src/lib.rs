@@ -8,5 +8,6 @@ pub mod claude_code;
 pub mod local_server;
 pub mod openai;
 mod process;
+pub mod spending;
 pub mod stand_in;
 pub(crate) mod translation;

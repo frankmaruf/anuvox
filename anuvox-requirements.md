@@ -623,6 +623,8 @@ Provider layer, chat panel, Claude Code as the default assistant backend, Anthro
 
 The "S" items of section 5.0 in an order the owner picks, model download manager, "local only" switch, cost meter for optional paid engines, Linux packages with file associations.
 
+**Built 2026-12-19; accepted once the check has run with llama.cpp's real server and the installed package has opened a film from the file manager:** see M6-progress.md.
+
 **Decided 2026-12-19:** started before M5 is accepted, at the owner's request ("if we can process M6 then do it"). M5 waits only on a key the owner has to enter; nothing in M6 depends on how that try goes. The "S" items wait until the M items and the acceptance check are done; the owner left their order to Anuvox.
 
 **Done when:** with the network disconnected, both `anuvox prepare` on a new, uncached file and playback of the result succeed with a local translation model, in at least English, and in Hindi and Bengali if M0 found workable local voices. The installed package opens media files from the file manager.
