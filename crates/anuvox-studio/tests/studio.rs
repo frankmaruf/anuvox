@@ -155,7 +155,14 @@ fn dubs_a_film_from_the_internet_and_says_why_not_where_it_cannot() {
     });
     assert!(reason.contains("not one that Anuvox can play from") && again.is_none(), "{reason}");
     drop(s);
-    assert!(p.running().is_empty(), "{:?}", p.running());
+    // The translator's Claude Code ends a moment later, on a thread of its own.
+    let ended = (0..150).any(|_| {
+        p.running().is_empty() || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            false
+        }
+    });
+    assert!(ended, "{:?}", p.running());
 }
 
 #[test]
@@ -173,7 +180,14 @@ fn the_sound_comes_in_another_format_when_the_site_refuses_one() {
     there.sort();
     assert_eq!(there, [format!("{}.mkv", anuvox_core::online::file_stem(&key))], "the whole sound, and nothing of the refused one");
     drop(s);
-    assert!(p.running().is_empty(), "{:?}", p.running());
+    // The translator's Claude Code ends a moment later, on a thread of its own.
+    let ended = (0..150).any(|_| {
+        p.running().is_empty() || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            false
+        }
+    });
+    assert!(ended, "{:?}", p.running());
 }
 
 #[test]

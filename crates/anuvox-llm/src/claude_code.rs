@@ -92,7 +92,8 @@ pub struct ClaudeTranslator {
 }
 
 struct Session {
-    child: Child,
+    /// Taken when it ends.
+    child: Option<Child>,
     /// Closed to let Claude Code end by itself.
     stdin: Option<ChildStdin>,
     out: Lines<BufReader<ChildStdout>>,
@@ -104,9 +105,12 @@ struct Session {
 }
 
 impl Drop for Session {
-    /// Ends Claude Code so that it tidies up after itself (crate::process).
+    /// Ends Claude Code so that it tidies up after itself (crate::process), on a thread of its
+    /// own: nothing goes on with a translating session, and the dub need not wait.
     fn drop(&mut self) {
-        crate::process::end(&mut self.child, &mut self.stdin, self.busy);
+        if let Some(child) = self.child.take() {
+            crate::process::end_later(child, self.stdin.take(), self.busy);
+        }
     }
 }
 
@@ -197,7 +201,7 @@ impl ClaudeTranslator {
             .spawn()
             .with_context(|| format!("cannot start Claude Code at {}", self.claude.binary.display()))?;
         let (stdin, stdout) = (child.stdin.take().context("stdin")?, child.stdout.take().context("stdout")?);
-        Ok(Session { child, stdin: Some(stdin), out: BufReader::new(stdout).lines(), lines: 0, busy: false, _dir: dir })
+        Ok(Session { child: Some(child), stdin: Some(stdin), out: BufReader::new(stdout).lines(), lines: 0, busy: false, _dir: dir })
     }
 
     async fn ask(&mut self, message: &str, lines: usize) -> Result<Answer> {
@@ -216,7 +220,11 @@ impl ClaudeTranslator {
         stdin.flush().await?;
         loop {
             let Some(line) = s.out.next_line().await? else {
-                bail!("Claude Code stopped unexpectedly ({})", s.child.wait().await?);
+                let status = match s.child.as_mut() {
+                    Some(c) => c.wait().await?.to_string(),
+                    None => "ended".into(),
+                };
+                bail!("Claude Code stopped unexpectedly ({status})");
             };
             // Unknown events and fields are ignored: the format may grow.
             let Ok(event) = serde_json::from_str::<Value>(&line) else { continue };
@@ -354,10 +362,22 @@ mod tests {
         // Ended when told other names and at the end, it is let tidy up after itself.
         let listed = || std::fs::read_dir(dir.path()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("running.")).count();
         assert_eq!(listed(), 1);
+        // It ends on a thread of its own, so the translation does not wait for it.
+        let gone = |listed: &dyn Fn() -> usize| {
+            for _ in 0..150 {
+                if listed() == 0 {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            false
+        };
+        let since = std::time::Instant::now();
         t.learn(BTreeMap::from([("Aiko".to_string(), "আইকো".to_string())]));
-        assert_eq!(listed(), 0, "ended by a signal");
+        assert!(since.elapsed() < std::time::Duration::from_millis(200), "the caller waited");
+        assert!(gone(&listed), "ended by a signal");
         t.translate(&[item(1, "x")]).await.unwrap();
         drop(t);
-        assert_eq!(listed(), 0, "ended by a signal");
+        assert!(gone(&listed), "ended by a signal");
     }
 }

@@ -270,7 +270,7 @@ async fn work(dirs: &Dirs, secrets: &dyn Secrets, mut asks: UnboundedReceiver<As
         let Some((_, _, backend)) = current.as_mut() else { continue };
         let (events, mut seen) = unbounded_channel();
         let (decide, mut decisions) = unbounded_channel();
-        let mut forget = false;
+        let (mut forget, mut told) = (false, false);
         let result = {
             let answering = backend.answer(&conversation, &film, &events, &mut decisions);
             tokio::pin!(answering);
@@ -280,7 +280,15 @@ async fn work(dirs: &Dirs, secrets: &dyn Secrets, mut asks: UnboundedReceiver<As
                     Some(e) = seen.recv() => tell.send(news(&key, e)).ok().map_or((), drop),
                     a = asks.recv() => match a {
                         Some(Ask::Decide { id, decision }) => drop(decide.send((id, decision))),
-                        Some(Ask::Stop) | None => break None,
+                        Some(Ask::Stop) | None => {
+                            // Told at once: ending Claude Code, when the answer is dropped, takes a moment.
+                            while let Ok(e) = seen.try_recv() {
+                                tell.send(news(&key, e)).ok();
+                            }
+                            tell.send(failed("stopped".into(), &want.backend)).ok();
+                            told = true;
+                            break None;
+                        }
                         Some(Ask::Trust(t)) => trusted = t,
                         Some(Ask::History { key: k }) => {
                             let said = library.conversation(&k).map(|c| c.said).unwrap_or_default();
@@ -320,7 +328,9 @@ async fn work(dirs: &Dirs, secrets: &dyn Secrets, mut asks: UnboundedReceiver<As
                 if forget {
                     library.save_conversation(&key, &Conversation::default()).ok();
                 }
-                tell.send(failed("stopped".into(), &want.backend)).ok();
+                if !told {
+                    tell.send(failed("stopped".into(), &want.backend)).ok();
+                }
             }
         }
     }

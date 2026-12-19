@@ -72,6 +72,8 @@ if [ -n "$assistant" ]; then
   exit 0
 fi
 echo started >> "$CLAUDE_CONFIG_DIR/started"
+running="$CLAUDE_CONFIG_DIR/running.$$"; touch "$running" 2>/dev/null
+trap 'sleep 0.3; rm -f "$running"' EXIT; trap 'exit 143' TERM # tidying up takes Claude Code a while
 while read -r line; do
   echo asked >> "$CLAUDE_CONFIG_DIR/log"
   behave=$(cat "$CLAUDE_CONFIG_DIR/behave" 2>/dev/null)

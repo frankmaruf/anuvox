@@ -13,37 +13,85 @@ const CLOSE_WAIT: Duration = Duration::from_secs(2);
 /// How long a busy Claude Code is given to end on SIGTERM.
 const TERM_WAIT: Duration = Duration::from_secs(1);
 
-/// Ends a Claude Code process that leads a process group of its own, with everything it
-/// started. `busy`: it is answering, so it is not waited for.
-pub(crate) fn end(child: &mut Child, stdin: &mut Option<ChildStdin>, busy: bool) {
-    #[cfg(unix)]
-    if let Some(pid) = child.id().and_then(|p| i32::try_from(p).ok()) {
-        let below;
-        if busy {
-            signal(-pid, libc::SIGSTOP); // held still, so that it starts nothing meanwhile
-            below = descendants(pid);
-            for d in below.iter().filter(|d| d.group != pid) {
-                // A group is ended whole only when its leader descends from Claude Code too.
-                signal(if below.iter().any(|l| l.pid == d.group) { -d.group } else { d.pid }, libc::SIGKILL);
-            }
-            *stdin = None;
-            signal(pid, libc::SIGTERM);
-            signal(-pid, libc::SIGCONT);
-            wait(child, TERM_WAIT);
-        } else {
-            below = descendants(pid);
-            *stdin = None;
-            wait(child, CLOSE_WAIT);
+/// As `end`, but the waiting is done on a thread of its own, for a process that nothing goes on
+/// with: the caller does not wait the second or two it may take. The signals are sent at once,
+/// so that Anuvox ending meanwhile never leaves Claude Code held still.
+pub(crate) fn end_later(mut child: Child, mut stdin: Option<ChildStdin>, busy: bool) {
+    let Some(ending) = begin(&mut child, &mut stdin, busy) else { return };
+    drop(stdin);
+    let (tx, rx) = std::sync::mpsc::channel::<(Child, Ending)>();
+    match std::thread::Builder::new().name("claude-end".into()).spawn(move || {
+        if let Ok((mut child, ending)) = rx.recv() {
+            finish(&mut child, &ending);
         }
-        // What is left: what it started that lives on, and itself if it did not end in time.
-        for d in below.iter().filter(|d| d.alive()) {
+    }) {
+        Ok(_) => drop(tx.send((child, ending))),
+        Err(e) => {
+            tracing::debug!("no thread to end Claude Code on: {e}");
+            finish(&mut child, &ending);
+        }
+    }
+}
+
+/// Ends a Claude Code process that leads a process group of its own, with everything it
+/// started. `busy`: it is answering, so it is not waited for. Takes up to `TERM_WAIT` or
+/// `CLOSE_WAIT`; meanwhile the calling thread waits.
+pub(crate) fn end(child: &mut Child, stdin: &mut Option<ChildStdin>, busy: bool) {
+    if let Some(ending) = begin(child, stdin, busy) {
+        finish(child, &ending);
+    }
+    *stdin = None;
+}
+
+/// What is known of a process being ended.
+struct Ending {
+    pid: i32,
+    below: Vec<Process>,
+    wait: Duration,
+}
+
+/// Asks Claude Code to end: a busy one is held still, the commands it runs are ended and it is
+/// sent SIGTERM; an idle one has its input closed. Takes a few milliseconds.
+fn begin(child: &mut Child, stdin: &mut Option<ChildStdin>, busy: bool) -> Option<Ending> {
+    let pid = child.id().and_then(|p| i32::try_from(p).ok());
+    let Some(pid) = pid.filter(|_| cfg!(unix)) else {
+        *stdin = None;
+        return None;
+    };
+    #[cfg(unix)]
+    if busy {
+        signal(-pid, libc::SIGSTOP); // held still, so that it starts nothing meanwhile
+        let below = descendants(pid);
+        for d in below.iter().filter(|d| d.group != pid) {
+            // A group is ended whole only when its leader descends from Claude Code too.
+            signal(if below.iter().any(|l| l.pid == d.group) { -d.group } else { d.pid }, libc::SIGKILL);
+        }
+        *stdin = None;
+        signal(pid, libc::SIGTERM);
+        signal(-pid, libc::SIGCONT);
+        return Some(Ending { pid, below, wait: TERM_WAIT });
+    }
+    let below = descendants(pid);
+    *stdin = None;
+    Some(Ending { pid, below, wait: CLOSE_WAIT })
+}
+
+/// Waits for Claude Code to end, then ends at once what is left: what it started that lives on,
+/// and itself if it did not end in time.
+fn finish(child: &mut Child, e: &Ending) {
+    wait(child, e.wait);
+    if matches!(child.try_wait(), Ok(None)) {
+        tracing::info!("Claude Code did not end in time; it is ended at once and stays in the profile's list of running sessions");
+    }
+    #[cfg(unix)]
+    {
+        for d in e.below.iter().filter(|d| d.alive()) {
             signal(if d.group == d.pid { -d.pid } else { d.pid }, libc::SIGKILL);
         }
-        for d in processes().into_iter().filter(|d| d.group == pid) {
+        for d in processes().into_iter().filter(|d| d.group == e.pid) {
             signal(d.pid, libc::SIGKILL);
         }
     }
-    *stdin = None;
 }
 
 #[cfg(unix)]
