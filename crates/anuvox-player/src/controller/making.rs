@@ -81,7 +81,9 @@ fn about(dub: &Dub) -> String {
     });
     let from = dub.subtitles.as_ref().map_or("by listening".to_string(), |s| format!("from {}", s.name()));
     let voice = if dub.speakers { Some("a voice for each speaker".to_string()) } else { voice };
-    [voice.unwrap_or_default(), from].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")
+    // Claude Code is the usual translator; another is named.
+    let by = anuvox_core::engine::translated_by(&dub.made_with).map(|p| format!("translated by {p}"));
+    [voice.unwrap_or_default(), from, by.unwrap_or_default()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")
 }
 
 impl Default for Dubbing {

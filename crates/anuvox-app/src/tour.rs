@@ -213,6 +213,17 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         ("settings-profile", 1200, Box::new(|app| app.global::<Settings>().invoke_pick("profile".into(), 2)), Box::new(|_| file().contains("profile = \"other\""))),
         ("settings-voice-tried", 250, Box::new(|app| app.global::<Settings>().invoke_press("voice:bn".into())), Box::new(move |app| voice_button(app) == "One moment")),
         ("settings-voice-heard", 3000, Box::new(|_| ()), Box::new(move |app| voice_button(app) == "Listen" && state().notice.is_none_or(|n| !n.1.contains("voice")))),
+        // Another translator: a service with a key, apart from the assistant; its model is chosen.
+        ("settings-translate-with", 1200, Box::new(|app| app.global::<Settings>().invoke_pick("translate_with".into(), 1)), Box::new(|app| {
+            let rows = app.global::<Settings>().get_rows();
+            file().contains("provider = \"Stand-in\"") && !file().contains("backend =")
+                && rows.iter().any(|r| r.id == "translation_model" && r.text.is_empty())
+                && rows.iter().any(|r| r.id == "translation_key" && r.kind == "secret" && r.text == "••••cdef")
+                && !rows.iter().any(|r| r.id == "profile")
+        })),
+        ("settings-translate-back", 900, Box::new(|app| app.global::<Settings>().invoke_pick("translate_with".into(), 0)), Box::new(|app| {
+            !file().contains("provider = ") && app.global::<Settings>().get_rows().iter().any(|r| r.id == "profile")
+        })),
         ("settings-assistant", 900, Box::new(|app| click(app, 100.0, 339.0)), Box::new(|app| {
             app.global::<Settings>().get_rows().iter().any(|r| r.id == "assistant_with" && r.options.row_count() == 3 && r.at == 0)
         })),

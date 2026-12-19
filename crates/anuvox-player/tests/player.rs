@@ -874,7 +874,7 @@ fn chooses_between_versions_of_a_dub(connect: Connect) {
     let film = p.film("film.mkv", 60.0, &["jpn"]);
     let key = media::identity(Path::new(&film)).unwrap();
     let cache = p.cache();
-    let old = Dub { made_with: "old + omnivoice:m.gguf:male, elderly:1:16".into(), ..p.lines("bn", &[5.0, 9.0], None) };
+    let old = Dub { made_with: "api:Some service:a-model:v1 + omnivoice:m.gguf:male, elderly:1:16".into(), ..p.lines("bn", &[5.0, 9.0], None) };
     let new = Dub { made_with: "new + omnivoice:m.gguf:female, child:1:16".into(), ..p.lines("bn", &[5.0], Some(vec![(0.0, 20.0)])) };
     cache.save_dub(&key, &old).unwrap();
     cache.save_dub(&key, &new).unwrap();
@@ -886,6 +886,7 @@ fn chooses_between_versions_of_a_dub(connect: Connect) {
     let v = c.state().versions.clone();
     assert_eq!(v.len(), 2);
     assert!(v[0].heard && !v[1].heard && v[0].about == "female, child voice, by listening" && !v[0].whole && v[1].whole, "{v:?}");
+    assert_eq!(v[1].about, "male, elderly voice, by listening, translated by Some service", "a translator other than Claude Code is named");
     assert_eq!(maker.last().unwrap().version, None, "the newest goes on as the settings say");
     // The older one, which is whole: nothing is made for it.
     c.apply(C::UseDub { id: v[1].id });

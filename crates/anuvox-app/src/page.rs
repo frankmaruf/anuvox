@@ -196,11 +196,16 @@ impl Page {
     fn show_guide_account(&self) {
         let Some(app) = self.app.upgrade() else { return };
         let c = self.config.borrow();
-        let name = c.translation.profile.clone();
-        let login = self.accounts.borrow().get(&name).cloned().unwrap_or_else(|| "One moment".into());
-        let who = if name.is_empty() { "Claude Code as it is installed".to_string() } else { format!("The Claude profile \"{name}\"") };
         let g = app.global::<Guide>();
-        g.set_account(format!("{who}: {login}. Only the words are sent, to be translated").into());
+        if c.translation.provider.is_empty() {
+            let name = c.translation.profile.clone();
+            let login = self.accounts.borrow().get(&name).cloned().unwrap_or_else(|| "One moment".into());
+            let who = if name.is_empty() { "Claude Code as it is installed".to_string() } else { format!("The Claude profile \"{name}\"") };
+            g.set_account(format!("{who}: {login}. Only the words are sent, to be translated").into());
+        } else {
+            let t = &c.translation;
+            g.set_account(format!("{}, with the model {}, paid by its account. Only the words are sent, to be translated", t.provider, t.model).into());
+        }
         g.set_speaking(!self.speaking.borrow().is_empty());
     }
 
@@ -216,7 +221,8 @@ impl Page {
             self.look_around();
             self.count_dub_sound();
         }
-        if section == settings::ASSISTANT {
+        // Both show the providers with the end of their key: the assistant's and the translator's.
+        if section == settings::ASSISTANT || section == DUBBING {
             self.look_up_keys();
         }
         self.refresh();
@@ -249,10 +255,14 @@ impl Page {
     /// settings page's memory.
     fn take_secret(&self, id: &str, key: &str) {
         let key = key.trim().to_string();
-        if id != "assistant_key" || key.is_empty() {
+        let name = match id {
+            "assistant_key" => self.config.borrow().assistant.backend.clone(),
+            "translation_key" => self.config.borrow().translation.provider.clone(),
+            _ => return,
+        };
+        if key.is_empty() || name.is_empty() {
             return;
         }
-        let name = self.config.borrow().assistant.backend.clone();
         let (secrets, app) = (self.secrets.clone(), self.app.clone());
         std::thread::spawn(move || {
             let done = secrets.set(&provider_key(&name), &key).map(|()| masked(&key));
@@ -271,7 +281,7 @@ impl Page {
     fn remove_from(&self, id: &str, n: usize) {
         match id {
             "profile" => self.remove_profile(n),
-            "assistant_with" => {
+            "assistant_with" | "translate_with" => {
                 let Some(name) = n.checked_sub(1).and_then(|i| self.config.borrow().providers.get(i).map(|p| p.name.clone())) else { return };
                 self.take_in(Config::remove_provider(&self.dirs, &name));
                 let secrets = self.secrets.clone();
@@ -322,7 +332,8 @@ impl Page {
     }
 
     /// The providers one can add, as presets/providers.toml lists them.
-    fn open_presets(&self) {
+    /// The providers that can be added, for the assistant or for translating (`list`).
+    fn open_presets(&self, list: &str) {
         let Some(app) = self.app.upgrade() else { return };
         let g = app.global::<Global>();
         let rows = anuvox_core::config::provider_presets()
@@ -332,12 +343,13 @@ impl Page {
             .collect();
         fill(&g.get_list_rows(), rows, |m| g.set_list_rows(m));
         g.set_list_name("Add a provider".into());
-        g.set_list("assistant_with".into());
+        g.set_list(list.into());
     }
 
     fn choose_in_list(&self, n: usize) {
         let Some(app) = self.app.upgrade() else { return };
-        if app.global::<Global>().get_list() != "assistant_with" {
+        let list = app.global::<Global>().get_list().to_string();
+        if !matches!(list.as_str(), "assistant_with" | "translate_with") {
             return self.choose_language(n);
         }
         app.global::<Global>().set_list("".into());
@@ -346,7 +358,7 @@ impl Page {
             Ok((c, name)) => {
                 self.take_in(Ok(c));
                 // Chosen at once: its key is asked for next.
-                self.input("assistant_with", Input::Pick(self.config.borrow().providers.iter().position(|p| p.name == name).map_or(0, |i| i + 1)));
+                self.input(&list, Input::Pick(self.config.borrow().providers.iter().position(|p| p.name == name).map_or(0, |i| i + 1)));
                 self.look_up_keys();
             }
             Err(e) => self.say(&format!("{e:#}")),
@@ -615,7 +627,7 @@ impl Page {
             "clear_dubs" => self.clear_dubs(),
             "screenshots" => self.choose_folder(),
             "profile" => self.add_profile(),
-            "assistant_with" => self.open_presets(),
+            "assistant_with" | "translate_with" => self.open_presets(id),
             "assistant_folders" => self.add_folder(),
             voice if voice.starts_with("voice:") => self.try_voice(voice),
             "file" => self.open_file(),

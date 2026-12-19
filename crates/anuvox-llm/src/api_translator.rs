@@ -43,7 +43,8 @@ impl ApiTranslator {
         if model.is_empty() {
             bail!("choose a model for {} to translate with", provider.name);
         }
-        // A dub's description is read by its parts, which ` + ` and `:` separate.
+        // A dub's description is read by its parts, which ` + ` and `:` separate
+        // (`anuvox_core::engine::translated_by`).
         let name = provider.name.replace([':', '+'], "-");
         let (via, id) = match provider.kind {
             ProviderKind::Openai => (Via::OpenAi(OpenAi::new(provider, key, model.clone())), format!("api:{name}:{model}:v{PROMPT_VERSION}")),
@@ -54,12 +55,6 @@ impl ApiTranslator {
         };
         Ok(ApiTranslator { via, id, target, glossary: BTreeMap::new(), earlier: VecDeque::new() })
     }
-}
-
-/// The provider's name in a translator's id, for people: `None` for Claude Code and for
-/// subtitles read as written.
-pub fn provider_of(id: &str) -> Option<&str> {
-    id.strip_prefix("api:").and_then(|rest| rest.split(':').next())
 }
 
 #[async_trait]

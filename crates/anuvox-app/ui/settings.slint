@@ -132,7 +132,7 @@ component Profiles inherits VerticalLayout {
         // The first one is Claude Code itself, which cannot be taken away.
         if i > 0: Tap { x: parent.width - 84px; y: (parent.height - self.height) / 2; size: 36px; icon: Icons.close; label: "Remove " + o; tapped => { Settings.remove(s.id, i); } }
     }
-    HorizontalLayout { alignment: start; padding-top: 6px; Pill { text: s.id == "assistant_with" ? "Add a provider" : "Add a profile"; clicked => { Settings.press(s.id); } } }
+    HorizontalLayout { alignment: start; padding-top: 6px; Pill { text: s.id == "assistant_with" || s.id == "translate_with" ? "Add a provider" : "Add a profile"; clicked => { Settings.press(s.id); } } }
 }
 
 component Folders inherits VerticalLayout {

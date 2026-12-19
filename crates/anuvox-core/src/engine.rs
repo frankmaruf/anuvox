@@ -68,6 +68,13 @@ pub trait Translator: Send {
     fn warm_up(&mut self) {}
 }
 
+/// The provider that translated, by the translator's id at the head of a dub's `made_with`, for
+/// people: a translator reached with a key has the id `api:PROVIDER:MODEL…`. `None` for Claude
+/// Code and for subtitles read as written.
+pub fn translated_by(made_with: &str) -> Option<&str> {
+    made_with.split(" + ").next()?.strip_prefix("api:")?.split(':').next().filter(|p| !p.is_empty())
+}
+
 /// The translator may not be used any more for now. Asking again at once is of no use.
 #[derive(Debug)]
 pub struct UsedUp(pub String);

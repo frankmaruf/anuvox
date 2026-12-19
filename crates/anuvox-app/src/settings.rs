@@ -180,11 +180,36 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
         };
         add(section, &format!("voice:{}", l.code), &format!("Voice for {}", l.name), note.into(), Kind::Voice(options, at));
     }
-    let account = |name: &str| about.accounts.get(name).cloned().unwrap_or_default();
-    let usual = ("Claude Code as it is installed".to_string(), account(""));
-    let profiles = std::iter::once(usual).chain(c.claude_profiles.iter().map(|p| (p.name.clone(), account(&p.name)))).collect();
-    let used = c.claude_profiles.iter().position(|p| p.name == c.translation.profile).map_or(0, |i| i + 1);
-    add(section, "profile", "Claude profile", "Whose plan translates. A change counts from the next lines on".into(), Kind::Profiles(profiles, used));
+    // Who translates (FR-AI-006): Claude Code on a Claude plan, or a service added under
+    // Assistant, paid by its account.
+    let t = &c.translation;
+    let key_of = |name: &str| about.keys.get(name).cloned().unwrap_or_else(|| "One moment".into());
+    let mut with = vec![("Claude Code".to_string(), "A Claude plan pays: the profile chosen below".to_string())];
+    with.extend(c.providers.iter().map(|p| {
+        let key = if p.key { format!("key {}", key_of(&p.name)) } else { "needs no key".into() };
+        (p.name.clone(), format!("{} · its account pays · {key}", p.base_url))
+    }));
+    let at = c.providers.iter().position(|p| p.name == t.provider).map_or(0, |i| i + 1);
+    let note = "Claude Code, or a service reached with a key, also the assistant's. Another one makes another version of a dub";
+    add(section, "translate_with", "Who translates", note.into(), Kind::Profiles(with, at));
+    if let Some(p) = c.providers.iter().find(|p| p.name == t.provider) {
+        let note = if t.model.trim().is_empty() {
+            "Choose one: the name the service gives it. Until then nothing is translated"
+        } else {
+            "The name the service gives it. Another one makes another version of a dub"
+        };
+        add(section, "translation_model", &format!("Model of {} for translating", p.name), note.into(), Kind::Text(t.model.clone()));
+        if p.key {
+            let note = format!("Its account pays for what it translates. Kept in the system's keyring, never in the settings file. Now: {}", key_of(&p.name));
+            add(section, "translation_key", &format!("Key for {}", p.name), note, Kind::Secret(key_of(&p.name)));
+        }
+    } else {
+        let account = |name: &str| about.accounts.get(name).cloned().unwrap_or_default();
+        let usual = ("Claude Code as it is installed".to_string(), account(""));
+        let profiles = std::iter::once(usual).chain(c.claude_profiles.iter().map(|p| (p.name.clone(), account(&p.name)))).collect();
+        let used = c.claude_profiles.iter().position(|p| p.name == t.profile).map_or(0, |i| i + 1);
+        add(section, "profile", "Claude profile", "Whose plan translates. A change counts from the next lines on".into(), Kind::Profiles(profiles, used));
+    }
     let found = if about.missing.is_empty() { "Everything is there".into() } else { about.missing.join("\n") };
     add(section, "needs", "Programs that dubbing needs", found, Kind::Fact);
     let used = about.dub_bytes.map(|b| format!("{:.1} GB in use. ", b as f64 / 1e9)).unwrap_or_default();
@@ -245,11 +270,14 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
     section += 1;
     add(section, "remember", "Remember what you played", "Places, chosen tracks and the films on the start screen. Kept only on this computer".into(), Kind::Switch(p.remember));
     add(section, "forget", "Forget everything played", "Places, chosen tracks, the queue and the pictures on the start screen. Dubs stay".into(), Kind::Button("Forget".into()));
-    let cloud = "Films, sound and pictures never do. Only when a film is dubbed, the spoken words go to Claude as text, to be translated. \
+    let translator = c.providers.iter().find(|p| p.name == c.translation.provider).map_or("Claude".to_string(), |p| format!("{} ({})", p.name, p.base_url));
+    let cloud = format!(
+        "Films, sound and pictures never do. Only when a film is dubbed, the spoken words go to {translator} as text, to be translated. \
         A question to the assistant goes to the backend chosen for it, with the film's title, the place it is at and the words said in it so far; \
         Claude Code also keeps a copy of each conversation in the profile's folder, which forgetting it here does not remove. \
-        Films from the internet are fetched from their site by yt-dlp, and with \"Keep yt-dlp current\" yt-dlp itself from its makers";
-    add(section, "leaves", "What leaves this computer", cloud.into(), Kind::Fact);
+        Films from the internet are fetched from their site by yt-dlp, and with \"Keep yt-dlp current\" yt-dlp itself from its makers"
+    );
+    add(section, "leaves", "What leaves this computer", cloud, Kind::Fact);
 
     section += 1;
     let options = p.mpv.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ");
@@ -312,6 +340,17 @@ pub fn edit(c: &Config, id: &str, input: Input) -> Vec<Edit> {
         ("remember_speed", Input::On(on)) => switch(on, usual.0.remember_speed),
         ("continue_folder", Input::On(on)) => switch(on, usual.0.continue_folder),
         ("hardware_decoding", Input::On(on)) => switch(on, usual.0.hardware_decoding),
+        ("translate_with", Input::Pick(n)) => {
+            let name = n.checked_sub(1).and_then(|i| c.providers.get(i)).map(|p| p.name.clone());
+            if name.as_deref().unwrap_or_default() == c.translation.provider {
+                return vec![];
+            }
+            // A model of one service is no model of another: a provider's is chosen, and Claude
+            // Code goes back to its own.
+            let model = name.as_ref().map(|_| Value::from(""));
+            vec![(vec!["translation".to_string(), "provider".into()], name.map(Into::into)), (vec!["translation".to_string(), "model".into()], model)]
+        }
+        ("translation_model", Input::Text(m)) => vec![(vec!["translation".to_string(), "model".into()], Some(m.trim().into()))],
         ("profile", Input::Pick(n)) => {
             let name = n.checked_sub(1).and_then(|i| c.claude_profiles.get(i)).map(|p| p.name.as_str());
             vec![(vec!["translation".to_string(), "profile".into()], name.map(Into::into))]
@@ -452,6 +491,32 @@ mod tests {
         assert_eq!((used(&p), p.config.translation.profile.as_str()), ((3, 2), "home"));
         p.change("profile", Input::Pick(0));
         assert_eq!((used(&p), p.config.translation.profile.as_str()), ((3, 0), ""));
+    }
+
+    #[test]
+    fn a_provider_translates_apart_from_the_assistant() {
+        let mut p = Place::new();
+        let (c, name) = Config::add_provider(&p.dirs, &anuvox_core::config::provider_presets()[1]).unwrap();
+        p.config = c;
+        let has = |p: &Place, id: &str| {
+            let about = About { file: "/f".into(), pictures: "/p".into(), versions: "1".into(), ..Default::default() };
+            all(&p.config, &Keys::new(&p.config.shortcuts).0, &about).into_iter().find(|s| s.id == id).map(|s| s.kind)
+        };
+        let at = |p: &Place| if let Kind::Profiles(list, at) = p.kind("translate_with") { (list.len(), at) } else { panic!() };
+        assert_eq!(at(&p), (2, 0), "Claude Code and the provider");
+        let text = p.change("translate_with", Input::Pick(1));
+        assert!(text.contains(&format!("provider = \"{name}\"")) && text.contains("model = \"\""), "a model is chosen, not Claude Code's taken: {text}");
+        assert_eq!((at(&p), p.config.assistant.backend.as_str()), ((2, 1), ""), "the assistant keeps Claude Code");
+        assert!(matches!(has(&p, "translation_model"), Some(Kind::Text(m)) if m.is_empty()));
+        assert!(matches!(has(&p, "translation_key"), Some(Kind::Secret(_))) && has(&p, "profile").is_none());
+        assert!(matches!(has(&p, "leaves"), Some(Kind::Fact)));
+        let leaves = all(&p.config, &Keys::new(&p.config.shortcuts).0, &About::default()).into_iter().find(|s| s.id == "leaves").unwrap().note;
+        assert!(leaves.contains(&format!("go to {name} (")), "{leaves}");
+        p.change("translation_model", Input::Text(" m-1 ".into()));
+        assert_eq!(p.config.translation.model, "m-1");
+        p.change("translate_with", Input::Pick(0));
+        assert_eq!((p.config.translation.provider.as_str(), &p.config.translation.model), ("", &anuvox_core::config::TranslationConfig::default().model));
+        assert!(matches!(has(&p, "profile"), Some(Kind::Profiles(..))) && has(&p, "translation_model").is_none());
     }
 
     #[test]

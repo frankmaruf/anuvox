@@ -3,11 +3,11 @@
 
 use anuvox_core::{
     config::{Provider, ProviderKind},
-    engine::{TranslateItem, Translator, UsedUp},
+    engine::{TranslateItem, Translator, UsedUp, translated_by},
     lang,
 };
 use anuvox_llm::{
-    api_translator::{ApiTranslator, provider_of},
+    api_translator::ApiTranslator,
     stand_in::{KEY, StandIn},
 };
 use serde_json::Value;
@@ -39,7 +39,8 @@ async fn an_openai_like_service_translates_with_the_names_and_lines_before() {
     let s = StandIn::start().await.unwrap();
     let mut t = translator(&s, ProviderKind::Openai, "stand-in-large", "low");
     assert_eq!(t.id(), "api:Stand-in:stand-in-large:v1", "no effort is sent, so none is in the id");
-    assert_eq!(provider_of(&t.id()), Some("Stand-in"));
+    assert_eq!(translated_by(&format!("{} + omnivoice:x", t.id())), Some("Stand-in"));
+    assert_eq!((translated_by("claude-code:m:low:v1 + omnivoice:x"), translated_by("as written + x")), (None, None));
     assert_eq!(t.translate(&items(1..3)).await.unwrap(), [(1, "অনুবাদ 1".to_string()), (2, "অনুবাদ 2".to_string())]);
     assert_eq!(t.terms().get("Aiko").map(String::as_str), Some("আইকো"));
     t.translate(&items(3..4)).await.unwrap();
