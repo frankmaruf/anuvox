@@ -112,5 +112,7 @@ export global Player {
     // "open", "add", "sound" or "subtitle"
     callback browse(string);
     callback wheel(length);
+    // The window follows the pointer, as a film is dragged by its picture.
+    callback move-window();
     callback forget-history();
 }

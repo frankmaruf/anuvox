@@ -119,6 +119,15 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         ("player", 2500, Box::new(move |_| drop(open.send(Command::Open { items: items.clone(), add: false }))), playing()),
         ("paused", 500, press(0.0, 74.0), paused()),
         ("playing", 500, press(0.0, 74.0), playing()),
+        // The picture dragged moves the window (here there is no real pointer to move it with);
+        // the press does not count as a click, so the film goes on.
+        ("dragged-by-the-picture", 600, Box::new(|app| {
+            let (x, y) = (app.get_stage_width() / 2.0, 260.0);
+            point(app, x, y);
+            at(app, |position| WindowEvent::PointerPressed { position, button: PointerEventButton::Left }, x, y);
+            point(app, x + 40.0, y + 20.0);
+            at(app, |position| WindowEvent::PointerReleased { position, button: PointerEventButton::Left }, x + 40.0, y + 20.0);
+        }), playing()),
         ("seek", 700, press(0.0, 26.0), Box::new(move |_| (state().position / state().duration - 0.5).abs() < 0.02)),
         ("volume", 500, press(360.0 - 202.0, 74.0), menu("volume")),
         ("sound", 500, press(360.0 - 160.0, 74.0), menu("sound")),

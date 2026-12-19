@@ -113,11 +113,15 @@ impl Gain {
     }
 }
 
-/// The sound system, reached once for the whole program. Every new one opens a connection to
-/// the sound server that is never given back (cpal 0.18 with PulseAudio): asked every second
-/// which output the system uses, Anuvox took all 64 of PipeWire's connections in ten minutes,
-/// and no other program could make a sound. A server that failed is reached anew.
+/// The sound system, reached once for the whole program. Asked every second which output the
+/// system uses, Anuvox reached it anew each time (cpal 0.18 with PulseAudio), and in the owner's
+/// session took all 64 of PipeWire's connections in some ten minutes, so that no other program
+/// could make a sound. The journal showed the connection to the server failing meanwhile: each
+/// attempt waits on the server with no time limit, and the stuck ones are likely what piled up
+/// (not reproduced here). A server that failed is reached anew, at most every half minute.
 static HOST: Mutex<Option<Arc<cpal::Host>>> = Mutex::new(None);
+static FAILED_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+const REACH_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn host() -> Arc<cpal::Host> {
     HOST.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| Arc::new(cpal::default_host())).clone()
@@ -126,7 +130,11 @@ fn host() -> Arc<cpal::Host> {
 /// The sound system failed as a whole (not merely an output that is not there): it is reached
 /// anew next time.
 fn host_failed() {
-    *HOST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let mut at = FAILED_AT.lock().unwrap_or_else(|e| e.into_inner());
+    if at.is_none_or(|t| t.elapsed() >= REACH_AGAIN_AFTER) {
+        *at = Some(std::time::Instant::now());
+        *HOST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
 }
 
 /// Name of the output the system currently uses, to recognize a headset that was plugged in.

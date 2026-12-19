@@ -94,6 +94,11 @@ async fn a_cut_off_answer_is_asked_again_in_halves_and_only_so_many_lines_go_alo
     for n in 0..3 {
         t.translate(&items(100 + n * 3..103 + n * 3)).await.unwrap();
     }
+    // The stand-in writes down what it got every 50 ms.
+    let until = Instant::now() + Duration::from_secs(3);
+    while log(&spec).lines().filter(|l| l.contains("POST /v1/chat")).count() < 4 && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let turns: Vec<usize> = log(&spec).lines().filter_map(|l| l.split("turns=").nth(1)).filter_map(|n| n.trim().parse().ok()).collect();
     assert!(turns.iter().all(|t| *t <= 4), "instructions, at most one earlier batch of 3 or a half of 5 and its answer, and the batch: {turns:?}");
     let first = log(&spec).lines().find(|l| l.contains("POST /v1/chat")).unwrap_or_default().to_string();

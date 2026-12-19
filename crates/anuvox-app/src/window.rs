@@ -445,6 +445,16 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
     p.on_play_entry(move |id| send(Command::PlayEntry { id: id as u64 }));
     let send = to_player.clone();
     p.on_remove_entry(move |id| send(Command::RemoveEntry { id: id as u64 }));
+    let weak = app.as_weak();
+    p.on_move_window(move || {
+        use slint::winit_030::WinitWindowAccessor;
+        let Some(app) = weak.upgrade() else { return };
+        // A window that fills the screen stays where it is.
+        if app.window().is_fullscreen() || app.window().is_maximized() {
+            return;
+        }
+        app.window().with_winit_window(|w| w.drag_window().map_err(|e| tracing::info!("the window cannot be moved: {e}")).ok());
+    });
     let send = to_player.clone();
     p.on_move_entry(move |id, to| send(Command::MoveEntry { id: id as u64, to: to as usize }));
     let send = to_player.clone();

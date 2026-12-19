@@ -22,6 +22,11 @@ install -D -m 755 "$TARGET/release/anuvox" "$R/usr/bin/anuvox"
 install -D -m 755 "$TARGET/release/anuvox-app" "$R/usr/bin/anuvox-app"
 install -D -m 644 packaging/linux/anuvox.desktop "$R/usr/share/applications/anuvox.desktop"
 install -D -m 644 packaging/linux/anuvox.svg "$R/usr/share/icons/hicolor/scalable/apps/anuvox.svg"
+# Pictures of fixed sizes too, for the places that do not draw SVG.
+for size in 16 22 24 32 48 64 128 256; do
+  mkdir -p "$R/usr/share/icons/hicolor/${size}x${size}/apps"
+  magick -background none -density 384 packaging/linux/anuvox.svg -resize "${size}x${size}" "$R/usr/share/icons/hicolor/${size}x${size}/apps/anuvox.png"
+done
 install -D -m 644 packaging/linux/anuvox.metainfo.xml "$R/usr/share/metainfo/anuvox.metainfo.xml"
 install -D -m 644 packaging/linux/copyright "$DOC/copyright"
 ELF=("$R/usr/bin/anuvox" "$R/usr/bin/anuvox-app")

@@ -132,11 +132,16 @@ export component App inherits Window {
         film := TouchArea {
             property <length> last-x;
             property <length> last-y;
+            // Where the left button went down, and whether the window was moved since.
+            property <length> down-x;
+            property <length> down-y;
+            property <bool> dragged;
             mouse-cursor: root.awake || root.menu != "" ? default : none;
             // A click waits a moment for a second one, or full screen would pause the film.
             once := Timer { interval: 230ms; running: false; triggered => { self.running = false; Player.act("toggle_pause"); } }
             clicked => {
-                if (root.menu != "") { root.menu = ""; }
+                if (self.dragged) { self.dragged = false; }
+                else if (root.menu != "") { root.menu = ""; }
                 else if (once.running) { once.running = false; }
                 else { once.running = true; }
             }
@@ -148,6 +153,13 @@ export component App inherits Window {
                     root.wake();
                 }
                 if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { more.at-x = self.mouse-x; more.at-y = self.mouse-y; root.menu = "more"; }
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { self.down-x = self.mouse-x; self.down-y = self.mouse-y; self.dragged = false; }
+                // Held and moved more than a little: the picture carries the window along.
+                if (e.kind == PointerEventKind.move && self.pressed && !self.dragged && (abs(self.mouse-x - self.down-x) > 8px || abs(self.mouse-y - self.down-y) > 8px)) {
+                    self.dragged = true;
+                    once.running = false;
+                    Player.move-window();
+                }
             }
             scroll-event(e) => { Player.wheel(e.delta-y); return accept; }
         }
