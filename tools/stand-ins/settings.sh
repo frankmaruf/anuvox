@@ -37,7 +37,12 @@ engine = "tone"
 [online]
 ytdlp = "$here/yt-dlp"
 keep_current = false
+
+[local_model]
+program = "$here/llama-server"
+keep_loaded_seconds = 0
 END
+mkdir -p "$1/models/llm"; : > "$1/models/llm/stand-in.gguf"
 if [ -n "${STAND_IN:-}" ]; then cat <<END
 
 [[providers]]

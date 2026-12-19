@@ -6,9 +6,10 @@ export struct Cap { key: string, shown: string }
 export struct Setting {
     id: string, name: string, note: string,
     // "switch", "pick", "cards", "step", "level", "keys", "text", "languages", "button",
-    // "profiles", "voice", "fact", "secret", "folders"
+    // "profiles", "voice", "fact", "secret", "folders", "actions"
     kind: string,
-    on: bool, at: int, level: float, text: string,
+    // Profiles: how many of the first rows cannot be taken away.
+    on: bool, at: int, fixed: int, level: float, text: string,
     options: [string], notes: [string], keys: [Cap],
     // The section, over its first row in a search.
     heading: string,
@@ -129,8 +130,8 @@ component Profiles inherits VerticalLayout {
     for o[i] in s.options: Option {
         name: o; note: s.notes[i]; on: i == s.at;
         chosen => { Settings.pick(s.id, i); }
-        // The first one is Claude Code itself, which cannot be taken away.
-        if i > 0: Tap { x: parent.width - 84px; y: (parent.height - self.height) / 2; size: 36px; icon: Icons.close; label: "Remove " + o; tapped => { Settings.remove(s.id, i); } }
+        // The first ones are Claude Code itself and the model on this computer, which cannot be taken away.
+        if i >= s.fixed: Tap { x: parent.width - 84px; y: (parent.height - self.height) / 2; size: 36px; icon: Icons.close; label: "Remove " + o; tapped => { Settings.remove(s.id, i); } }
     }
     HorizontalLayout { alignment: start; padding-top: 6px; Pill { text: s.id == "assistant_with" || s.id == "translate_with" ? "Add a provider" : "Add a profile"; clicked => { Settings.press(s.id); } } }
 }
@@ -181,6 +182,7 @@ component Row inherits Rectangle {
             if !root.wide: VerticalLayout { alignment: center; horizontal-stretch: 0;
                 if s.kind == "switch": HorizontalLayout { alignment: end; Switch { on: s.on; label: s.name; toggled => { Settings.switch(s.id, !s.on); } } }
                 if s.kind == "button": HorizontalLayout { alignment: end; Pill { text: s.text; clicked => { Settings.press(s.id); } } }
+                if s.kind == "actions": HorizontalLayout { alignment: end; spacing: 8px; for o[i] in s.options: Pill { text: o; clicked => { Settings.pick(s.id, i); } } }
                 if s.kind == "languages": HorizontalLayout { alignment: end; Pill { text: s.text; clicked => { Settings.press(s.id); } } }
                 if s.kind == "pick": Segments { s: root.s; }
                 if s.kind == "voice": VoiceChoice { s: root.s; }

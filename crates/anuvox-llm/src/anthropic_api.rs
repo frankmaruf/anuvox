@@ -145,7 +145,7 @@ impl AnthropicApi {
                     };
                     Err(Hopeless(format!("{name} declined to translate these lines{}", why.map(|w| format!(": {w}")).unwrap_or_default())).into())
                 }
-                Some(StopReason::MaxTokens) => Err(Hopeless(format!("{name}'s answer was cut off at the model's length limit; choose another model")).into()),
+                Some(StopReason::MaxTokens) => Err(crate::translation::CutOff(format!("{name}'s answer was cut off at the model's length limit; choose another model")).into()),
                 _ => Ok(reply.text()),
             };
         }

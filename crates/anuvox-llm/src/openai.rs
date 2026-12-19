@@ -17,7 +17,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 /// Rounds of tool use before an answer must come.
 const TOOL_ROUNDS: usize = 6;
-/// A translation from a model on this computer can be slow.
+/// How long one answer may take, unless another time is given.
 const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 /// The longest wait a service may ask for before Anuvox asks again by itself.
 const LONGEST_RETRY_AFTER: u64 = 60;
@@ -27,6 +27,7 @@ pub struct OpenAi {
     key: Option<String>,
     model: String,
     http: reqwest::Client,
+    timeout: std::time::Duration,
     /// How a JSON answer is asked for: services differ, and one that refuses a way is asked
     /// the next one.
     json: JsonMode,
@@ -82,7 +83,15 @@ pub(crate) async fn events(response: reqwest::Response, mut each: impl FnMut(&st
 
 impl OpenAi {
     pub fn new(provider: Provider, key: Option<String>, model: String) -> OpenAi {
-        OpenAi { provider, key, model, http: reqwest::Client::new(), json: JsonMode::Schema }
+        // A server on this computer is reached directly, never through a proxy of the system.
+        let http = if provider.on_this_computer() { reqwest::Client::builder().no_proxy().build().unwrap_or_default() } else { reqwest::Client::new() };
+        OpenAi { provider, key, model, http, timeout: ANSWER_TIMEOUT, json: JsonMode::Schema }
+    }
+
+    /// How long one answer may take: a model on this computer can be slow.
+    pub fn with_timeout(mut self, timeout: std::time::Duration) -> OpenAi {
+        self.timeout = timeout;
+        self
     }
 
     fn url(&self, path: &str) -> String {
@@ -111,8 +120,7 @@ impl OpenAi {
                 JsonMode::Object => body["response_format"] = json!({"type": "json_object"}),
                 JsonMode::Words => {}
             }
-            let r =
-                self.request(self.http.post(self.url("/chat/completions"))).timeout(ANSWER_TIMEOUT).json(&body).send().await.map_err(|e| anyhow!("cannot reach {name} ({e})"))?;
+            let r = self.request(self.http.post(self.url("/chat/completions"))).timeout(self.timeout).json(&body).send().await.map_err(|e| anyhow!("cannot reach {name} ({e})"))?;
             let status = r.status().as_u16();
             let retry_after = r.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok());
             let text = r.text().await.unwrap_or_default();
@@ -138,7 +146,7 @@ impl OpenAi {
             // Asked again, the same lines end the same way, on the service's account: only another
             // model or service can help.
             match choice["finish_reason"].as_str() {
-                Some("length") => return Err(Hopeless(format!("{name}'s answer was cut off at the model's length limit; choose another model")).into()),
+                Some("length") => return Err(crate::translation::CutOff(format!("{name}'s answer was cut off at the model's length limit; choose another model")).into()),
                 Some("content_filter") => return Err(Hopeless(format!("{name} declined to translate these lines")).into()),
                 _ => {}
             }

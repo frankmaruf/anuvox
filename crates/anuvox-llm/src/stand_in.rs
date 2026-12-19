@@ -9,7 +9,11 @@
 //! batch with "অনুবাদ ID" and the name Aiko = আইকো, as JSON. The model's name changes that:
 //! `plain` refuses a schema for the answer (400), `fenced` wraps the answer in a Markdown fence,
 //! `missing` leaves out the batch's last line, `cut` stops at the length limit, `refuse`
-//! declines, `broke` has no credit (402), `busy` asks to wait (429).
+//! declines, `broke` has no credit (402), `busy` asks to wait (429), `small-room` stops at the
+//! length limit when a batch has more than 8 lines.
+//!
+//! As a model on this computer (`anuvox-stand-in-server`), it answers OpenAI's chat API under
+//! `/v1` with no key, and `/health`, as llama.cpp's server does.
 
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -152,8 +156,12 @@ fn answer(r: &Request) -> (&'static str, &'static str, String) {
     let body: Value = serde_json::from_str(&r.body).unwrap_or(Value::Null);
     let model = body["model"].as_str().unwrap_or("stand-in").to_string();
     let path = r.path.split('?').next().unwrap_or_default();
-    if let Some(rest) = path.strip_prefix("/openai/v1") {
-        if r.header("authorization") != Some(&format!("Bearer {KEY}")) {
+    if path == "/health" {
+        return ("200 OK", "application/json", json!({"status": "ok"}).to_string());
+    }
+    let local = path.starts_with("/v1/");
+    if let Some(rest) = path.strip_prefix("/openai/v1").or_else(|| path.strip_prefix("/v1")) {
+        if !local && r.header("authorization") != Some(&format!("Bearer {KEY}")) {
             return ("401 Unauthorized", "application/json", json!({"error": {"message": "Incorrect API key provided", "type": "invalid_request_error"}}).to_string());
         }
         return match (r.method.as_str(), rest) {
@@ -226,9 +234,10 @@ fn openai_translation(body: &Value, model: &str) -> (&'static str, &'static str,
     }
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
     let last = messages.last().and_then(|m| m["content"].as_str()).unwrap_or_default();
+    let lines = last.split("<transcript>").nth(1).map_or(0, |t| t.lines().filter(|l| l.contains("\"id\"")).count());
     let (content, finish) = if model.contains("refuse") {
         (Value::Null, "content_filter")
-    } else if model.contains("cut") {
+    } else if model.contains("cut") || (model.contains("small-room") && lines > 8) {
         (json!(translated(last, model).chars().take(30).collect::<String>()), "length")
     } else {
         (json!(translated(last, model)), "stop")

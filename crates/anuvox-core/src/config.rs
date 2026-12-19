@@ -35,6 +35,9 @@ pub struct Config {
     pub omnivoice: OmniVoiceConfig,
     pub speakers: SpeakersConfig,
     pub online: OnlineConfig,
+    /// The model on this computer that Anuvox runs itself (FR-FUT-002).
+    pub local_model: LocalModelConfig,
+    pub privacy: PrivacyConfig,
     /// Further voice engines by name: any program that speaks one line of text at a time.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub voice_engines: BTreeMap<String, VoiceEngine>,
@@ -344,6 +347,8 @@ impl Default for Config {
             omnivoice: OmniVoiceConfig::default(),
             speakers: SpeakersConfig::default(),
             online: OnlineConfig::default(),
+            local_model: LocalModelConfig::default(),
+            privacy: PrivacyConfig::default(),
             voice_engines: BTreeMap::new(),
             voices: usual_voices(),
             dub: DubConfig::default(),
@@ -376,6 +381,9 @@ pub enum ProviderKind {
     Openai,
     /// Anthropic's Messages API.
     Anthropic,
+    /// The model on this computer: a server that Anuvox starts itself, on this computer only, and
+    /// reaches with OpenAI's chat API. Only `THIS_COMPUTER` is of this kind.
+    Local,
 }
 
 /// A service reached with a key. The key itself is in the system's keyring, never here.
@@ -389,6 +397,78 @@ pub struct Provider {
     /// It needs a key; a server on this computer may not.
     #[serde(default = "yes")]
     pub key: bool,
+}
+
+/// The name of the model on this computer, which is always there: no key, no account, no
+/// internet (FR-FUT-002). It is chosen like a provider, and its model is a file in the models
+/// folder.
+pub const THIS_COMPUTER: &str = "This computer";
+
+impl Provider {
+    pub fn this_computer() -> Provider {
+        Provider { name: THIS_COMPUTER.into(), kind: ProviderKind::Local, base_url: String::new(), key: false }
+    }
+
+    /// What is sent to it stays on this computer.
+    pub fn on_this_computer(&self) -> bool {
+        self.kind == ProviderKind::Local || loopback(&self.base_url)
+    }
+}
+
+/// An address on this computer itself, as `http://localhost:11434/v1` is.
+pub fn loopback(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://").or_else(|| url.strip_prefix("https://")) else { return false };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
+    let host = host.rsplit_once(':').filter(|(h, port)| !h.is_empty() && port.chars().all(|c| c.is_ascii_digit())).map_or(host, |(h, _)| h);
+    matches!(host, "localhost" | "[::1]") || (host.starts_with("127.") && host.split('.').count() == 4 && host.split('.').all(|n| n.parse::<u8>().is_ok()))
+}
+
+/// The model on this computer: llama.cpp's server, started by Anuvox when something is to be
+/// translated or asked, on this computer only, and ended when nothing needs it any more.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LocalModelConfig {
+    /// A server that answers OpenAI's chat API. Looked up on the PATH, then in Anuvox's `bin`.
+    pub program: PathBuf,
+    /// `{model}` (the file), `{port}` and `{context}` are replaced. The server must listen on
+    /// 127.0.0.1 only and answer `/health` once the model is loaded.
+    pub args: Vec<String>,
+    /// Tokens the model sees at once: the instructions, the earlier lines and the answer.
+    pub context: u32,
+    /// Lines of earlier batches sent along with each batch to translate, with their
+    /// translations (FR-TR-003). A small model has room for few.
+    pub context_lines: usize,
+    /// A batch may take this long; a model on this computer shares it with the voice.
+    pub answer_seconds: u64,
+    /// It stays loaded so long after its last use: a jump in the film begins the dub anew.
+    pub keep_loaded_seconds: u64,
+}
+
+impl Default for LocalModelConfig {
+    fn default() -> Self {
+        LocalModelConfig {
+            program: "llama-server".into(),
+            args: ["--model", "{model}", "--host", "127.0.0.1", "--port", "{port}", "--ctx-size", "{context}", "--parallel", "1", "--n-gpu-layers", "99"]
+                .map(String::from)
+                .to_vec(),
+            context: 8192,
+            context_lines: 30,
+            answer_seconds: 900,
+            keep_loaded_seconds: 120,
+        }
+    }
+}
+
+/// What may leave this computer (FR-SEC-006).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PrivacyConfig {
+    /// No engine off this computer: no Claude Code, no provider whose address is elsewhere.
+    /// Nothing a film says and nothing asked leaves it. Films from the internet, their
+    /// subtitles and model downloads still use the internet: they send nothing of what is
+    /// watched.
+    pub local_only: bool,
 }
 
 fn yes() -> bool {
@@ -478,6 +558,29 @@ impl Config {
         dirs.config.join("config.toml")
     }
 
+    /// Every provider there is to choose: the model on this computer, then the user's.
+    pub fn services(&self) -> Vec<Provider> {
+        std::iter::once(Provider::this_computer()).chain(self.providers.iter().cloned()).collect()
+    }
+
+    /// A provider by its name, the model on this computer included.
+    pub fn service(&self, name: &str) -> Option<Provider> {
+        self.services().into_iter().find(|p| p.name == name)
+    }
+
+    /// Refuses an engine that works off this computer while "local only" is on (FR-SEC-006).
+    /// `None` is Claude Code.
+    pub fn may_use(&self, provider: Option<&Provider>) -> Result<()> {
+        if !self.privacy.local_only {
+            return Ok(());
+        }
+        match provider {
+            None => Err(LocalOnly("Claude Code works off this computer".into()).into()),
+            Some(p) if !p.on_this_computer() => Err(LocalOnly(format!("{} is not on this computer", p.name)).into()),
+            Some(_) => Ok(()),
+        }
+    }
+
     pub fn load(dirs: &Dirs) -> Result<Config> {
         let path = Self::path(dirs);
         let text = match std::fs::read_to_string(&path) {
@@ -492,6 +595,9 @@ impl Config {
         let c: Config = toml::from_str(text)?;
         if c.schema > SCHEMA {
             bail!("settings were written by a newer Anuvox (schema {}, this version knows {SCHEMA})", c.schema);
+        }
+        if let Some(p) = c.providers.iter().find(|p| p.name == THIS_COMPUTER || p.kind == ProviderKind::Local) {
+            bail!("the provider '{}': '{THIS_COMPUTER}' and the kind 'local' are Anuvox's own model on this computer, which is always there", p.name);
         }
         if !(1.0..=2.0).contains(&c.dub.max_rate) {
             bail!("dub.max_rate must be between 1.0 and 2.0");
@@ -543,7 +649,10 @@ impl Config {
     pub fn add_provider(dirs: &Dirs, preset: &Provider) -> Result<(Config, String)> {
         let known = Self::load(dirs)?;
         let base = preset.name.trim();
-        let name = (1..).map(|n| if n == 1 { base.to_string() } else { format!("{base} {n}") }).find(|n| !known.providers.iter().any(|p| p.name == *n)).unwrap_or_default();
+        let name = (1..).map(|n| if n == 1 { base.to_string() } else { format!("{base} {n}") }).find(|n| !known.services().iter().any(|p| p.name == *n)).unwrap_or_default();
+        if preset.kind == ProviderKind::Local {
+            bail!("the model on this computer is always there");
+        }
         let c = Self::edit(dirs, |file| {
             let list = file.entry("providers").or_insert(toml_edit::Item::ArrayOfTables(toml_edit::ArrayOfTables::new()));
             let list = list.as_array_of_tables_mut().context("'providers' is written in a way that cannot be added to")?;
@@ -685,6 +794,18 @@ fn set(table: &mut dyn toml_edit::TableLike, place: &[&str], value: Option<toml_
     }
     Ok(())
 }
+
+/// "Local only" is on, and an engine off this computer was wanted. Only the settings end it.
+#[derive(Debug)]
+pub struct LocalOnly(pub String);
+
+impl std::fmt::Display for LocalOnly {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}, and \"local only\" is on in the settings", self.0)
+    }
+}
+
+impl std::error::Error for LocalOnly {}
 
 /// A model file: full paths as they are, names relative to the models directory.
 pub fn model(dirs: &Dirs, file: &Path) -> Result<PathBuf> {
@@ -848,5 +969,46 @@ mod tests {
         assert!(!std::fs::read_to_string(Config::path(&dirs)).unwrap().contains("sk-"), "no key in the file");
         let presets = provider_presets();
         assert!(presets.len() >= 6 && presets.iter().any(|p| p.kind == ProviderKind::Anthropic) && presets.iter().any(|p| !p.key), "{presets:?}");
+    }
+
+    #[test]
+    fn the_model_on_this_computer_is_always_there_and_local_only_allows_nothing_else() {
+        let c = Config::parse("schema = 1\n[[providers]]\nname = \"Ollama\"\nbase_url = \"http://localhost:11434/v1\"\nkey = false\n[[providers]]\nname = \"OpenAI\"\nbase_url = \"https://api.openai.com/v1\"\n").unwrap();
+        let names: Vec<String> = c.services().into_iter().map(|p| p.name).collect();
+        assert_eq!(names, [THIS_COMPUTER, "Ollama", "OpenAI"]);
+        assert_eq!(c.service(THIS_COMPUTER).map(|p| p.kind), Some(ProviderKind::Local));
+        // Off, anything may be used.
+        assert!(c.may_use(None).is_ok() && c.may_use(c.service("OpenAI").as_ref()).is_ok());
+        let mut c = c;
+        c.privacy.local_only = true;
+        let e = c.may_use(None).unwrap_err();
+        assert!(e.is::<LocalOnly>() && e.to_string().contains("Claude Code") && e.to_string().contains("local only"), "{e}");
+        assert!(c.may_use(c.service("OpenAI").as_ref()).unwrap_err().is::<LocalOnly>());
+        assert!(c.may_use(c.service("Ollama").as_ref()).is_ok() && c.may_use(c.service(THIS_COMPUTER).as_ref()).is_ok());
+        // Nobody else may take its name or kind.
+        for bad in ["name = \"This computer\"\nbase_url = \"https://x\"", "name = \"Mine\"\nkind = \"local\"\nbase_url = \"\""] {
+            let e = Config::parse(&format!("schema = 1\n[[providers]]\n{bad}\n")).unwrap_err();
+            assert!(e.to_string().contains("always there"), "{e}");
+        }
+        assert_eq!(Config::default().local_model.context, 8192);
+    }
+
+    #[test]
+    fn an_address_on_this_computer_is_told_apart_from_one_that_only_looks_like_it() {
+        for yes in ["http://localhost:11434/v1", "http://127.0.0.1/v1", "http://127.1.2.3:8080", "http://[::1]:8080/v1", "https://localhost/v1"] {
+            assert!(loopback(yes), "{yes}");
+        }
+        for no in [
+            "http://localhost.example.com/v1",
+            "http://127.0.0.1.example.com",
+            "http://user@evil.com",
+            "https://api.openai.com/v1",
+            "http://10.0.0.1",
+            "localhost:80",
+            "http://127.0.0.1@evil.com",
+        ] {
+            assert!(!loopback(no), "{no}");
+        }
+        assert!(loopback("http://evil.com@127.0.0.1/"), "the host is what comes after the @");
     }
 }

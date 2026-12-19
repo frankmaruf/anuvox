@@ -358,3 +358,79 @@ fn a_film_dubbed_by_claude_code_is_translated_again_by_a_provider_and_keeps_its_
     let stored = Cache::open(&p.dirs.data.join("anuvox.db"), &p.dirs.data.join("clips")).unwrap().dubs(&media::identity(&p.film).unwrap()).unwrap();
     assert_eq!(stored.len(), 2, "the dub by Claude Code stays");
 }
+
+/// The model on this computer translates, with its file from the stand-ins' folder.
+fn translate_here(p: &Place) {
+    let model = p.dir.path().join("stand-ins/models/llm/stand-in.gguf");
+    let place = [
+        (&["translation", "provider"][..], Some(anuvox_core::config::THIS_COMPUTER.into())),
+        (&["translation", "provider_model"][..], Some(model.to_string_lossy().as_ref().into())),
+    ];
+    Config::change(&p.dirs, &place).unwrap();
+}
+
+#[test]
+fn a_film_is_dubbed_on_this_computer_with_no_account_and_nothing_is_left_running() {
+    let p = Place::new(60);
+    translate_here(&p);
+    let mut s = Studio::start(&p.dirs, Arc::new(anuvox_core::secrets::Memory::default())).unwrap();
+    s.wish(Some(p.wish(Want { whole: true, ..Want::default() })));
+    let dub = until(&mut s, 60, "the whole film", finished);
+    assert!(dub.made_with.starts_with("api:This computer:stand-in:v1 + "), "{}", dub.made_with);
+    assert!(dub.lines.len() > 2 && dub.lines.iter().all(|l| l.translation.starts_with("অনুবাদ ")), "{:?}", dub.lines.first());
+    assert_eq!(p.asked("profile"), 0, "Claude Code never stands in");
+    let said = std::fs::read_to_string(p.dirs.cache.join("local-model.log")).unwrap_or_default();
+    assert!(said.contains("started with: --model") && said.contains("--host 127.0.0.1") && said.contains("request: /v1/chat/completions"), "{said}");
+    // The server ends with the dub that needed it, the studio still running.
+    let until = Instant::now() + Duration::from_secs(5);
+    while !p.running().is_empty() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(p.running().is_empty(), "{:?}", p.running());
+    drop(s);
+}
+
+#[test]
+fn local_only_refuses_engines_elsewhere_until_one_on_this_computer_is_chosen() {
+    let p = Place::new(60);
+    Config::change(&p.dirs, &[(&["privacy", "local_only"], Some(true.into()))]).unwrap();
+    let mut s = Studio::start(&p.dirs, Arc::new(anuvox_core::secrets::Memory::default())).unwrap();
+    s.wish(Some(p.wish(Want { whole: true, ..Want::default() })));
+    let failed = |s: &mut Studio, what: &str| {
+        until(s, 20, what, |n| match n {
+            News::Failed { reason, again_in, .. } => Some((reason, again_in)),
+            n => finished(n).map(|_| panic!("dubbed off this computer")),
+        })
+    };
+    let (reason, again) = failed(&mut s, "Claude Code refused");
+    assert!(reason.contains("Claude Code works off this computer") && reason.contains("local only") && again.is_none(), "only the settings end it: {reason}");
+    assert_eq!((p.asked("profile"), p.count("profile", "started")), (0, 0), "Claude Code was never started");
+    // A service elsewhere is refused too, a server on this computer is not.
+    let provider = anuvox_core::config::Provider { name: "Far".into(), kind: anuvox_core::config::ProviderKind::Openai, base_url: "https://far.invalid/v1".into(), key: false };
+    Config::add_provider(&p.dirs, &provider).unwrap();
+    Config::change(&p.dirs, &[(&["translation", "provider"], Some("Far".into())), (&["translation", "provider_model"], Some("m".into()))]).unwrap();
+    let (reason, _) = failed(&mut s, "the far service refused");
+    assert!(reason.contains("Far is not on this computer"), "{reason}");
+    translate_here(&p);
+    let dub = until(&mut s, 60, "the whole film, made here", finished);
+    assert!(dub.made_with.starts_with("api:This computer:"), "{}", dub.made_with);
+}
+
+#[test]
+fn a_model_on_this_computer_that_cannot_load_says_why() {
+    let p = Place::new(30);
+    let broken = p.dir.path().join("stand-ins/models/llm/crash.gguf");
+    std::fs::write(&broken, "").unwrap();
+    Config::change(
+        &p.dirs,
+        &[(&["translation", "provider"], Some(anuvox_core::config::THIS_COMPUTER.into())), (&["translation", "provider_model"], Some(broken.to_string_lossy().as_ref().into()))],
+    )
+    .unwrap();
+    let mut s = Studio::start(&p.dirs, Arc::new(anuvox_core::secrets::Memory::default())).unwrap();
+    s.wish(Some(p.wish(Want { whole: true, ..Want::default() })));
+    let reason = until(&mut s, 30, "the failure", |n| match n {
+        News::Failed { reason, .. } => Some(reason),
+        n => finished(n).map(|_| panic!("dubbed without a model")),
+    });
+    assert!(reason.contains("failed to load model"), "{reason}");
+}

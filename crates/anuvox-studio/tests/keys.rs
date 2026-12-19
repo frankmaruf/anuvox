@@ -52,7 +52,7 @@ fn a_key_is_seen_only_by_its_service() {
         let secrets = Memory::default();
         secrets.set(&provider_key("S"), sentinel).unwrap();
         // The translator gets the same key (FR-AI-006).
-        let mut t = anuvox_studio::engines::api_translator(&Config::load(&dirs).unwrap(), &secrets, lang::target("bn").unwrap()).unwrap();
+        let mut t = anuvox_studio::engines::api_translator(&dirs, &Config::load(&dirs).unwrap(), &secrets, lang::target("bn").unwrap()).unwrap();
         let items = [TranslateItem { id: 1, text: "Hello".into(), seconds: 1.0, too_long: None }];
         let e = runtime.block_on(t.translate(&items)).unwrap_err();
         assert!(e.to_string().contains("did not accept the key") && !format!("{e:#}").contains(sentinel), "{e:#}");

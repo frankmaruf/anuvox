@@ -121,3 +121,16 @@ mod tests {
         assert!(read_answer("no json here").is_err() && read_answer("{\"lines\": [").is_err());
     }
 }
+
+/// The answer was cut off at the model's length limit. Only the translator knows whether a
+/// smaller batch can help: on this computer it costs nothing to try, at a provider it is paid.
+#[derive(Debug)]
+pub(crate) struct CutOff(pub String);
+
+impl std::fmt::Display for CutOff {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for CutOff {}

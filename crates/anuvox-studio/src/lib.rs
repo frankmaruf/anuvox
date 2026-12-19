@@ -166,7 +166,19 @@ async fn other_wish(wishes: &mut watch::Receiver<Option<Wish>>, now: &Wish, plac
 fn chosen(dirs: &Dirs, target: &str) -> Option<String> {
     let c = Config::load(dirs).ok()?; // a file with a mistake changes nothing
     let t = &c.translation;
-    Some(format!("{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}", c.asr, t.provider, t.provider_model, t.model, t.effort, c.voices.get(target), c.omnivoice, c.voice_engines))
+    Some(format!(
+        "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+        c.asr,
+        t.provider,
+        t.provider_model,
+        t.model,
+        t.effort,
+        c.voices.get(target),
+        c.omnivoice,
+        c.voice_engines,
+        c.local_model,
+        c.privacy
+    ))
 }
 
 async fn other_engines(dirs: &Dirs, target: &str) {
@@ -335,7 +347,7 @@ impl Translation {
         Ok(if config.translation.provider.is_empty() {
             Translation::Claude(Box::new(Claude::new(dirs, config, target)?))
         } else {
-            Translation::Api(Box::new(engines::api_translator(config, secrets, target)?))
+            Translation::Api(Box::new(engines::api_translator(dirs, config, secrets, target)?))
         })
     }
 
@@ -455,7 +467,8 @@ pub fn missing(dirs: &Dirs, config: &Config, target: &str) -> Vec<String> {
         if config.translation.provider.is_empty() {
             config.translation_profile().and_then(|p| engines::claude(config, p)).map(drop)
         } else {
-            engines::translating_provider(config).map(drop)
+            engines::translating_provider(config)
+                .and_then(|p| if p.kind == config::ProviderKind::Local { engines::local_spec(dirs, config, &config.translation.provider_model).map(drop) } else { Ok(()) })
         },
         lang::target(target).and_then(|t| engines::voice(dirs, config, t)).map(drop),
         config::program("ffmpeg".as_ref()).map(drop),
@@ -470,6 +483,6 @@ pub fn tells_speakers(dirs: &Dirs, config: &Config) -> bool {
 
 /// The login of a profile, for showing it in the settings. Waits, so not for the window's thread.
 pub fn account(config: &Config, profile: Option<&ClaudeProfile>) -> Result<Account> {
-    let claude = engines::claude(config, profile)?;
+    let claude = engines::claude_code(config, profile)?;
     now(claude.account())
 }

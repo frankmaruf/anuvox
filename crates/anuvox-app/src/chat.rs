@@ -67,8 +67,9 @@ fn show_choices(app: &App, dirs: &Dirs, trusted: bool) {
     let g = app.global::<Chat>();
     let Ok(c) = Config::load(dirs) else { return };
     let a = &c.assistant;
-    let backends: Vec<SharedString> = std::iter::once("Claude Code".into()).chain(c.providers.iter().map(|p| p.name.as_str().into())).collect();
-    let at = c.providers.iter().position(|p| p.name == a.backend).map_or(0, |i| i + 1);
+    let services = c.services();
+    let backends: Vec<SharedString> = std::iter::once("Claude Code".into()).chain(services.iter().map(|p| p.name.as_str().into())).collect();
+    let at = services.iter().position(|p| p.name == a.backend).map_or(0, |i| i + 1);
     let profiles: Vec<SharedString> = std::iter::once("As for translating".into()).chain(c.claude_profiles.iter().map(|p| p.name.as_str().into())).collect();
     let profile = c.claude_profiles.iter().position(|p| p.name == a.profile).map_or(0, |i| i + 1);
     let claude = a.backend.is_empty() || at == 0;
@@ -179,7 +180,7 @@ pub fn start(app: &App, dirs: &Dirs, secrets: Arc<dyn Secrets>) {
     g.on_choose_backend(move |i| {
         let Some(app) = weak.upgrade() else { return };
         let Ok(c) = Config::load(&d) else { return };
-        let name = usize::try_from(i).ok().and_then(|i| i.checked_sub(1)).and_then(|i| c.providers.get(i)).map(|p| p.name.clone());
+        let name = usize::try_from(i).ok().and_then(|i| i.checked_sub(1)).and_then(|i| c.services().into_iter().nth(i)).map(|p| p.name);
         if name.as_deref().unwrap_or_default() != c.assistant.backend {
             change(&d, &["assistant", "backend"], name.clone());
             change(&d, &["assistant", "model"], None); // a model of one is no model of another
@@ -232,7 +233,7 @@ pub fn start(app: &App, dirs: &Dirs, secrets: Arc<dyn Secrets>) {
     g.on_try_with(move |name| {
         let Some(app) = weak.upgrade() else { return };
         let Ok(c) = Config::load(&d) else { return };
-        let to = if name == "Claude Code" { 0 } else { c.providers.iter().position(|p| p.name == name.as_str()).map_or(0, |i| i + 1) };
+        let to = if name == "Claude Code" { 0 } else { c.services().iter().position(|p| p.name == name.as_str()).map_or(0, |i| i + 1) };
         app.global::<Chat>().invoke_choose_backend(to as i32);
     });
     let weak = app.as_weak();
@@ -288,7 +289,7 @@ fn models(app: &App, dirs: &Dirs, backend: String) {
     std::thread::spawn(move || {
         let Ok(config) = Config::load(&dirs) else { return };
         let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
-        let found = runtime.block_on(anuvox_studio::assistant::models(&config, secrets.as_ref(), &backend));
+        let found = runtime.block_on(anuvox_studio::assistant::models(&dirs, &config, secrets.as_ref(), &backend));
         weak.upgrade_in_event_loop(move |app| match found {
             Ok(list) => app.global::<Chat>().set_models(ModelRc::new(VecModel::from(list.into_iter().map(SharedString::from).collect::<Vec<_>>()))),
             Err(e) => tracing::info!("no model list for {backend}: {e:#}"),

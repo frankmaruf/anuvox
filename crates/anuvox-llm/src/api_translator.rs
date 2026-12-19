@@ -2,37 +2,54 @@
 //! any service that copies OpenAI's chat API, with the same instructions and answer as Claude
 //! Code's translation. It gets no tools. Such a service keeps no conversation, so every batch
 //! brings the names and terms chosen so far and the lines just before it with their
-//! translations (FR-TR-003).
+//! translations (FR-TR-003). The model on this computer is reached the same way, through the
+//! server Anuvox starts for it (FR-FUT-002).
 
 use crate::{
     anthropic_api::AnthropicApi,
+    local_server::{self, LocalSpec, Server},
     openai::OpenAi,
-    translation::{PROMPT_VERSION, batch_message, read_answer, schema, system_prompt, take},
+    translation::{CutOff, PROMPT_VERSION, batch_message, read_answer, schema, system_prompt, take},
 };
 use anuvox_core::{
-    config::{Provider, ProviderKind},
-    engine::{TranslateItem, Translator},
+    config::{LocalModelConfig, Provider, ProviderKind, THIS_COMPUTER},
+    engine::{Hopeless, TranslateItem, Translator},
     lang::Lang,
 };
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use async_trait::async_trait;
 use serde_json::json;
-use std::collections::{BTreeMap, VecDeque};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::Arc,
+    time::Duration,
+};
 
-/// Lines of earlier batches sent along with each batch, with their translations.
+/// Lines of earlier batches sent along with each batch, with their translations, to a provider.
 const CONTEXT_LINES: usize = 120;
-/// A batch from a model on this computer can be slow; longer than this, and it is given up.
-const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+/// A batch from a provider may take this long; longer, and it is given up.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(300);
+/// A batch cut off on this computer is asked again in halves, down to this many lines.
+const SMALLEST_HALF: usize = 5;
 
 enum Via {
     OpenAi(OpenAi),
     Anthropic(Box<AnthropicApi>),
+    /// The model on this computer, whose server is started at the first batch.
+    Local {
+        spec: LocalSpec,
+        model: String,
+        server: Option<Arc<Server>>,
+        client: Option<OpenAi>,
+    },
 }
 
 pub struct ApiTranslator {
     via: Via,
     id: String,
     target: Lang,
+    context_lines: usize,
+    timeout: Duration,
     glossary: BTreeMap<String, String>,
     /// Earlier batches as asked and as answered, the newest last, with their number of lines.
     earlier: VecDeque<(String, String, usize)>,
@@ -54,8 +71,66 @@ impl ApiTranslator {
                 let id = if effort.is_empty() { format!("api:{name}:{model}:v{PROMPT_VERSION}") } else { format!("api:{name}:{model}:{effort}:v{PROMPT_VERSION}") };
                 (Via::Anthropic(Box::new(AnthropicApi::new(provider, key, model, effort)?)), id)
             }
+            ProviderKind::Local => bail!("the model on this computer is made with ApiTranslator::local"),
         };
-        Ok(ApiTranslator { via, id, target, glossary: BTreeMap::new(), earlier: VecDeque::new() })
+        Ok(ApiTranslator { via, id, target, context_lines: CONTEXT_LINES, timeout: ANSWER_TIMEOUT, glossary: BTreeMap::new(), earlier: VecDeque::new() })
+    }
+
+    /// The model on this computer, as the settings describe it. Its server starts at the first
+    /// batch, and ends when this translator and every other user of it are gone.
+    pub fn local(spec: LocalSpec, settings: &LocalModelConfig, target: Lang) -> ApiTranslator {
+        // Named by its file, without the folder: the same file moved is the same model.
+        let model = spec.model.file_stem().map(|s| s.to_string_lossy().replace([':', '+'], "-")).unwrap_or_default();
+        let id = format!("api:{THIS_COMPUTER}:{model}:v{PROMPT_VERSION}");
+        ApiTranslator {
+            via: Via::Local { spec, model, server: None, client: None },
+            id,
+            target,
+            context_lines: settings.context_lines,
+            timeout: Duration::from_secs(settings.answer_seconds.max(1)),
+            glossary: BTreeMap::new(),
+            earlier: VecDeque::new(),
+        }
+    }
+
+    /// One batch, asked once.
+    async fn once(&mut self, items: &[TranslateItem]) -> Result<Vec<(u32, String)>> {
+        // The schema as the services can enforce it: every object closed, every field required.
+        let form = anthropic::json_schema::transform(schema());
+        let system = format!("{} Answer with one JSON object and nothing else, of this form: {form}", system_prompt(self.target, &self.glossary));
+        let message = batch_message(items, self.target);
+        let mut turns: Vec<(bool, String)> = self.earlier.iter().flat_map(|(asked, answered, _)| [(true, asked.clone()), (false, answered.clone())]).collect();
+        turns.push((true, message.clone()));
+        let timeout = self.timeout;
+        let asked = async {
+            match &mut self.via {
+                Via::OpenAi(o) => o.complete_json(&system, &turns, &form).await,
+                Via::Anthropic(a) => a.complete_json(&system, &turns, &form).await,
+                Via::Local { spec, model, server, client } => {
+                    // Started at the first batch, and again if it stopped by itself.
+                    if server.as_ref().is_none_or(|s| s.gone()) {
+                        *client = None;
+                        let started = local_server::get(spec).await?;
+                        let at = Provider { base_url: started.base_url(), ..Provider::this_computer() };
+                        *client = Some(OpenAi::new(at, None, model.clone()).with_timeout(timeout));
+                        *server = Some(started);
+                    }
+                    let answer = client.as_mut().ok_or_else(|| anyhow!("the model on this computer did not start"))?.complete_json(&system, &turns, &form).await;
+                    if answer.is_err() && server.as_ref().is_some_and(|s| s.gone()) {
+                        return Err(anyhow!("the model on this computer stopped (see {})", spec.log.display()));
+                    }
+                    answer
+                }
+            }
+        };
+        let text = tokio::time::timeout(timeout, asked).await.map_err(|_| anyhow!("no answer came in {} s", timeout.as_secs()))??;
+        let rows = take(read_answer(&text)?, items, &mut self.glossary);
+        let answered = json!({"lines": rows.iter().map(|(id, text)| json!({"id": id, "text": text})).collect::<Vec<_>>(), "names": []});
+        self.earlier.push_back((message, answered.to_string(), items.len()));
+        while self.earlier.iter().map(|e| e.2).sum::<usize>() > self.context_lines {
+            self.earlier.pop_front();
+        }
+        Ok(rows)
     }
 }
 
@@ -66,26 +141,21 @@ impl Translator for ApiTranslator {
     }
 
     async fn translate(&mut self, items: &[TranslateItem]) -> Result<Vec<(u32, String)>> {
-        // The schema as the services can enforce it: every object closed, every field required.
-        let form = anthropic::json_schema::transform(schema());
-        let system = format!("{} Answer with one JSON object and nothing else, of this form: {form}", system_prompt(self.target, &self.glossary));
-        let message = batch_message(items, self.target);
-        let mut turns: Vec<(bool, String)> = self.earlier.iter().flat_map(|(asked, answered, _)| [(true, asked.clone()), (false, answered.clone())]).collect();
-        turns.push((true, message.clone()));
-        let asked = async {
-            match &mut self.via {
-                Via::OpenAi(o) => o.complete_json(&system, &turns, &form).await,
-                Via::Anthropic(a) => a.complete_json(&system, &turns, &form).await,
+        match self.once(items).await {
+            // On this computer a smaller batch costs nothing to try: it is asked in halves.
+            Err(e) if e.is::<CutOff>() && matches!(self.via, Via::Local { .. }) && items.len() >= 2 * SMALLEST_HALF => {
+                tracing::info!("the answer for {} lines was cut off; they are asked in halves", items.len());
+                let (first, second) = items.split_at(items.len() / 2);
+                let mut rows = self.translate(first).await?;
+                rows.extend(self.translate(second).await?);
+                Ok(rows)
             }
-        };
-        let text = tokio::time::timeout(ANSWER_TIMEOUT, asked).await.map_err(|_| anyhow::anyhow!("no answer came in {} s", ANSWER_TIMEOUT.as_secs()))??;
-        let rows = take(read_answer(&text)?, items, &mut self.glossary);
-        let answered = json!({"lines": rows.iter().map(|(id, text)| json!({"id": id, "text": text})).collect::<Vec<_>>(), "names": []});
-        self.earlier.push_back((message, answered.to_string(), items.len()));
-        while self.earlier.iter().map(|e| e.2).sum::<usize>() > CONTEXT_LINES {
-            self.earlier.pop_front();
+            Err(e) if e.is::<CutOff>() => {
+                let why = if matches!(self.via, Via::Local { .. }) { format!("{e}: give it more room (context in [local_model] of the settings)") } else { e.to_string() };
+                Err(Hopeless(why).into())
+            }
+            other => other,
         }
-        Ok(rows)
     }
 
     fn terms(&self) -> BTreeMap<String, String> {

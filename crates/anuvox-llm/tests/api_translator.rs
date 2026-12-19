@@ -20,6 +20,7 @@ fn translator(s: &StandIn, kind: ProviderKind, model: &str, effort: &str) -> Api
     let (name, base_url) = match kind {
         ProviderKind::Openai => ("Stand-in", s.openai()),
         ProviderKind::Anthropic => ("Stand-in Claude", s.anthropic()),
+        ProviderKind::Local => unreachable!("tests/local_model.rs"),
     };
     let provider = Provider { name: name.into(), kind, base_url, key: true };
     ApiTranslator::new(provider, Some(KEY.into()), model.into(), effort.into(), lang::target("bn").unwrap()).unwrap()

@@ -211,7 +211,7 @@ fn failures_say_why_and_offer_the_others_and_a_stop_stops() {
     match end(&a, Decision::Deny).0 {
         News::Failed { why, others, question, .. } => {
             assert!(why.contains("has no key yet") && question == "Hi", "{why}");
-            assert_eq!(others, ["Claude Code", "Stand-in", "Stand-in Claude", "Plain"]);
+            assert_eq!(others, ["Claude Code", "This computer", "Stand-in", "Stand-in Claude", "Plain"]);
         }
         other => panic!("{other:?}"),
     }
@@ -234,4 +234,42 @@ fn failures_say_why_and_offer_the_others_and_a_stop_stops() {
     assert!(answer(&a).starts_with("You asked: Short one"));
     drop(a);
     assert_eq!(p.running(), 0);
+}
+
+#[test]
+fn local_only_asks_only_what_is_on_this_computer() {
+    let p = Place::new();
+    let stand_ins = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/stand-ins").canonicalize().unwrap();
+    let model = p.root.join("model.gguf");
+    std::fs::write(&model, "").unwrap();
+    anuvox_core::config::Config::change(
+        &p.dirs,
+        &[
+            (&["privacy", "local_only"], Some(true.into())),
+            (&["local_model", "program"], Some(stand_ins.join("llama-server").display().to_string().into())),
+            (&["local_model", "keep_loaded_seconds"], Some(0.into())),
+        ],
+    )
+    .unwrap();
+    let a = p.assistant();
+    question(&a, "Hi");
+    match end(&a, Decision::Deny).0 {
+        News::Failed { why, others, .. } => {
+            assert!(why.contains("Claude Code works off this computer") && why.contains("local only"), "{why}");
+            assert_eq!(others, ["This computer", "Stand-in", "Stand-in Claude", "No key yet"], "only those on this computer are offered");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(!p.root.join("one/started").exists() && !p.root.join("one/log").exists(), "Claude Code was never started");
+    p.choose("Plain", "m", "");
+    question(&a, "Hi");
+    assert!(matches!(end(&a, Decision::Deny).0, News::Failed { why, .. } if why.contains("Plain is not on this computer")));
+    // A server on this computer is allowed, and so is the model Anuvox runs itself.
+    p.choose("Stand-in", "stand-in-large", "");
+    question(&a, "Hi");
+    assert!(matches!(end(&a, Decision::Deny).0, News::Answered { .. }));
+    p.choose("This computer", &model.display().to_string(), "");
+    question(&a, "Hi");
+    let n = end(&a, Decision::Deny).0;
+    assert!(matches!(&n, News::Answered { said, .. } if said.text.contains("model on this computer")), "{n:?}");
 }

@@ -11,6 +11,7 @@ pub mod lang;
 pub mod library;
 pub mod media;
 pub mod mix;
+pub mod models;
 pub mod online;
 pub mod pieces;
 pub mod prepare;

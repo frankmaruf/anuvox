@@ -214,7 +214,7 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         ("settings-voice-tried", 250, Box::new(|app| app.global::<Settings>().invoke_press("voice:bn".into())), Box::new(move |app| voice_button(app) == "One moment")),
         ("settings-voice-heard", 3000, Box::new(|_| ()), Box::new(move |app| voice_button(app) == "Listen" && state().notice.is_none_or(|n| !n.1.contains("voice")))),
         // Another translator: a service with a key, apart from the assistant; its model is chosen.
-        ("settings-translate-with", 1200, Box::new(|app| app.global::<Settings>().invoke_pick("translate_with".into(), 1)), Box::new(|app| {
+        ("settings-translate-with", 1200, Box::new(|app| app.global::<Settings>().invoke_pick("translate_with".into(), 2)), Box::new(|app| {
             let rows = app.global::<Settings>().get_rows();
             file().contains("provider = \"Stand-in\"") && !file().contains("backend =")
                 && rows.iter().any(|r| r.id == "translation_model" && r.text.is_empty())
@@ -235,15 +235,32 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         ("settings-translate-back", 900, Box::new(|app| app.global::<Settings>().invoke_pick("translate_with".into(), 0)), Box::new(|app| {
             !file().contains("provider = ") && app.global::<Settings>().get_rows().iter().any(|r| r.id == "profile")
         })),
+        // The model on this computer: no key, no profile; with no model downloaded, the way to Models.
+        ("settings-translate-local", 900, Box::new(|app| app.global::<Settings>().invoke_pick("translate_with".into(), 1)), Box::new(|app| {
+            let rows = app.global::<Settings>().get_rows();
+            file().contains("provider = \"This computer\"")
+                && rows.iter().any(|r| r.id == "translation_local" && r.kind == "button" && r.text == "Models")
+                && !rows.iter().any(|r| r.id == "translation_key" || r.id == "profile")
+                && rows.iter().any(|r| r.id == "translate_with" && r.fixed == 2 && r.at == 1)
+        })),
+        ("settings-translate-local-models", 900, Box::new(|app| app.global::<Settings>().invoke_press("translation_local".into())), Box::new(|app| {
+            let rows = app.global::<Settings>().get_rows();
+            app.global::<Settings>().get_section() == 8
+                && rows.iter().any(|r| r.id == "model:qwen3.5-4b" && r.kind == "actions" && r.options.row_data(0).is_some_and(|o| o == "Download 3.0 GB"))
+                && rows.iter().any(|r| r.id == "models_folder")
+        })),
+        ("settings-translate-local-back", 900, Box::new(|app| { click(app, 100.0, 293.0); app.global::<Settings>().invoke_pick("translate_with".into(), 0) }), Box::new(|_| {
+            !file().contains("provider = ")
+        })),
         ("settings-assistant", 900, Box::new(|app| click(app, 100.0, 339.0)), Box::new(|app| {
-            app.global::<Settings>().get_rows().iter().any(|r| r.id == "assistant_with" && r.options.row_count() == 3 && r.at == 0)
+            app.global::<Settings>().get_rows().iter().any(|r| r.id == "assistant_with" && r.options.row_count() == 4 && r.at == 0)
         })),
         // A service chosen: its key is asked for, and shown only by its end.
-        ("settings-assistant-key", 1200, Box::new(|app| app.global::<Settings>().invoke_pick("assistant_with".into(), 1)), Box::new(|app| {
+        ("settings-assistant-key", 1200, Box::new(|app| app.global::<Settings>().invoke_pick("assistant_with".into(), 2)), Box::new(|app| {
             // The panel follows the settings at once: it says where questions go.
             let chat = app.global::<Chat>();
             file().contains("backend = \"Stand-in\"") && app.global::<Settings>().get_rows().iter().any(|r| r.id == "assistant_key" && r.kind == "secret" && r.text == "••••cdef")
-                && chat.get_backend() == 1 && chat.get_about().contains("Stand-in")
+                && chat.get_backend() == 2 && chat.get_about().contains("Stand-in")
         })),
         // A key entered in the window goes to the keyring, never into the file; the service gets it.
         ("settings-assistant-key-entered", 1500, Box::new(|app| app.global::<Settings>().invoke_secret("assistant_key".into(), "sk-tour-sentinel-4f2a".into())), Box::new(|app| {
@@ -276,15 +293,23 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             key(app, "x");
         }), Box::new(|app| app.global::<Settings>().get_search() == "pause" && file().contains("x = { do = \"toggle_pause\" }"))),
         ("settings-privacy", 600, Box::new(|app| { click(app, 100.0, 431.0); app.global::<Settings>().invoke_press("forget".into()) }), Box::new(|app| app.global::<Settings>().get_rows().row_data(1).is_some_and(|r| r.text == "Really?"))),
+        ("settings-local-only", 600, Box::new(|app| app.global::<Settings>().invoke_switch("local_only".into(), true)), Box::new(|app| {
+            file().contains("[privacy]\nlocal_only = true") && app.global::<Settings>().get_rows().iter().any(|r| r.id == "local_only" && r.on)
+        })),
+        ("settings-local-only-off", 600, Box::new(|app| app.global::<Settings>().invoke_switch("local_only".into(), false)), Box::new(|_| !file().contains("local_only"))),
+        ("settings-models", 600, Box::new(|app| click(app, 100.0, 477.0)), Box::new(|app| {
+            let rows = app.global::<Settings>().get_rows();
+            rows.iter().filter(|r| r.id.starts_with("model:")).count() >= 6 && rows.iter().any(|r| r.id == "model:whisper-large-v3-turbo" && r.note.contains("the settings use it"))
+        })),
         ("settings-typed-and-left", 900, Box::new(|app| {
-            click(app, 100.0, 477.0);
+            click(app, 100.0, 523.0);
             click(app, 700.0, 175.0);
             "deband=yes".chars().for_each(|c| key(app, &c.to_string()));
             click(app, 100.0, 109.0);
         }), Box::new(|app| app.global::<Settings>().get_section() == 0 && file().contains("deband = \"yes\""))),
         ("settings-escape-after-typing", 700, special(Key::Escape), Box::new(|app| !app.get_settings())),
         ("settings-again", 700, Box::new(move |app| { point(app, 640.0, 300.0); click(app, app.get_stage_width() - 96.0, 50.0) }), Box::new(|app| app.get_settings())),
-        ("settings-advanced", 500, Box::new(|app| click(app, 100.0, 477.0)), Box::new(|app| app.global::<Settings>().get_rows().row_count() == 4)),
+        ("settings-advanced", 500, Box::new(|app| click(app, 100.0, 523.0)), Box::new(|app| app.global::<Settings>().get_rows().row_count() == 4)),
         ("settings-search", 600, Box::new(|app| {
             click(app, 140.0, 46.0);
             "wheel".chars().for_each(|c| key(app, &c.to_string()));

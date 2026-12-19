@@ -16,6 +16,7 @@ use anuvox_llm::{
     anthropic_api::AnthropicApi,
     chat::{Backend, Decision, End, Event, Film, Wish},
     claude_assistant::{Access, ClaudeAssistant},
+    local_server::LocalChat,
     openai::OpenAi,
 };
 use anyhow::{Context, Result, anyhow, bail};
@@ -137,12 +138,17 @@ fn now() -> u64 {
 
 /// The backends one could try instead, by name: "Claude Code" and the providers.
 fn others(config: &Config, but: &str) -> Vec<String> {
-    let mut all = vec![String::new()];
-    all.extend(config.providers.iter().map(|p| p.name.clone()));
-    all.into_iter().filter(|b| b != but).map(|b| if b.is_empty() { "Claude Code".into() } else { b }).collect()
+    let mut all = vec![None];
+    all.extend(config.services().into_iter().map(Some));
+    // Only those "local only" allows.
+    all.into_iter()
+        .filter(|b| config.may_use(b.as_ref()).is_ok())
+        .map(|b| b.map_or("Claude Code".into(), |p| p.name))
+        .filter(|b| b != but && !(b == "Claude Code" && but.is_empty()))
+        .collect()
 }
 
-fn make(config: &Config, secrets: &dyn Secrets, m: &Made, work: PathBuf) -> Result<Box<dyn Backend>> {
+fn make(dirs: &Dirs, config: &Config, secrets: &dyn Secrets, m: &Made, work: PathBuf) -> Result<Box<dyn Backend>> {
     if m.backend.is_empty() {
         let profile = if m.profile.is_empty() {
             None
@@ -153,9 +159,13 @@ fn make(config: &Config, secrets: &dyn Secrets, m: &Made, work: PathBuf) -> Resu
         (claude.model, claude.effort) = (m.model.clone(), m.effort.clone());
         return Ok(Box::new(ClaudeAssistant::new(claude, m.access.unwrap_or(Access::Ask), m.allowed.clone(), m.guard, work)));
     }
-    let p = config.providers.iter().find(|p| p.name == m.backend).with_context(|| format!("there is no provider '{}' in the settings", m.backend))?.clone();
+    let p = config.service(&m.backend).with_context(|| format!("there is no provider '{}' in the settings", m.backend))?;
+    config.may_use(Some(&p))?;
     if m.model.is_empty() {
         bail!("choose a model for {}", p.name);
+    }
+    if p.kind == ProviderKind::Local {
+        return Ok(Box::new(LocalChat::new(engines::local_spec(dirs, config, &m.model)?)));
     }
     if p.key {
         engines::unencrypted(&p)?;
@@ -164,6 +174,7 @@ fn make(config: &Config, secrets: &dyn Secrets, m: &Made, work: PathBuf) -> Resu
     Ok(match p.kind {
         ProviderKind::Openai => Box::new(OpenAi::new(p, key, m.model.clone())),
         ProviderKind::Anthropic => Box::new(AnthropicApi::new(p, key, m.model.clone(), m.effort.clone())?),
+        ProviderKind::Local => unreachable!("made above"),
     })
 }
 
@@ -247,7 +258,7 @@ async fn work(dirs: &Dirs, secrets: &dyn Secrets, mut asks: UnboundedReceiver<As
         let work_dir = dirs.cache.join("assistant").join(&blake3::hash(key.as_bytes()).to_hex()[..16]);
         if current.as_ref().is_none_or(|(m, k, _)| *m != want || (want.backend.is_empty() && *k != key)) {
             current = None; // its programs end first
-            match make(&config, secrets, &want, work_dir) {
+            match make(dirs, &config, secrets, &want, work_dir) {
                 Ok(b) => current = Some((want.clone(), key.clone(), b)),
                 Err(e) => {
                     tell.send(failed(format!("{e:#}"), &want.backend)).ok();
@@ -335,11 +346,15 @@ fn news(key: &str, e: Event) -> News {
 
 /// The models a backend offers, for the panel's list (FR-AI-005). Claude Code takes its own
 /// aliases, which it lists nowhere: the field stays free there.
-pub async fn models(config: &Config, secrets: &dyn Secrets, backend: &str) -> Result<Vec<String>> {
+pub async fn models(dirs: &Dirs, config: &Config, secrets: &dyn Secrets, backend: &str) -> Result<Vec<String>> {
     if backend.is_empty() {
         return Ok(vec![]);
     }
-    let p = config.providers.iter().find(|p| p.name == backend).ok_or_else(|| anyhow!("there is no provider '{backend}'"))?.clone();
+    let p = config.service(backend).ok_or_else(|| anyhow!("there is no provider '{backend}'"))?;
+    if p.kind == ProviderKind::Local {
+        return Ok(anuvox_core::models::local_models(dirs));
+    }
+    config.may_use(Some(&p))?;
     if p.key {
         engines::unencrypted(&p)?;
     }
@@ -347,5 +362,6 @@ pub async fn models(config: &Config, secrets: &dyn Secrets, backend: &str) -> Re
     match p.kind {
         ProviderKind::Openai => OpenAi::new(p, key, String::new()).models().await,
         ProviderKind::Anthropic => AnthropicApi::new(p, key, String::new(), String::new())?.models().await,
+        ProviderKind::Local => unreachable!("listed above"),
     }
 }

@@ -2,11 +2,12 @@
 
 use anuvox_core::{
     cache::Cache,
-    config::{Config, Dirs},
+    config::{Config, Dirs, THIS_COMPUTER},
     lang::{self, Lang},
     library::Library,
     media::Media,
     mix::{Clip, Mixer},
+    models,
     prepare::{Dub, Engines, Options, Origin, prepare, transcript},
     srt,
     subtitles::{self, Pick},
@@ -113,6 +114,24 @@ enum Cmd {
         #[command(subcommand)]
         command: ProfileCmd,
     },
+    /// Models to download: for hearing, speaking, telling speakers apart, and translating on this
+    /// computer with no account and no internet
+    Models {
+        #[command(subcommand)]
+        command: Option<ModelsCmd>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ModelsCmd {
+    /// Show every model, its size, and whether it is downloaded and in use
+    List,
+    /// Download a model by its name from the list; a stopped download goes on where it stopped
+    Download { id: String },
+    /// Remove a downloaded model's files
+    Remove { id: String },
+    /// Use a downloaded model: for translating, the model on this computer then translates
+    Use { id: String },
 }
 
 #[derive(Subcommand)]
@@ -209,6 +228,7 @@ async fn run(command: Cmd) -> Result<()> {
             Ok(())
         }
         Cmd::Profile { command } => profiles(&dirs, config, command).await,
+        Cmd::Models { command } => models(&dirs, &config, command.unwrap_or(ModelsCmd::List)).await,
     }
 }
 
@@ -404,9 +424,14 @@ async fn prepare_file(dirs: &Dirs, config: &Config, media: Media, target: Lang, 
         with_claude.as_mut().expect("just made")
     } else {
         let t = &config.translation;
-        eprintln!("Translation: {} through {}, paid by its account", t.provider_model, t.provider);
+        if t.provider == anuvox_core::config::THIS_COMPUTER {
+            eprintln!("Translation: {} on this computer", t.provider_model);
+        } else {
+            eprintln!("Translation: {} through {}, paid by its account", t.provider_model, t.provider);
+        }
         with_claude = None;
-        with_key = api_translator(config, &anuvox_core::secrets::Keyring, target)?;
+        // A key is looked up only for a provider that needs one.
+        with_key = api_translator(dirs, config, &anuvox_core::secrets::Keyring, target)?;
         &mut with_key
     };
     let mut progress = Progress::new();
@@ -446,6 +471,81 @@ fn summary(media: &Media, dub: &Dub, took: f64) {
     );
 }
 
+/// The setting a model of this role fills, and its value.
+fn in_use(config: &Config, role: models::Role) -> Option<String> {
+    match role {
+        models::Role::Recognition => Some(config.asr.model.to_string_lossy().into_owned()),
+        models::Role::Voice => Some(config.omnivoice.model.to_string_lossy().into_owned()),
+        models::Role::Speakers => Some(config.speakers.model.to_string_lossy().into_owned()),
+        models::Role::Translation => (config.translation.provider == THIS_COMPUTER).then(|| config.translation.provider_model.clone()),
+    }
+}
+
+async fn models(dirs: &Dirs, config: &Config, command: ModelsCmd) -> Result<()> {
+    let all = models::catalogue();
+    let find = |id: &str| all.iter().find(|e| e.id == id).cloned().with_context(|| format!("no model named '{id}'; `anuvox models` lists them"));
+    match command {
+        ModelsCmd::List => {
+            println!("Models in {}", models::folder(dirs).display());
+            for e in &all {
+                let used = in_use(config, e.role).is_some_and(|u| u == e.main_file());
+                let state = match (e.present(dirs), used) {
+                    (true, true) => "downloaded, in use".to_string(),
+                    (true, false) => "downloaded".to_string(),
+                    (false, _) if e.missing(dirs) < e.size() => format!("partly there, {} to download", models::gigabytes(e.missing(dirs))),
+                    (false, true) => "missing, and the settings use it".to_string(),
+                    (false, false) => "not downloaded".to_string(),
+                };
+                println!("{:<24} {:<12} {:>8}  {:<26} {}", e.id, format!("{:?}", e.role).to_lowercase(), models::gigabytes(e.size()), e.title, state);
+            }
+            if let Some(free) = models::free_space(&models::folder(dirs)) {
+                println!("Free on that disk: {}", models::gigabytes(free));
+            }
+        }
+        ModelsCmd::Download { id } => {
+            let e = find(&id)?;
+            if e.present(dirs) {
+                println!("{} is downloaded already", e.title);
+                return Ok(());
+            }
+            eprintln!("Downloading {} ({}, {}) …", e.title, models::gigabytes(e.missing(dirs)), e.license);
+            let shown = std::sync::atomic::AtomicU64::new(u64::MAX);
+            let progress = |done: u64, total: u64| {
+                let percent = done * 100 / total.max(1);
+                if shown.swap(percent, std::sync::atomic::Ordering::Relaxed) != percent {
+                    eprint!("\r{percent:>3} % of {}", models::gigabytes(total));
+                }
+            };
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            let result = models::download(dirs, &e, &progress, &stop).await;
+            eprintln!();
+            result?;
+            println!("{} is downloaded. `anuvox models use {}` uses it", e.title, e.id);
+        }
+        ModelsCmd::Remove { id } => {
+            let e = find(&id)?;
+            let freed = models::remove(dirs, &e)?;
+            println!("{} removed, {} freed", e.title, models::gigabytes(freed));
+        }
+        ModelsCmd::Use { id } => {
+            let e = find(&id)?;
+            if !e.present(dirs) {
+                bail!("{} is not downloaded: `anuvox models download {}`", e.title, e.id);
+            }
+            let file = e.main_file().to_string();
+            match e.role {
+                models::Role::Recognition => drop(Config::change(dirs, &[(&["asr", "model"], Some(file.into()))])?),
+                models::Role::Translation => {
+                    drop(Config::change(dirs, &[(&["translation", "provider"], Some(THIS_COMPUTER.into())), (&["translation", "provider_model"], Some(file.into()))])?)
+                }
+                models::Role::Voice | models::Role::Speakers => bail!("there is only one model for this; it is used once it is downloaded"),
+            }
+            println!("{} is used now", e.title);
+        }
+    }
+    Ok(())
+}
+
 async fn profiles(dirs: &Dirs, config: Config, command: ProfileCmd) -> Result<()> {
     match command {
         ProfileCmd::List => {
@@ -453,7 +553,7 @@ async fn profiles(dirs: &Dirs, config: Config, command: ProfileCmd) -> Result<()
             for p in default {
                 let name = p.map_or("default", |p| &p.name);
                 let used = if config.translation.profile == p.map_or("", |p| &p.name) { "*" } else { " " };
-                let account = match claude(&config, p)?.account().await {
+                let account = match anuvox_studio::engines::claude_code(&config, p)?.account().await {
                     Ok(a) if a.logged_in => a.email.unwrap_or_else(|| "logged in".into()),
                     Ok(_) => "not logged in".into(),
                     Err(e) => format!("{e:#}"),

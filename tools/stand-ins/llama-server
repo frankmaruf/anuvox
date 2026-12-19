@@ -1,0 +1,65 @@
+#!/usr/bin/env -S python3 -I
+"""A stand-in for llama.cpp's server, the model on this computer: takes --model FILE --port N
+(other arguments are written out and ignored), answers /health and OpenAI's chat API under /v1,
+and "translates" every line of a batch into "অনুবাদ ID", as anuvox-llm's stand-in does. It writes
+each request it gets to its output. A model file whose name has `crash` ends at once, as a server
+that cannot load its model; STANDIN_LOCAL_LOG names a file that gets a line per translation."""
+import json, os, re, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+args = sys.argv[1:]
+after = lambda flag: args[args.index(flag) + 1] if flag in args else ""
+model, port = after("--model"), int(after("--port") or 0)
+print("started with:", " ".join(args), flush=True)
+print("pid", os.getpid(), flush=True)
+if "crash" in os.path.basename(model):
+    print(f"error: failed to load model '{model}'", file=sys.stderr, flush=True)
+    sys.exit(1)
+
+
+class Answer(BaseHTTPRequestHandler):
+    def send(self, status, body):
+        data = json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path == "/health":
+            return self.send(200, {"status": "ok"})
+        if self.path == "/v1/models":
+            return self.send(200, {"object": "list", "data": [{"id": os.path.basename(model), "object": "model"}]})
+        self.send(404, {"error": {"message": "no such route"}})
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        print("request:", self.path, "turns", len(body.get("messages", [])), flush=True)
+        if self.path != "/v1/chat/completions":
+            return self.send(404, {"error": {"message": "no such route"}})
+        last = (body.get("messages") or [{}])[-1].get("content") or ""
+        inside = last.split("<transcript>")[1].split("</transcript>")[0] if "<transcript>" in last else ""
+        ids = [json.loads(l)["id"] for l in inside.splitlines() if l.strip().startswith("{")]
+        answer = {"lines": [{"id": i, "text": f"অনুবাদ {i}"} for i in ids], "names": [{"source": "Aiko", "target": "আইকো"}]}
+        if os.environ.get("STANDIN_LOCAL_LOG"):
+            with open(os.environ["STANDIN_LOCAL_LOG"], "a") as f:
+                f.write(f"{len(ids)} lines\n")
+        content = json.dumps(answer, ensure_ascii=False) if ids else "Hello from the model on this computer."
+        if body.get("stream"):
+            chunk = lambda delta, finish: "data: " + json.dumps({"id": "local-1", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}, ensure_ascii=False) + "\n\n"
+            data = (chunk({"role": "assistant", "content": content}, None) + chunk({}, "stop") + "data: [DONE]\n\n").encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        self.send(200, {"id": "local-1", "object": "chat.completion", "model": os.path.basename(model),
+                        "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": "stop"}]})
+
+    def log_message(self, *_):
+        pass
+
+
+ThreadingHTTPServer(("127.0.0.1", port), Answer).serve_forever()

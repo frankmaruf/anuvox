@@ -4,13 +4,13 @@
 use crate::{
     App, Cap, Choice, Guide, Player, Setting, Settings as Global,
     keys::{self, Action, Keys},
-    settings::{self, About, Edit, Input, Kind},
+    settings::{self, About, Edit, Held, Input, Kind, ModelAction},
     window::{fill, prefer, state, tell},
 };
 use anuvox_core::{
     cache::{self, Cache},
-    config::{Config, Dirs},
-    lang, media,
+    config::{Config, Dirs, THIS_COMPUTER},
+    lang, media, models,
     secrets::{Secrets, masked, provider_key},
 };
 use anuvox_player::controller::Settings as ForPlayer;
@@ -19,9 +19,20 @@ use std::{
     cell::RefCell,
     collections::BTreeMap,
     rc::Rc,
-    sync::{Arc, mpsc::Sender},
-    time::Duration,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::Sender,
+    },
+    time::{Duration, Instant},
 };
+
+/// A model on its way: bytes so far and in all, and a way to stop it.
+struct Coming {
+    done: Arc<AtomicU64>,
+    total: Arc<AtomicU64>,
+    stop: Arc<AtomicBool>,
+}
 
 pub struct Page {
     app: slint::Weak<App>,
@@ -46,6 +57,8 @@ pub struct Page {
     /// keyring is asked only when the assistant's settings are shown.
     secrets: Arc<dyn Secrets>,
     keys_seen: RefCell<BTreeMap<String, String>>,
+    /// Models being downloaded, by their id. They go on while the page is closed.
+    coming: RefCell<BTreeMap<String, Coming>>,
 }
 
 /// The section with everything about dubs.
@@ -101,6 +114,7 @@ impl Page {
             dub_bytes: RefCell::default(),
             secrets,
             keys_seen: RefCell::default(),
+            coming: RefCell::default(),
         });
         HERE.set(Rc::downgrade(&page));
         prefer(&page.config().player.dub_language);
@@ -289,7 +303,7 @@ impl Page {
         match id {
             "profile" => self.remove_profile(n),
             "assistant_with" | "translate_with" => {
-                let Some(name) = n.checked_sub(1).and_then(|i| self.config.borrow().providers.get(i).map(|p| p.name.clone())) else { return };
+                let Some(name) = n.checked_sub(settings::FIXED).and_then(|i| self.config.borrow().providers.get(i).map(|p| p.name.clone())) else { return };
                 self.take_in(Config::remove_provider(&self.dirs, &name));
                 let secrets = self.secrets.clone();
                 std::thread::spawn(move || {
@@ -365,7 +379,8 @@ impl Page {
             Ok((c, name)) => {
                 self.take_in(Ok(c));
                 // Chosen at once: its key is asked for next.
-                self.input(&list, Input::Pick(self.config.borrow().providers.iter().position(|p| p.name == name).map_or(0, |i| i + 1)));
+                let at = self.config.borrow().services().iter().position(|p| p.name == name).map_or(0, |i| i + 1);
+                self.input(&list, Input::Pick(at));
                 self.look_up_keys();
             }
             Err(e) => self.say(&format!("{e:#}")),
@@ -466,6 +481,21 @@ impl Page {
             dub_bytes: *self.dub_bytes.borrow(),
             keys: self.keys_seen.borrow().clone(),
             speakers: (section == DUBBING || !words.is_empty()) && anuvox_studio::tells_speakers(&self.dirs, &c),
+            models: if section == settings::MODELS || !words.is_empty() {
+                models::catalogue()
+                    .into_iter()
+                    .map(|e| {
+                        let h = self.held(&e);
+                        (e, h)
+                    })
+                    .collect()
+            } else {
+                vec![]
+            },
+            local_models: if matches!(section, DUBBING | settings::ASSISTANT) || !words.is_empty() { models::local_models(&self.dirs) } else { vec![] },
+            models_folder: models::folder(&self.dirs),
+            free: if section == settings::MODELS { models::free_space(&models::folder(&self.dirs)) } else { None },
+            sure: self.sure.borrow().clone(),
         };
         drop(c);
         self.show_guide_account();
@@ -530,10 +560,14 @@ impl Page {
                 kind("button");
                 row.text = if sure { "Really?".into() } else { text.into() };
             }
-            Kind::Profiles(list, at) => {
+            Kind::Profiles(list, at, fixed) => {
                 kind("profiles");
                 let (names, logins) = list.into_iter().unzip();
-                (row.options, row.notes, row.at) = (words(names), words(logins), at as i32);
+                (row.options, row.notes, row.at, row.fixed) = (words(names), words(logins), at as i32, fixed as i32);
+            }
+            Kind::Actions(labels) => {
+                kind("actions");
+                row.options = words(labels);
             }
             Kind::Voice(options, at) => {
                 kind("voice");
@@ -595,8 +629,132 @@ impl Page {
             self.take_in(Config::set_provider_address(&self.dirs, &name, url));
             return self.refresh();
         }
+        if let Some(model) = id.strip_prefix("model:") {
+            if let Input::Pick(n) = input {
+                self.model_action(model, n);
+            }
+            return;
+        }
+        if let ("translation_local" | "assistant_local", Input::Pick(n)) = (id, &input) {
+            let Some(file) = models::local_models(&self.dirs).into_iter().nth(*n) else { return };
+            let place = if id == "translation_local" { ["translation", "provider_model"] } else { ["assistant", "model"] };
+            return self.save(vec![(place.map(String::from).to_vec(), Some(file.into()))]);
+        }
         let edits = settings::edit(&self.config.borrow(), id, input);
         self.save(edits);
+        // The model on this computer chosen: with one model there, that one; with more, the
+        // one the user picks.
+        let c = self.config.borrow().clone();
+        let local = models::local_models(&self.dirs);
+        if local.len() == 1 {
+            if id == "translate_with" && c.translation.provider == THIS_COMPUTER && c.translation.provider_model.is_empty() {
+                self.save(vec![(vec!["translation".into(), "provider_model".into()], Some(local[0].as_str().into()))]);
+            }
+            if id == "assistant_with" && c.assistant.backend == THIS_COMPUTER && c.assistant.model.is_empty() {
+                self.save(vec![(vec!["assistant".into(), "model".into()], Some(local[0].as_str().into()))]);
+            }
+        }
+    }
+
+    /// A model's button: download, stop, use or remove it.
+    fn model_action(&self, id: &str, n: usize) {
+        let Some(entry) = models::catalogue().into_iter().find(|e| e.id == id) else { return };
+        let row = format!("model:{id}");
+        let sure = std::mem::take(&mut *self.sure.borrow_mut()) == row;
+        let held = self.held(&entry);
+        let Some((action, _)) = settings::model_actions(&self.config.borrow(), &entry, &held, sure).into_iter().nth(n) else { return };
+        match action {
+            ModelAction::Download => self.download(entry),
+            ModelAction::Stop => {
+                if let Some(c) = self.coming.borrow().get(id) {
+                    c.stop.store(true, Ordering::Relaxed);
+                }
+            }
+            ModelAction::Use => {
+                let file = entry.main_file().to_string();
+                let edits: Vec<Edit> = match entry.role {
+                    models::Role::Recognition => vec![(vec!["asr".into(), "model".into()], Some(file.into()))],
+                    models::Role::Translation => {
+                        vec![(vec!["translation".into(), "provider".into()], Some(THIS_COMPUTER.into())), (vec!["translation".into(), "provider_model".into()], Some(file.into()))]
+                    }
+                    models::Role::Voice | models::Role::Speakers => vec![],
+                };
+                self.save(edits);
+                self.say(&format!("{} is used from now on", entry.title));
+            }
+            ModelAction::Remove if !sure => *self.sure.borrow_mut() = row,
+            ModelAction::Remove => match models::remove(&self.dirs, &entry) {
+                Ok(freed) => self.say(&format!("{} removed, {} freed", entry.title, models::gigabytes(freed))),
+                Err(e) => self.say(&format!("{e:#}")),
+            },
+        }
+        self.refresh();
+    }
+
+    /// Where a model stands now.
+    fn held(&self, e: &models::Entry) -> Held {
+        if let Some(c) = self.coming.borrow().get(&e.id) {
+            return Held::Coming(c.done.load(Ordering::Relaxed), c.total.load(Ordering::Relaxed));
+        }
+        let missing = e.missing(&self.dirs);
+        if missing == 0 {
+            Held::There
+        } else if missing < e.size() || models::folder(&self.dirs).join(format!("{}.part", e.main_file())).exists() {
+            Held::Partly(missing)
+        } else {
+            Held::Missing
+        }
+    }
+
+    /// Downloads a model beside the window; the page shows how far it is twice a second.
+    fn download(&self, entry: models::Entry) {
+        let coming = Coming { done: Arc::default(), total: Arc::new(AtomicU64::new(entry.missing(&self.dirs))), stop: Arc::default() };
+        let (done, total, stop) = (coming.done.clone(), coming.total.clone(), coming.stop.clone());
+        if self.coming.borrow_mut().insert(entry.id.clone(), coming).is_some() {
+            return;
+        }
+        let (app, dirs) = (self.app.clone(), self.dirs.clone());
+        std::thread::spawn(move || {
+            let shown = std::sync::Mutex::new(Instant::now());
+            let progress = |so_far: u64, all: u64| {
+                done.store(so_far, Ordering::Relaxed);
+                total.store(all, Ordering::Relaxed);
+                let mut last = shown.lock().unwrap_or_else(|e| e.into_inner());
+                if last.elapsed() > Duration::from_millis(500) {
+                    *last = Instant::now();
+                    later_on_page(&app, |page| page.refresh_models());
+                }
+            };
+            let result = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(anyhow::Error::from)
+                .and_then(|r| r.block_on(models::download(&dirs, &entry, &progress, &stop)));
+            later_on_page(&app, move |page| {
+                page.coming.borrow_mut().remove(&entry.id);
+                match result {
+                    Ok(()) => {
+                        page.say(&format!("{} is downloaded", entry.title));
+                        // The first model on this computer, where one is wanted: that one.
+                        let c = page.config.borrow().clone();
+                        if entry.role == models::Role::Translation && c.translation.provider == THIS_COMPUTER && c.translation.provider_model.is_empty() {
+                            page.save(vec![(vec!["translation".into(), "provider_model".into()], Some(entry.main_file().into()))]);
+                        }
+                    }
+                    Err(e) if e.is::<models::Stopped>() => page.say(&format!("{} stopped; it goes on from there next time", entry.title)),
+                    Err(e) => page.say(&format!("{e:#}")),
+                }
+                page.refresh();
+            });
+        });
+        self.refresh();
+    }
+
+    /// The models' rows, while they are seen.
+    fn refresh_models(&self) {
+        if *self.section.borrow() == settings::MODELS {
+            self.refresh();
+        }
     }
 
     /// For sliders, which send a value for every pixel, and fields as they are typed in.
@@ -640,6 +798,13 @@ impl Page {
             "profile" => self.add_profile(),
             "assistant_with" | "translate_with" => self.open_presets(id),
             "assistant_folders" => self.add_folder(),
+            "translation_local" | "assistant_local" => return self.show(settings::MODELS),
+            "models_folder" => {
+                let folder = models::folder(&self.dirs);
+                if let Err(e) = std::fs::create_dir_all(&folder).and_then(|()| std::process::Command::new("xdg-open").arg(&folder).spawn().map(drop)) {
+                    self.say(&format!("{e}"));
+                }
+            }
             voice if voice.starts_with("voice:") => self.try_voice(voice),
             "file" => self.open_file(),
             "audio_languages" | "subtitle_languages" => self.open_list(id),
