@@ -57,8 +57,8 @@ The owner installed `llama.cpp-tools` (Debian's 1.1.0, build 12774). Qwen3.5 4B 
 
 ## Not done yet
 
-- **llama.cpp's real server has not run here**: it is not installed, and installing needs the owner's password. So no translation by a model on this computer has been seen, and its speed, memory and quality are unmeasured. Which of the two models suits Bengali and Hindi best, and whether either fits beside whisper.cpp and OmniVoice in 14 GB, is measured once it is installed: one at a time, under the limits of `/tmp/limited.sh`, with the 147 lines of S-3 and a side-by-side file for the owner. Debian's version is 1.1.0; whether it knows Gemma 4 and Qwen3.5, and the flag `--reasoning-budget`, is seen then too.
-- How llama.cpp's server answers a batch longer than its context is assumed, not seen: a batch is halved when the answer is cut off at the length limit, and also when the server refuses the request with an error naming the context (`exceed_context_size_error`, as llama.cpp's sources are believed to call it; OpenAI's `context_length_exceeded`). Tried first once it is installed, with: whether the assistant's transcript tool works through it, and how many tokens a batch of 40 Bengali lines, 30 earlier lines and the names take against the 8192 of the settings (if it is tight, fewer earlier lines go along before a batch is halved).
+- A translation model good enough for Bengali and Hindi on this computer: Qwen3.5 4B is weak there (above); Gemma 4 E4B is untried until its download ends (it is larger, 4.6 GB). Lowering the server's temperature, which now is its own default, might make runs alike; not tried.
+- The window with the real server: the dub button and the assistant on "This computer" have been tried only through the command line and the tests.
 - Local only is checked before every batch of every translator, but no test switches it on in the middle of a dub through a provider elsewhere (the stand-in services are all on this computer); a dub restarts within a second of the change anyway, and is then refused where the engines are made (tested).
 - The cost meter has seen only the stand-in's counts; Claude Code's plan is not metered (it reports a price at list rates that its plan does not charge).
 - The installed package and a double click in Dolphin: the owner's step (it needs the password too).
@@ -72,6 +72,6 @@ The owner installed `llama.cpp-tools` (Debian's 1.1.0, build 12774). Qwen3.5 4B 
 
 ## What only the owner can give
 
-1. `sudo apt install llama.cpp-tools`, so that a model on this computer can translate. Then the check runs again with it (Anuvox can do that: `tools/offline-check.sh` with the real server and a downloaded model).
+1. ~~`sudo apt install llama.cpp-tools`~~ done 2026-12-19; the check has run with it.
 2. Whether a small model's Bengali and Hindi are good enough to listen to.
 3. `sudo apt install ./anuvox_0.1.0_amd64.deb`, and a double click on a film in Dolphin.
