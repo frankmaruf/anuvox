@@ -14,8 +14,12 @@ use anuvox_core::{
     online,
     pieces::{self, Want},
     prepare::{Dub, Engines, Options},
+    secrets::Secrets,
 };
-use anuvox_llm::claude_code::{Account, ClaudeTranslator};
+use anuvox_llm::{
+    api_translator::ApiTranslator,
+    claude_code::{Account, ClaudeTranslator},
+};
 use anyhow::{Result, anyhow, bail};
 use async_trait::async_trait;
 use std::{
@@ -41,10 +45,11 @@ pub struct Studio {
 
 impl Studio {
     /// Costs nothing until something is wished for.
-    pub fn start(dirs: &Dirs) -> Result<Studio> {
+    /// `secrets` gives the key of a provider that translates (FR-AI-006).
+    pub fn start(dirs: &Dirs, secrets: Arc<dyn Secrets>) -> Result<Studio> {
         let ((wish, wishes), (tell, news), dirs) = (watch::channel(None), channel(), dirs.clone());
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-        let thread = std::thread::Builder::new().name("studio".into()).spawn(move || runtime.block_on(work(&dirs, wishes, &tell)))?;
+        let thread = std::thread::Builder::new().name("studio".into()).spawn(move || runtime.block_on(work(&dirs, secrets.as_ref(), wishes, &tell)))?;
         Ok(Studio { wish: Some(wish), news, thread: Some(thread) })
     }
 }
@@ -94,7 +99,7 @@ pub fn trim(dirs: &Dirs, spare: &[String]) -> Result<anuvox_core::cache::Trimmed
     cache.trim((config.dub.limit_gb.max(0.0) * 1e9) as u64, spare, RECENT)
 }
 
-async fn work(dirs: &Dirs, mut wishes: watch::Receiver<Option<Wish>>, tell: &Sender<News>) {
+async fn work(dirs: &Dirs, secrets: &dyn Secrets, mut wishes: watch::Receiver<Option<Wish>>, tell: &Sender<News>) {
     if let Err(e) = trim(dirs, &[]) {
         tracing::warn!("the sound of old dubs could not be trimmed: {e:#}");
     }
@@ -109,7 +114,7 @@ async fn work(dirs: &Dirs, mut wishes: watch::Receiver<Option<Wish>>, tell: &Sen
         let (place, want) = watch::channel(wish.want);
         // Dropping the work ends its programs; what is finished is stored.
         let ended = tokio::select! {
-            r = make(dirs, &wish, want, tell) => Some(r),
+            r = make(dirs, secrets, &wish, want, tell) => Some(r),
             () = other_wish(&mut wishes, &wish, &place) => None,
             () = other_engines(dirs, &wish.target) => {
                 tracing::info!("the engines were changed in the settings");
@@ -161,7 +166,7 @@ async fn other_wish(wishes: &mut watch::Receiver<Option<Wish>>, now: &Wish, plac
 fn chosen(dirs: &Dirs, target: &str) -> Option<String> {
     let c = Config::load(dirs).ok()?; // a file with a mistake changes nothing
     let t = &c.translation;
-    Some(format!("{:?} {:?} {:?} {:?} {:?} {:?}", c.asr, t.model, t.effort, c.voices.get(target), c.omnivoice, c.voice_engines))
+    Some(format!("{:?} {:?} {:?} {:?} {:?} {:?} {:?}", c.asr, t.provider, t.model, t.effort, c.voices.get(target), c.omnivoice, c.voice_engines))
 }
 
 async fn other_engines(dirs: &Dirs, target: &str) {
@@ -180,7 +185,7 @@ async fn other_engines(dirs: &Dirs, target: &str) {
     }
 }
 
-async fn make(dirs: &Dirs, wish: &Wish, want: watch::Receiver<Want>, tell: &Sender<News>) -> Result<()> {
+async fn make(dirs: &Dirs, secrets: &dyn Secrets, wish: &Wish, want: watch::Receiver<Want>, tell: &Sender<News>) -> Result<()> {
     let config = Config::load(dirs)?;
     let target = lang::target(&wish.target)?;
     let (film, track) = (wish.film.clone(), wish.track);
@@ -197,7 +202,8 @@ async fn make(dirs: &Dirs, wish: &Wish, want: watch::Receiver<Want>, tell: &Send
     // the work begins anew anyway.
     let hopeless = |e: anyhow::Error| Hopeless(format!("{e:#}"));
     let (asr, tts) = (engines::recognizer(dirs, &config).map_err(hopeless)?, engines::voice(dirs, &config, target).map_err(hopeless)?);
-    let mut translator = Claude::new(dirs, &config, target).map_err(hopeless)?;
+    // A key entered later does not change the settings file: that failure is tried again.
+    let mut translator = Translation::new(dirs, &config, secrets, target).map_err(|e| if e.is::<engines::NoKey>() { e } else { hopeless(e).into() })?;
     let opts = Options {
         target,
         source: wish.source.clone(),
@@ -316,6 +322,56 @@ async fn from_the_internet(dirs: &Dirs, config: &Config, cache: &Cache, address:
     Ok((media, fetching))
 }
 
+/// Translates as the settings say: through Claude Code, or through a provider reached with a key
+/// (FR-AI-006). Another provider or model makes another dub (`chosen`); one never stands in for
+/// the other.
+enum Translation {
+    Claude(Box<Claude>),
+    Api(Box<ApiTranslator>),
+}
+
+impl Translation {
+    fn new(dirs: &Dirs, config: &Config, secrets: &dyn Secrets, target: Lang) -> Result<Translation> {
+        Ok(if config.translation.provider.is_empty() {
+            Translation::Claude(Box::new(Claude::new(dirs, config, target)?))
+        } else {
+            Translation::Api(Box::new(engines::api_translator(config, secrets, target)?))
+        })
+    }
+
+    fn inner(&mut self) -> &mut dyn Translator {
+        match self {
+            Translation::Claude(c) => c.as_mut(),
+            Translation::Api(a) => a.as_mut(),
+        }
+    }
+}
+
+#[async_trait]
+impl Translator for Translation {
+    fn id(&self) -> String {
+        match self {
+            Translation::Claude(c) => c.id(),
+            Translation::Api(a) => a.id(),
+        }
+    }
+    async fn translate(&mut self, items: &[TranslateItem]) -> Result<Vec<(u32, String)>> {
+        self.inner().translate(items).await
+    }
+    fn terms(&self) -> BTreeMap<String, String> {
+        match self {
+            Translation::Claude(c) => c.terms(),
+            Translation::Api(a) => a.terms(),
+        }
+    }
+    fn learn(&mut self, terms: BTreeMap<String, String>) {
+        self.inner().learn(terms);
+    }
+    fn warm_up(&mut self) {
+        self.inner().warm_up();
+    }
+}
+
 /// Translates through the Claude profile that is chosen at that moment (FR-CC-009).
 struct Claude {
     dirs: Dirs,
@@ -396,7 +452,11 @@ pub fn sample(dirs: &Dirs, config: &Config, target: &str) -> Result<Audio> {
 pub fn missing(dirs: &Dirs, config: &Config, target: &str) -> Vec<String> {
     let parts = [
         engines::recognizer(dirs, config).map(drop),
-        config.translation_profile().and_then(|p| engines::claude(config, p)).map(drop),
+        if config.translation.provider.is_empty() {
+            config.translation_profile().and_then(|p| engines::claude(config, p)).map(drop)
+        } else {
+            engines::translating_provider(config).map(drop)
+        },
         lang::target(target).and_then(|t| engines::voice(dirs, config, t)).map(drop),
         config::program("ffmpeg".as_ref()).map(drop),
     ];

@@ -104,7 +104,7 @@ fn finished(n: News) -> Option<Arc<Dub>> {
 #[test]
 fn dubs_a_film_from_where_it_is_and_then_all_of_it() {
     let p = Place::new(400);
-    let mut s = Studio::start(&p.dirs).unwrap();
+    let mut s = Studio::start(&p.dirs, std::sync::Arc::new(anuvox_core::secrets::Memory::default())).unwrap();
     s.wish(Some(p.wish(Want { position: 200.0, ..Want::default() })));
     let grown = until(&mut s, 20, "the rest of the film", |n| match n {
         News::Grown { dub, .. } => dub.ready_until(200.0).is_some_and(|t| t >= 399.0).then_some(dub),
@@ -137,7 +137,7 @@ fn serve(file: &std::path::Path) -> String {
 fn dubs_a_film_from_the_internet_and_says_why_not_where_it_cannot() {
     let p = Place::new(120);
     let link = format!("https://stand.in/watch?v=x&f={}&d=120", serve(&p.film));
-    let mut s = Studio::start(&p.dirs).unwrap();
+    let mut s = Studio::start(&p.dirs, std::sync::Arc::new(anuvox_core::secrets::Memory::default())).unwrap();
     let key = anuvox_core::online::key(&link);
     s.wish(Some(Wish { film: link.clone().into(), key: key.clone(), ..p.wish(Want { whole: true, ..Want::default() }) }));
     let dub = until(&mut s, 30, "the whole film", finished);
@@ -170,7 +170,7 @@ fn the_sound_comes_in_another_format_when_the_site_refuses_one() {
     let p = Place::new(60);
     // The site gives format 251 as an address, refuses it when it is read, and gives the others.
     let link = format!("https://stand.in/watch?v=z&f={}&d=60&refuse=251", serve(&p.film));
-    let mut s = Studio::start(&p.dirs).unwrap();
+    let mut s = Studio::start(&p.dirs, std::sync::Arc::new(anuvox_core::secrets::Memory::default())).unwrap();
     let key = anuvox_core::online::key(&link);
     s.wish(Some(Wish { film: link.clone().into(), key: key.clone(), ..p.wish(Want { whole: true, ..Want::default() }) }));
     let dub = until(&mut s, 30, "the whole film", finished);
@@ -194,7 +194,7 @@ fn the_sound_comes_in_another_format_when_the_site_refuses_one() {
 fn a_used_up_plan_is_left_alone_and_other_errors_are_tried_again() {
     let p = Place::new(60);
     p.behave("limit");
-    let mut s = Studio::start(&p.dirs).unwrap();
+    let mut s = Studio::start(&p.dirs, std::sync::Arc::new(anuvox_core::secrets::Memory::default())).unwrap();
     let failed = |n| match n {
         News::Failed { reason, again_in, .. } => Some((reason, again_in)),
         _ => None,
@@ -219,7 +219,7 @@ fn a_used_up_plan_is_left_alone_and_other_errors_are_tried_again() {
 fn another_profile_counts_from_the_next_question_on() {
     let p = Place::new(700);
     p.behave("0.3");
-    let mut s = Studio::start(&p.dirs).unwrap();
+    let mut s = Studio::start(&p.dirs, std::sync::Arc::new(anuvox_core::secrets::Memory::default())).unwrap();
     s.wish(Some(p.wish(Want { whole: true, ..Want::default() })));
     until(&mut s, 20, "first lines", |n| matches!(n, News::Grown { dub, .. } if dub.lines.iter().any(|l| l.clip.is_some())).then_some(()));
     Config::change(&p.dirs, &[(&["translation", "profile"], Some("other".into()))]).unwrap();
@@ -232,7 +232,7 @@ fn another_profile_counts_from_the_next_question_on() {
 fn a_jump_does_not_throw_away_a_question() {
     let p = Place::new(900);
     p.behave("2");
-    let mut s = Studio::start(&p.dirs).unwrap();
+    let mut s = Studio::start(&p.dirs, std::sync::Arc::new(anuvox_core::secrets::Memory::default())).unwrap();
     s.wish(Some(p.wish(Want::default())));
     let end = Instant::now() + Duration::from_secs(10);
     while p.asked("profile") == 0 {
@@ -251,7 +251,7 @@ fn a_jump_does_not_throw_away_a_question() {
 fn nothing_goes_on_running_when_it_is_stopped_or_closed() {
     let p = Place::new(400);
     p.behave("60");
-    let mut s = Studio::start(&p.dirs).unwrap();
+    let mut s = Studio::start(&p.dirs, std::sync::Arc::new(anuvox_core::secrets::Memory::default())).unwrap();
     s.wish(Some(p.wish(Want::default())));
     let wait = |what: &str, done: &dyn Fn() -> bool| {
         let end = Instant::now() + Duration::from_secs(10);
@@ -270,4 +270,37 @@ fn nothing_goes_on_running_when_it_is_stopped_or_closed() {
     drop(s);
     assert!(began.elapsed() < Duration::from_secs(2), "closing took {:?}", began.elapsed());
     wait("closed", &|| !claude());
+}
+
+#[test]
+fn a_provider_translates_when_the_settings_say_so_and_waits_for_its_key() {
+    use anuvox_core::{
+        config::{Provider, ProviderKind},
+        secrets::{Memory, Secrets, provider_key},
+    };
+    let p = Place::new(60);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let stand_in = runtime.block_on(anuvox_llm::stand_in::StandIn::start()).unwrap();
+    // A provider translates; the assistant still asks Claude Code.
+    let provider = Provider { name: "Stand-in".into(), kind: ProviderKind::Openai, base_url: stand_in.openai(), key: true };
+    let (_, name) = Config::add_provider(&p.dirs, &provider).unwrap();
+    Config::change(&p.dirs, &[(&["translation", "provider"], Some(name.clone().into())), (&["translation", "model"], Some("stand-in-large".into()))]).unwrap();
+    let secrets = Arc::new(Memory::default());
+    let mut s = Studio::start(&p.dirs, secrets.clone()).unwrap();
+    let wish = p.wish(Want { whole: true, ..Want::default() });
+    s.wish(Some(wish.clone()));
+    // Without its key it says so, and tries again later: entering a key does not change the
+    // settings file, which would end a failure that cannot help.
+    let (reason, again) = until(&mut s, 20, "the missing key", |n| match n {
+        News::Failed { reason, again_in, .. } => Some((reason, again_in)),
+        n => finished(n).map(|_| panic!("dubbed without a key")),
+    });
+    assert!(reason.contains("Stand-in has no key yet") && again.is_some(), "{reason}");
+    secrets.set(&provider_key(&name), anuvox_llm::stand_in::KEY).unwrap();
+    s.wish(Some(Wish { again: 1, ..wish }));
+    let dub = until(&mut s, 30, "the whole film", finished);
+    assert!(dub.made_with.starts_with("api:Stand-in:stand-in-large:v1 + "), "{}", dub.made_with);
+    assert!(dub.lines.len() > 2 && dub.lines.iter().all(|l| l.translation.starts_with("অনুবাদ ")), "{:?}", dub.lines.first());
+    assert_eq!(p.asked("profile"), 0, "Claude Code never stands in");
+    assert!(stand_in.requests().iter().all(|r| r.header("authorization") == Some(&format!("Bearer {}", anuvox_llm::stand_in::KEY))));
 }

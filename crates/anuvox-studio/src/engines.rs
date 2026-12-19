@@ -1,9 +1,10 @@
 //! The engines as the settings name them.
 
 use anuvox_core::{
-    config::{self, ClaudeProfile, Config, Dirs, Voice},
+    config::{self, ClaudeProfile, Config, Dirs, Provider, Voice},
     engine::Tts,
     lang::Lang,
+    secrets::{Secrets, provider_key},
 };
 use anuvox_engines::{
     espeak::Espeak,
@@ -11,7 +12,7 @@ use anuvox_engines::{
     voice::{OmniVoice, VoiceProgram},
     whisper::Whisper,
 };
-use anuvox_llm::claude_code::ClaudeCode;
+use anuvox_llm::{api_translator::ApiTranslator, claude_code::ClaudeCode};
 use anyhow::{Context, Result, bail};
 use std::path::Path;
 
@@ -23,6 +24,56 @@ pub fn claude(config: &Config, profile: Option<&ClaudeProfile>) -> Result<Claude
         model: config.translation.model.clone(),
         effort: config.translation.effort.clone(),
     })
+}
+
+/// A key is never sent unencrypted off this computer: only `https://`, or `http://` to this
+/// computer itself.
+pub(crate) fn unencrypted(p: &Provider) -> Result<()> {
+    let Some(rest) = p.base_url.strip_prefix("http://") else { return Ok(()) };
+    let host = rest.split(['/', '?']).next().unwrap_or_default();
+    let host = host.rsplit_once(':').filter(|(h, port)| !h.is_empty() && port.chars().all(|c| c.is_ascii_digit())).map_or(host, |(h, _)| h);
+    if matches!(host, "localhost" | "127.0.0.1" | "[::1]") || host.starts_with("127.") {
+        return Ok(());
+    }
+    bail!("{} would get the key without encryption ({}): its address must begin with https://", p.name, p.base_url)
+}
+
+/// A provider's key cannot be had now. Entering it does not change the settings file, so this
+/// is no failure that only the settings can end.
+#[derive(Debug)]
+pub struct NoKey(pub String);
+
+impl std::fmt::Display for NoKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NoKey {}
+
+/// The provider that translates, as the settings name it (FR-AI-006), without its key.
+pub fn translating_provider(config: &Config) -> Result<Provider> {
+    let t = &config.translation;
+    let p = config.providers.iter().find(|p| p.name == t.provider).with_context(|| format!("the provider '{}', which translates, is not in the settings", t.provider))?;
+    if t.model.trim().is_empty() {
+        bail!("choose a model for {} to translate with", p.name);
+    }
+    if p.key {
+        unencrypted(p)?;
+    }
+    Ok(p.clone())
+}
+
+/// The provider that translates, with its key from the keyring.
+pub fn api_translator(config: &Config, secrets: &dyn Secrets, target: Lang) -> Result<ApiTranslator> {
+    let p = translating_provider(config)?;
+    let key = if p.key {
+        let found = secrets.get(&provider_key(&p.name)).map_err(|e| NoKey(format!("{e:#}")))?;
+        Some(found.ok_or_else(|| NoKey(format!("{} has no key yet: enter it in the settings", p.name)))?)
+    } else {
+        None
+    };
+    ApiTranslator::new(p, key, config.translation.model.clone(), config.translation.effort.clone(), target)
 }
 
 /// What tells speakers apart, if it is wanted and there.

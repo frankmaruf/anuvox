@@ -100,10 +100,14 @@ impl Default for SpeakersConfig {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TranslationConfig {
+    /// For a provider, the name the service gives the model; it must be chosen.
     pub model: String,
     pub effort: String,
     /// Name of a Claude profile; empty uses Claude Code's own default location.
     pub profile: String,
+    /// Empty: Claude Code translates. Otherwise the name of a provider (FR-AI-006).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub provider: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -443,7 +447,7 @@ impl Default for AssistantConfig {
 
 impl Default for TranslationConfig {
     fn default() -> Self {
-        TranslationConfig { model: "sonnet".into(), effort: "low".into(), profile: String::new() }
+        TranslationConfig { model: "sonnet".into(), effort: "low".into(), profile: String::new(), provider: String::new() }
     }
 }
 
@@ -566,6 +570,11 @@ impl Config {
             if known.assistant.backend == name {
                 set(file.as_table_mut(), &["assistant", "backend"], None)?;
                 set(file.as_table_mut(), &["assistant", "model"], None)?;
+            }
+            // Claude Code translates again, with its own model.
+            if known.translation.provider == name {
+                set(file.as_table_mut(), &["translation", "provider"], None)?;
+                set(file.as_table_mut(), &["translation", "model"], None)?;
             }
             Ok(())
         })
@@ -819,11 +828,14 @@ mod tests {
         let (c2, second) = Config::add_provider(&dirs, &provider_presets()[1]).unwrap();
         assert_eq!((first.as_str(), second.as_str(), c.providers.len(), c2.providers.len()), ("OpenAI", "OpenAI 2", 1, 2));
         Config::change(&dirs, &[(&["assistant", "backend"], Some("OpenAI 2".into())), (&["assistant", "model"], Some("m".into()))]).unwrap();
+        // The same provider translates, with a model of its own.
+        Config::change(&dirs, &[(&["translation", "provider"], Some("OpenAI 2".into())), (&["translation", "model"], Some("t".into()))]).unwrap();
         let c = Config::set_provider_address(&dirs, "OpenAI 2", "http://127.0.0.1:9/v1").unwrap();
         assert_eq!(c.providers[1].base_url, "http://127.0.0.1:9/v1");
         assert!(Config::set_provider_address(&dirs, "OpenAI 2", "file:///etc").is_err());
         let c = Config::remove_provider(&dirs, "OpenAI 2").unwrap();
         assert_eq!((c.providers.len(), c.assistant.backend.as_str(), c.assistant.model.as_str()), (1, "", ""), "back to Claude Code");
+        assert_eq!((c.translation.provider.as_str(), &c.translation.model), ("", &TranslationConfig::default().model), "Claude Code translates, with its own model");
         assert!(!std::fs::read_to_string(Config::path(&dirs)).unwrap().contains("sk-"), "no key in the file");
         let presets = provider_presets();
         assert!(presets.len() >= 6 && presets.iter().any(|p| p.kind == ProviderKind::Anthropic) && presets.iter().any(|p| !p.key), "{presets:?}");

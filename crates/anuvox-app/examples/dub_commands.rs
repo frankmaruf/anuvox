@@ -85,7 +85,8 @@ fn main() -> Result<()> {
         ytdlp: anuvox_core::online::ytdlp(&dirs, &config),
     };
     let mut player = Controller::new(Box::new(mpv), Library::open(&database)?, cache, settings, Box::new(|| None))?;
-    player.use_dubber(Box::new(anuvox_studio::Studio::start(&dirs)?));
+    // Keys in memory only: this check never reaches the owner's keyring.
+    player.use_dubber(Box::new(anuvox_studio::Studio::start(&dirs, std::sync::Arc::new(anuvox_core::secrets::Memory::default()))?));
     let (send, commands) = mpsc::channel();
     let state = Arc::new(Mutex::new(State::default()));
     let shown = state.clone();

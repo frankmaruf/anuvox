@@ -20,7 +20,7 @@ use anuvox_player::{
 };
 use anuvox_studio::{
     Studio,
-    engines::{claude, prints, recognizer, voice},
+    engines::{api_translator, claude, prints, recognizer, voice},
 };
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
@@ -275,7 +275,7 @@ fn play(dirs: &Dirs, config: &Config, items: Vec<String>, to: Option<String>, du
         }
     }
     let mut player = Controller::new(Box::new(mpv), library, open_cache(dirs)?, settings, Box::new(anuvox_player::system_output))?;
-    player.use_dubber(Box::new(Studio::start(dirs)?));
+    player.use_dubber(Box::new(Studio::start(dirs, std::sync::Arc::new(anuvox_core::secrets::Keyring))?));
     for (key, command) in default_shortcuts() {
         player.bind(&key, Some(&command))?;
     }
@@ -387,28 +387,39 @@ async fn prepare_file(dirs: &Dirs, config: &Config, media: Media, target: Lang, 
     let mut cache = open_cache(dirs)?;
     let asr = recognizer(dirs, config)?;
     let tts = voice(dirs, config, target)?;
-    let profile = config.translation_profile()?;
-    let claude = claude(config, profile)?;
-    let account = claude.account().await?;
-    let name = profile.map_or("Claude Code default", |p| &p.name);
-    if !account.logged_in {
-        bail!("the Claude profile '{name}' is not logged in");
-    }
-    let plan = account.subscription_type.map(|p| format!(", {p} plan")).unwrap_or_default();
-    eprintln!("Translation: {} through profile '{name}' ({}{plan})", claude.model, account.email.as_deref().unwrap_or("unknown account"));
-
-    let mut translator = ClaudeTranslator::new(claude, target);
+    // Claude Code, or a provider reached with a key (FR-AI-006): as the settings say, never the
+    // one in place of the other.
+    let (mut with_claude, mut with_key);
+    let translator: &mut dyn anuvox_core::engine::Translator = if config.translation.provider.is_empty() {
+        let profile = config.translation_profile()?;
+        let claude = claude(config, profile)?;
+        let account = claude.account().await?;
+        let name = profile.map_or("Claude Code default", |p| &p.name);
+        if !account.logged_in {
+            bail!("the Claude profile '{name}' is not logged in");
+        }
+        let plan = account.subscription_type.map(|p| format!(", {p} plan")).unwrap_or_default();
+        eprintln!("Translation: {} through profile '{name}' ({}{plan})", claude.model, account.email.as_deref().unwrap_or("unknown account"));
+        with_claude = Some(ClaudeTranslator::new(claude, target));
+        with_claude.as_mut().expect("just made")
+    } else {
+        let t = &config.translation;
+        eprintln!("Translation: {} through {}, paid by its account", t.model, t.provider);
+        with_claude = None;
+        with_key = api_translator(config, &anuvox_core::secrets::Keyring, target)?;
+        &mut with_key
+    };
     let mut progress = Progress::new();
     let began = Instant::now();
     let opts = Options { target, source, max_rate: config.dub.max_rate, origin: words.0, subtitles: words.1, version: None, speakers: config.dub.speakers, voices: None };
     let speakers = prints(dirs, config);
-    let engines = Engines { asr: &asr, translator: &mut translator, tts: tts.as_ref(), prints: speakers.as_ref().map(|p| p as &dyn anuvox_core::engine::Prints) };
+    let engines = Engines { asr: &asr, translator, tts: tts.as_ref(), prints: speakers.as_ref().map(|p| p as &dyn anuvox_core::engine::Prints) };
     let result = prepare(&media, &mut cache, engines, &opts, &mut |s, d, t| progress.show(s, d, t)).await;
     progress.close();
     let dub = result?;
     summary(&media, &dub, began.elapsed().as_secs_f64());
-    if translator.usage >= 0.8 {
-        eprintln!("Note: this Claude profile has used {:.0}% of a usage window.", translator.usage * 100.0);
+    if let Some(t) = with_claude.as_ref().filter(|t| t.usage >= 0.8) {
+        eprintln!("Note: this Claude profile has used {:.0}% of a usage window.", t.usage * 100.0);
     }
     if mux {
         let mixer = Mixer::new(dub.clips(cache.clips())?.iter().map(|(at, a)| Clip::new(*at, a)).collect(), config.dub.duck_level);
