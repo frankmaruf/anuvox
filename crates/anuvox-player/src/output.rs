@@ -113,21 +113,38 @@ impl Gain {
     }
 }
 
+/// The sound system, reached once for the whole program. Every new one opens a connection to
+/// the sound server that is never given back (cpal 0.18 with PulseAudio): asked every second
+/// which output the system uses, Anuvox took all 64 of PipeWire's connections in ten minutes,
+/// and no other program could make a sound. A server that failed is reached anew.
+static HOST: Mutex<Option<Arc<cpal::Host>>> = Mutex::new(None);
+
+fn host() -> Arc<cpal::Host> {
+    HOST.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| Arc::new(cpal::default_host())).clone()
+}
+
+/// The sound system failed as a whole (not merely an output that is not there): it is reached
+/// anew next time.
+fn host_failed() {
+    *HOST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 /// Name of the output the system currently uses, to recognize a headset that was plugged in.
 pub fn system_output() -> Option<String> {
-    cpal::default_host().default_output_device()?.id().ok().map(|i| i.to_string())
+    host().default_output_device()?.id().ok().map(|i| i.to_string())
 }
 
 /// A track that may be exchanged while it sounds.
 pub type Shared = Arc<Mutex<Arc<Track>>>;
 
 pub fn open(track: &Shared, clock: &Arc<Mutex<Clock>>, gain: &Arc<Gain>, device: Option<&str>, failed: &Arc<AtomicBool>) -> Result<cpal::Stream> {
-    let host = cpal::default_host();
+    let host = host();
     let device = match device {
         None => host.default_output_device().context("no audio output found")?,
         Some(name) => {
             let matches = |d: &cpal::Device| d.id().is_ok_and(|i| i.to_string().contains(name)) || d.description().is_ok_and(|i| i.name().contains(name));
-            host.output_devices()?.find(matches).with_context(|| format!("audio output '{name}' not found"))?
+            let mut all = host.output_devices().inspect_err(|_| host_failed())?;
+            all.find(matches).with_context(|| format!("audio output '{name}' not found"))?
         }
     };
     let supported = device.default_output_config()?;
@@ -262,5 +279,23 @@ mod tests {
         assert_eq!(f.start(Some(3.15), &t), Some(3.15), "corrected in silence");
         assert_eq!(f.start(Some(5.5), &t), Some(5.5), "a seek is followed at once");
         assert_eq!(f.start(None, &t), None, "silent while paused");
+    }
+
+    /// Connections this program holds (Linux): every socket among its open files.
+    #[cfg(target_os = "linux")]
+    fn sockets() -> usize {
+        std::fs::read_dir("/proc/self/fd").map_or(0, |d| d.flatten().filter(|f| std::fs::read_link(f.path()).is_ok_and(|l| l.to_string_lossy().starts_with("socket:"))).count())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn asking_for_the_system_output_again_and_again_opens_no_new_connections() {
+        system_output();
+        let before = sockets();
+        for _ in 0..20 {
+            system_output();
+        }
+        // Each new sound system used to leave a connection to the sound server open.
+        assert!(sockets() <= before + 1, "{before} sockets before, {} after", sockets());
     }
 }
