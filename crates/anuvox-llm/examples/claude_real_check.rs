@@ -44,6 +44,8 @@ struct Run {
     stopped: bool,
     timed_out: bool,
     secs: f64,
+    /// From the stop to Claude Code ended.
+    ending: f64,
 }
 
 impl Run {
@@ -64,7 +66,8 @@ impl Run {
             None => "stopped".into(),
         };
         let wishes: Vec<String> = self.wishes.iter().map(|(w, d)| format!("{:?} {} {:?} -> {d:?}", w.risk, w.tool, w.what)).collect();
-        format!("{end} in {:.1} s, {} pieces; working {:?}; wishes {wishes:?}\n  answer: {:?}", self.secs, self.pieces, self.working, self.answered())
+        let ending = if self.stopped { format!(", ended {:.2} s after the stop", self.ending) } else { String::new() };
+        format!("{end} in {:.1} s{ending}, {} pieces; working {:?}; wishes {wishes:?}\n  answer: {:?}", self.secs, self.pieces, self.working, self.answered())
     }
 }
 
@@ -144,6 +147,21 @@ impl Place {
         self.report.push(line);
     }
 
+    /// Runs of this check still in the profile's list of running sessions, with their sockets.
+    fn listed(&self) -> Vec<String> {
+        let work = self.dir("work").display().to_string();
+        let entries = std::fs::read_dir(self.profile.join("sessions")).map(|d| d.flatten().map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default();
+        entries
+            .iter()
+            .filter(|f| f.extension().is_some_and(|x| x == "json"))
+            .filter_map(|f| {
+                let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(f).ok()?).ok()?;
+                let pid = v["pid"].as_i64()?;
+                (v["cwd"].as_str() == Some(work.as_str())).then(|| format!("{} (socket left: {})", f.display(), Path::new(&format!("/tmp/cc-socks/{pid}.sock")).exists()))
+            })
+            .collect()
+    }
+
     fn load(&self) -> Conversation {
         std::fs::read_to_string(self.out.join("conversation.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
     }
@@ -185,6 +203,7 @@ async fn question(p: &Place, b: &mut ClaudeAssistant, c: &Conversation, film: &F
     let (decisions_in, mut decisions) = unbounded_channel();
     let mut run = Run::default();
     let started = Instant::now();
+    let mut stopped_at = started;
     {
         let work = b.answer(c, film, &events, &mut decisions);
         tokio::pin!(work);
@@ -203,12 +222,13 @@ async fn question(p: &Place, b: &mut ClaudeAssistant, c: &Conversation, film: &F
                         run.wishes.push((w, d));
                     }
                 },
-                _ = tick.tick() => if stop(&run) { run.stopped = true; break; },
+                _ = tick.tick() => if stop(&run) { run.stopped = true; stopped_at = Instant::now(); break; },
                 () = &mut deadline => { run.timed_out = true; break; }
             }
         }
     }
     run.secs = started.elapsed().as_secs_f64();
+    run.ending = stopped_at.elapsed().as_secs_f64();
     while let Ok(e) = seen.try_recv() {
         if let Event::Text(t) = e {
             run.text += &t;
@@ -282,6 +302,10 @@ async fn main() -> Result<()> {
                 c.session = b.session();
                 p.keep(&c)?;
             }
+            let since = Instant::now();
+            drop(b);
+            let left = p.listed();
+            p.check(left.is_empty(), &format!("idle, it ended by itself in {:.2} s and tidied up after itself: left {left:?}", since.elapsed().as_secs_f64()));
         }
         "stop-answer" => {
             // As the window does: a backend made anew goes on with the kept session, the
@@ -299,6 +323,8 @@ async fn main() -> Result<()> {
             tokio::time::sleep(Duration::from_millis(1500)).await;
             let left = in_group(wrapper_pid(&rec));
             p.check(left.is_empty(), &format!("nothing of the stopped run is left: {left:?}"));
+            let listed = p.listed();
+            p.check(listed.is_empty(), &format!("stopped, it ended by itself and tidied up after itself: left {listed:?}"));
         }
         "go-on" => {
             let mut c = p.load();
@@ -454,6 +480,8 @@ async fn main() -> Result<()> {
             }
             let rest = in_group(pgid);
             p.check(rest.is_empty(), &format!("nothing of Claude Code is left: {rest:?}"));
+            let listed = p.listed();
+            p.check(listed.is_empty(), &format!("stopped, it ended by itself and tidied up after itself: left {listed:?}"));
         }
         other => bail!("unknown step {other}"),
     }

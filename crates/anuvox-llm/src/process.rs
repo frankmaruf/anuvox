@@ -11,7 +11,7 @@ use tokio::process::{Child, ChildStdin};
 /// How long an idle Claude Code is given to end once its input is closed.
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
 /// How long a busy Claude Code is given to end on SIGTERM.
-const TERM_WAIT: Duration = Duration::from_secs(1);
+const TERM_WAIT: Duration = Duration::from_secs(2);
 
 /// As `end`, but the waiting is done on a thread of its own, for a process that nothing goes on
 /// with: the caller does not wait the second or two it may take. The signals are sent at once,
