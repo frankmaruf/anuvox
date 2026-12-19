@@ -4,6 +4,12 @@
 //!
 //! It answers "You asked: …", asks for the transcript when a question mentions it and then
 //! quotes its first line, declines a question that says "refuse", and keeps every request.
+//!
+//! Asked to translate (the instructions begin "You translate"), it answers every line of the
+//! batch with "অনুবাদ ID" and the name Aiko = আইকো, as JSON. The model's name changes that:
+//! `plain` refuses a schema for the answer (400), `fenced` wraps the answer in a Markdown fence,
+//! `missing` leaves out the batch's last line, `cut` stops at the length limit, `refuse`
+//! declines, `broke` has no credit (402), `busy` asks to wait (429).
 
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -156,6 +162,7 @@ fn answer(r: &Request) -> (&'static str, &'static str, String) {
                 "application/json",
                 json!({"object": "list", "data": [{"id": "stand-in-small", "object": "model"}, {"id": "stand-in-large", "object": "model"}]}).to_string(),
             ),
+            ("POST", "/chat/completions") if body["messages"][0]["content"].as_str().is_some_and(|s| s.starts_with("You translate")) => openai_translation(&body, &model),
             ("POST", "/chat/completions") => ("200 OK", "text/event-stream", openai(&body, &model)),
             _ => ("404 Not Found", "application/json", json!({"error": {"message": "no such route"}}).to_string()),
         };
@@ -171,11 +178,97 @@ fn answer(r: &Request) -> (&'static str, &'static str, String) {
                 id @ ("stand-in-large" | "stand-in-small") => ("200 OK", "application/json", anthropic_model(id).to_string()),
                 _ => ("404 Not Found", "application/json", json!({"type": "error", "error": {"type": "not_found_error", "message": "model not found"}}).to_string()),
             },
+            ("POST", "/v1/messages") if system_of(&body).starts_with("You translate") => anthropic_translation(&body, &model),
             ("POST", "/v1/messages") => ("200 OK", "text/event-stream", anthropic(&body, &model)),
             _ => ("404 Not Found", "application/json", json!({"type": "error", "error": {"type": "not_found_error", "message": "no such route"}}).to_string()),
         };
     }
     ("404 Not Found", "text/plain", "no such route".into())
+}
+
+/// The instructions of a Messages API request, given as text or as blocks.
+fn system_of(body: &Value) -> String {
+    body["system"].as_str().map(String::from).unwrap_or_else(|| body["system"].as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()).collect())
+}
+
+/// The translation of the batch in the last message, as JSON text, as `model` gives it.
+fn translated(last: &str, model: &str) -> String {
+    let inside = last.split("<transcript>").nth(1).and_then(|t| t.split("</transcript>").next()).unwrap_or_default();
+    let mut ids: Vec<u64> = inside.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter_map(|v| v["id"].as_u64()).collect();
+    if model.contains("missing") {
+        ids.pop();
+    }
+    let lines: Vec<Value> = ids.iter().map(|id| json!({"id": id, "text": format!("অনুবাদ {id}")})).collect();
+    let answer = json!({"lines": lines, "names": [{"source": "Aiko", "target": "আইকো"}]}).to_string();
+    if model.contains("fenced") { format!("Here is the translation:\n```json\n{answer}\n```") } else { answer }
+}
+
+/// The ways a translation can fail, by the model's name, as each API says them.
+fn trouble(model: &str, anthropic: bool) -> Option<(&'static str, String)> {
+    let error = |kind: &str, message: &str| {
+        if anthropic { json!({"type": "error", "error": {"type": kind, "message": message}}) } else { json!({"error": {"message": message, "type": kind}}) }.to_string()
+    };
+    if model.contains("broke") {
+        Some(("402 Payment Required", error("billing_error", "Your credit balance is too low")))
+    } else if model.contains("busy") {
+        Some(("429 Too Many Requests", error("rate_limit_error", "Too many requests")))
+    } else {
+        None
+    }
+}
+
+fn openai_translation(body: &Value, model: &str) -> (&'static str, &'static str, String) {
+    if let Some((status, said)) = trouble(model, false) {
+        return (status, "application/json", said);
+    }
+    if model.contains("plain") && body["response_format"]["type"] == "json_schema" {
+        return ("400 Bad Request", "application/json", json!({"error": {"message": "response_format json_schema is not supported", "type": "invalid_request_error"}}).to_string());
+    }
+    let messages = body["messages"].as_array().cloned().unwrap_or_default();
+    let last = messages.last().and_then(|m| m["content"].as_str()).unwrap_or_default();
+    let (content, finish) = if model.contains("refuse") {
+        (Value::Null, "content_filter")
+    } else if model.contains("cut") {
+        (json!(translated(last, model).chars().take(30).collect::<String>()), "length")
+    } else {
+        (json!(translated(last, model)), "stop")
+    };
+    let reply = json!({"id": "chatcmpl-2", "object": "chat.completion", "model": model, "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": finish}]});
+    ("200 OK", "application/json", reply.to_string())
+}
+
+fn anthropic_translation(body: &Value, model: &str) -> (&'static str, &'static str, String) {
+    if let Some((status, said)) = trouble(model, true) {
+        return (status, "application/json", said);
+    }
+    if model.contains("plain") && !body["output_config"]["format"].is_null() {
+        return (
+            "400 Bad Request",
+            "application/json",
+            json!({"type": "error", "error": {"type": "invalid_request_error", "message": "output_config.format: not supported"}}).to_string(),
+        );
+    }
+    let messages = body["messages"].as_array().cloned().unwrap_or_default();
+    let last = messages
+        .last()
+        .map(|m| m["content"].as_str().map(String::from).unwrap_or_else(|| m["content"].as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()).collect()))
+        .unwrap_or_default();
+    let start = json!({"type": "message_start", "message": {"id": "msg_stand_in", "type": "message", "role": "assistant", "model": model, "content": [], "stop_reason": null, "stop_sequence": null,
+        "usage": {"input_tokens": 50, "output_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}}});
+    let mut out = vec![(Some("message_start"), start)];
+    let stop = if model.contains("refuse") {
+        json!({"stop_reason": "refusal", "stop_sequence": null, "stop_details": {"type": "refusal", "category": "cyber", "explanation": "The stand-in declines."}})
+    } else {
+        let text = translated(&last, model);
+        let (text, reason) = if model.contains("cut") { (text.chars().take(30).collect(), "max_tokens") } else { (text, "end_turn") };
+        out.push((Some("content_block_start"), json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})));
+        out.push((Some("content_block_delta"), json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}})));
+        out.push((Some("content_block_stop"), json!({"type": "content_block_stop", "index": 0})));
+        json!({"stop_reason": reason, "stop_sequence": null})
+    };
+    out.push((Some("message_delta"), json!({"type": "message_delta", "delta": stop, "usage": {"output_tokens": 9}})));
+    out.push((Some("message_stop"), json!({"type": "message_stop"})));
+    ("200 OK", "text/event-stream", sse(&out))
 }
 
 fn openai(body: &Value, model: &str) -> String {

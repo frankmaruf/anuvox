@@ -6,12 +6,13 @@
 use crate::chat::{Answer, Backend, Decision, End, Event, Film, SYSTEM, TRANSCRIPT_TOOL, TRANSCRIPT_TOOL_ABOUT, transcript_tool_schema};
 use anthropic::{
     ApiErrorKind, CallError, Client, StreamError,
-    types::messages::{ContentBlock, EffortLevel, MessageCreateParams, MessageParam, OutputConfig, StopDetails, StopReason, Tool, ToolInputSchema},
+    types::messages::{ContentBlock, EffortLevel, JsonOutputFormat, MessageCreateParams, MessageParam, OutputConfig, StopDetails, StopReason, Tool, ToolInputSchema},
     types::models::{ModelInfo, ModelListParams, ModelRetrieveParams},
 };
 use anuvox_core::{
     chat::{Conversation, Role},
     config::Provider,
+    engine::UsedUp,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
@@ -28,6 +29,9 @@ pub struct AnthropicApi {
     client: Client,
     /// What the Models API said of the model, once asked.
     info: Option<Option<ModelInfo>>,
+    /// The answer's form is given as a schema (structured outputs), until the service refuses
+    /// that.
+    structured: bool,
 }
 
 /// What a kind of API error means, in plain words.
@@ -77,7 +81,7 @@ fn effort(level: &str) -> Option<EffortLevel> {
 impl AnthropicApi {
     pub fn new(provider: Provider, key: Option<String>, model: String, effort: String) -> Result<AnthropicApi> {
         let client = Client::builder().api_key(key.unwrap_or_default()).base_url(provider.base_url.trim_end_matches('/')).build().context("the Anthropic client cannot be made")?;
-        Ok(AnthropicApi { provider, model, effort, client, info: None })
+        Ok(AnthropicApi { provider, model, effort, client, info: None, structured: true })
     }
 
     /// The models the service offers (FR-AI-005), by name.
@@ -93,6 +97,55 @@ impl AnthropicApi {
             all.push(m);
         }
         Ok(all)
+    }
+
+    /// One answer that should be a JSON object of `schema`, for translating (FR-AI-006): no
+    /// tools. `turns` alternate, the user's first. The form is given as a schema; a service that
+    /// refuses that (400) is told it in words only, from then on.
+    pub(crate) async fn complete_json(&mut self, system: &str, turns: &[(bool, String)], schema: &serde_json::Value) -> Result<String> {
+        let name = self.provider.name.clone();
+        let messages: Vec<MessageParam> = turns.iter().map(|(user, t)| if *user { MessageParam::user(t.clone()) } else { MessageParam::assistant(t.clone()) }).collect();
+        let effort = self.effort().await;
+        let max_tokens = self.info.as_ref().and_then(|i| i.as_ref()).and_then(|i| i.max_tokens).map_or(MAX_TOKENS, |m| m.min(64_000));
+        loop {
+            let mut params = MessageCreateParams::new(self.model.clone(), messages.clone(), max_tokens).system(system.to_string());
+            if effort.is_some() || self.structured {
+                let mut out = OutputConfig::new();
+                if let Some(level) = effort.clone() {
+                    out = out.effort(level);
+                }
+                if self.structured {
+                    out = out.format(JsonOutputFormat::new(anthropic::json_schema::transform(schema.clone())));
+                }
+                params = params.output_config(out);
+            }
+            let reply = match self.client.messages().create_stream(&params).accumulate().await {
+                Ok(mut stream) => {
+                    while stream.try_next().await.map_err(|e| stream_failed(&name, &e))?.is_some() {}
+                    stream.final_message().await.map_err(|e| stream_failed(&name, &e))?
+                }
+                Err(CallError::Api(e)) if e.kind() == ApiErrorKind::BadRequest && self.structured => {
+                    self.structured = false;
+                    tracing::info!("{name} refused the answer's form as a schema; it is told in words: {e}");
+                    continue;
+                }
+                Err(e @ CallError::Api(_)) if matches!(&e, CallError::Api(a) if matches!(a.kind(), ApiErrorKind::RateLimit | ApiErrorKind::PaymentRequired)) => {
+                    return Err(UsedUp(call_failed(&name, &e).to_string()).into());
+                }
+                Err(e) => return Err(call_failed(&name, &e)),
+            };
+            return match reply.stop_reason {
+                Some(StopReason::Refusal) => {
+                    let why = match &reply.stop_details {
+                        Some(StopDetails::Refusal(d)) => d.explanation.clone(),
+                        _ => None,
+                    };
+                    bail!("{name} declined to translate these lines{}", why.map(|w| format!(": {w}")).unwrap_or_default())
+                }
+                Some(StopReason::MaxTokens) => bail!("{name}'s answer was cut off at the model's length limit"),
+                _ => Ok(reply.text()),
+            };
+        }
     }
 
     /// The effort to send: the chosen one, where the model has it.

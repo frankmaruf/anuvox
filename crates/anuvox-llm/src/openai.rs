@@ -6,8 +6,9 @@ use crate::chat::{Answer, Backend, Decision, End, Event, Film, SYSTEM, TRANSCRIP
 use anuvox_core::{
     chat::{Conversation, Role},
     config::Provider,
+    engine::UsedUp,
 };
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use serde_json::{Value, json};
@@ -16,12 +17,29 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 /// Rounds of tool use before an answer must come.
 const TOOL_ROUNDS: usize = 6;
+/// A translation from a model on this computer can be slow.
+const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+/// The longest wait a service may ask for before Anuvox asks again by itself.
+const LONGEST_RETRY_AFTER: u64 = 60;
 
 pub struct OpenAi {
     provider: Provider,
     key: Option<String>,
     model: String,
     http: reqwest::Client,
+    /// How a JSON answer is asked for: services differ, and one that refuses a way is asked
+    /// the next one.
+    json: JsonMode,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum JsonMode {
+    /// `response_format` with the schema.
+    Schema,
+    /// `response_format` with any JSON object.
+    Object,
+    /// In words only.
+    Words,
 }
 
 /// What a service said about a failure, in plain words, without the key.
@@ -64,7 +82,7 @@ pub(crate) async fn events(response: reqwest::Response, mut each: impl FnMut(&st
 
 impl OpenAi {
     pub fn new(provider: Provider, key: Option<String>, model: String) -> OpenAi {
-        OpenAi { provider, key, model, http: reqwest::Client::new() }
+        OpenAi { provider, key, model, http: reqwest::Client::new(), json: JsonMode::Schema }
     }
 
     fn url(&self, path: &str) -> String {
@@ -75,6 +93,55 @@ impl OpenAi {
         match &self.key {
             Some(key) => r.bearer_auth(key),
             None => r,
+        }
+    }
+
+    /// One answer that should be a JSON object of `schema`, for translating (FR-AI-006): no
+    /// tools, no stream. `turns` alternate, the user's first. A service that refuses the way the
+    /// JSON is asked for (400) is asked the next way, and keeps to that.
+    pub(crate) async fn complete_json(&mut self, system: &str, turns: &[(bool, String)], schema: &Value) -> Result<String> {
+        let name = self.provider.name.clone();
+        let mut messages = vec![json!({"role": "system", "content": system})];
+        messages.extend(turns.iter().map(|(user, text)| json!({"role": if *user { "user" } else { "assistant" }, "content": text})));
+        let mut waited = false;
+        loop {
+            let mut body = json!({"model": self.model, "messages": messages});
+            match self.json {
+                JsonMode::Schema => body["response_format"] = json!({"type": "json_schema", "json_schema": {"name": "translation", "strict": true, "schema": schema}}),
+                JsonMode::Object => body["response_format"] = json!({"type": "json_object"}),
+                JsonMode::Words => {}
+            }
+            let r =
+                self.request(self.http.post(self.url("/chat/completions"))).timeout(ANSWER_TIMEOUT).json(&body).send().await.map_err(|e| anyhow!("cannot reach {name} ({e})"))?;
+            let status = r.status().as_u16();
+            let retry_after = r.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok());
+            let text = r.text().await.unwrap_or_default();
+            match status {
+                400 if self.json != JsonMode::Words => {
+                    self.json = if self.json == JsonMode::Schema { JsonMode::Object } else { JsonMode::Words };
+                    tracing::info!("{name} refused the way a JSON answer was asked for; it is asked another way: {}", failure(&name, status, &text));
+                    continue;
+                }
+                429 if !waited && retry_after.is_some_and(|s| s <= LONGEST_RETRY_AFTER) => {
+                    waited = true;
+                    tokio::time::sleep(std::time::Duration::from_secs(retry_after.unwrap_or(1))).await;
+                    continue;
+                }
+                402 | 429 => return Err(UsedUp(failure(&name, status, &text).to_string()).into()),
+                300.. => return Err(failure(&name, status, &text)),
+                _ => {}
+            }
+            let v: Value = serde_json::from_str(&text).with_context(|| format!("{name} answered in an unexpected form"))?;
+            let choice = &v["choices"][0];
+            match choice["finish_reason"].as_str() {
+                Some("length") => bail!("{name}'s answer was cut off at the model's length limit"),
+                Some("content_filter") => bail!("{name} declined to translate these lines"),
+                _ => {}
+            }
+            if let Some(why) = choice["message"]["refusal"].as_str().filter(|w| !w.is_empty()) {
+                bail!("{name} declined to translate these lines: {why}");
+            }
+            return choice["message"]["content"].as_str().map(String::from).with_context(|| format!("{name} gave no text"));
         }
     }
 
