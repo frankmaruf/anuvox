@@ -307,7 +307,7 @@ impl Page {
             let Some(f) = dialog.pick_folder().await else { return };
             let folder = f.path().to_path_buf();
             if !anuvox_llm::claude_assistant::plain_folder(&folder) {
-                me.say("A folder whose name has a space, comma or bracket cannot be given to Claude Code safely yet");
+                me.say("A folder whose name has a comma or bracket cannot be given to Claude Code safely yet");
                 return;
             }
             let mut folders = me.config.borrow().assistant.allowed_dirs.clone();

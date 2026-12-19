@@ -34,6 +34,10 @@ impl Place {
     fn args(&self, profile: &str) -> String {
         std::fs::read_to_string(self.profile(profile).join("args")).unwrap_or_default()
     }
+    /// Whether a run of the stand-in is still listed: it tidies that up when its input ends.
+    fn listed(&self, profile: &str) -> bool {
+        std::fs::read_dir(self.profile(profile)).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("running."))
+    }
     fn written(&self, profile: &str) -> bool {
         self.profile(profile).join("written").exists()
     }
@@ -103,8 +107,11 @@ async fn answers_goes_on_with_its_session_and_starts_anew_for_another_profile() 
     let args = p.args("one");
     assert_eq!(args.lines().count(), 1, "one process for both: {args}");
     assert!(args.contains("--safe-mode") && args.contains("--session-id"), "{args}");
-    // Anuvox closed and opened again: the session goes on from the profile's folder.
+    // Anuvox closed and opened again: the session goes on from the profile's folder. Idle, the
+    // program was let end by itself, so it tidied up after itself.
+    assert!(p.listed("one"));
     drop(b);
+    assert!(!p.listed("one"), "ended by a signal, not by closing its input");
     let mut b = p.assistant("one", Access::Ask);
     ask(&mut c, "Why?");
     assert!(answer(&mut b, &mut c, Decision::Deny).await.unwrap().0.ends_with("Earlier questions: 2."));

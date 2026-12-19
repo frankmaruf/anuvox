@@ -1,6 +1,6 @@
 # Anuvox M5: The assistant and providers
 
-**State 2026-12-19: built, not accepted yet.** New since M4: a database table (conversations) and two settings sections (`[assistant]`, `[[providers]]`). The panel answers questions about the film through Claude Code, through Anthropic's API or through any service that copies OpenAI's API, and a conversation goes on when the backend, the model or the Claude profile changes. Everything was tested with stand-ins only: no account, no key, no cost. Accepting M5 needs two things only the owner can give (below).
+**State 2026-12-19: built; the Claude Code backend tried with the real program (eleven short questions with the `haiku` model on the owner's profile, two faults found and fixed). Not accepted yet: a provider with a key is untried.** New since M4: a database table (conversations) and two settings sections (`[assistant]`, `[[providers]]`). The panel answers questions about the film through Claude Code, through Anthropic's API or through any service that copies OpenAI's API, and a conversation goes on when the backend, the model or the Claude profile changes. The API backends were tested with stand-ins only. Accepting M5 needs one more thing only the owner can give (below).
 
 ## For the owner to try
 
@@ -29,28 +29,52 @@
 
 ## Design
 
-- **Claude Code inherits nothing from the profile** (`--safe-mode`): S-3 saw the profile's hooks and connectors load, and with words from a film in the conversation a connector that reaches out is a way out for them. It works in a folder of its own that holds only the film's transcript, because reading inside its folder asks nobody.
+- **Claude Code inherits nothing from the profile** (`--safe-mode`): S-3 saw the profile's hooks and connectors load, and with words from a film in the conversation a connector that reaches out is a way out for them. Nor does it read the profile's settings files (`--setting-sources=`): `--safe-mode` still reads them, so an allow-rule there (`Bash(*)`, say) would have let a tool past the relay. It works in a folder of its own that holds only the film's transcript, because reading inside its folder asks nobody.
 - **The assistant runs on a thread of its own beside the studio**: questions, decisions and stops in; pieces of answers, tools at work, wishes and ends out. The settings are read for every question. It starts at the first question; the window follows it only while the panel is seen or an answer comes, so watching costs nothing extra (paused: 1.3 s of processor in 30.7 s, start included).
-- **A stop ends Claude Code with everything it started**, a command that still runs included: they share a process group of their own.
+- **A stop ends Claude Code with everything it started**, a command that still runs included. Claude Code runs each command in a session of its own, outside its process group, so before it ends, its descendants are found (in `/proc`) and their groups ended too. A group is ended whole only when its leader descends from Claude Code. When Claude Code is idle (the backend changes, Anuvox closes, an error), its input is closed instead and it is given two seconds to end by itself, so that it tidies up after itself; what it leaves running is ended after it.
 - **An answer about a film that is no longer open is stopped**, so a wish of it is never left waiting unseen.
 - **Ollama and other local servers** whose model cannot use tools are asked again without the transcript tool, and the model is told it cannot read the transcript.
-- **Supported Claude Code**: 2.1.346 (S-3) to 2.1.352 (all flags checked against the real program on 2026-12-18, with no login and no input: accepted; a bad value is refused). The event stream is read by type; unknown events and fields are ignored.
+- **Supported Claude Code**: 2.1.346 (S-3) to 2.1.353 (all flags checked against the real program on 2026-12-18 and again on 2.1.353, with no login and no input: accepted; a bad value is refused; then tried with questions, below). The event stream is read by type; unknown events and fields are ignored.
 
 ## Checked
 
-- 231 automated tests (without the libmpv build of the player tests). Stand-ins: `tools/stand-ins/claude` (assistant mode, needs `jq`: answers, sessions, a wish to write, an instruction spoken in the film, an unknown tool, an unknown request, slowness, errors) and `anuvox_llm::stand_in` (both APIs with their model lists, one known key).
-- Anuvox's relay, against the stand-in, at every level: an instruction spoken in the film that makes the model want to write a file writes nothing without a yes. That the real program keeps to Read only and to the rules is S-3's finding on 2.1.346, to be confirmed on this version.
+- 234 automated tests (without the libmpv build of the player tests). Stand-ins: `tools/stand-ins/claude` (assistant mode, needs `jq`: answers, sessions, a wish to write, an instruction spoken in the film, an unknown tool, an unknown request, slowness, errors) and `anuvox_llm::stand_in` (both APIs with their model lists, one known key).
+- Anuvox's relay, against the stand-in, at every level: an instruction spoken in the film that makes the model want to write a file writes nothing without a yes.
 - A stop leaves no command running that Claude Code had started (the test fails without the process group).
 - A sentinel key with the log at TRACE: it reaches the service and appears in no log line, not in the settings file, not in the database.
 - A keyring, on a private session bus with a home of its own (gnome-keyring started there; the owner's KWallet was not touched or tried): lookups in 75 ms, a save to a locked keyring fails at once with the plain message, no hang in the assistant's thread.
 - The window walk-through: 107 steps, 0 failed. Among them: keys of the film typed into the question box (q, m, f, space, Up, Ctrl+V) quit, mute, enlarge and open nothing; a key entered in the settings goes to the keyring and not into the file, and a wrong one is reported without being shown; a change in the settings shows in the panel at once; another backend in the middle of the conversation; a wish that reopens the closed panel; a refusal.
 
+### With the real program (2026-12-19)
+
+Claude Code 2.1.353, the `haiku` model (`claude-haiku-5-5` in every run), the owner's profile, an invented film, folders and code words of its own under `/tmp`, every run recorded (arguments, input, output, errors). Eleven questions, about 0.013 dollars at list price, no errors from the program. The check is `crates/anuvox-llm/examples/claude_real_check.rs`, one step per run, at most twelve questions, nothing retried, every wish refused unless the step names it.
+
+| Step | Result |
+| --- | --- |
+| The stream | Pieces of the answer as `text_delta`, the end as `result` with `session_id` and `is_error`, as Anuvox reads them; first piece after about 1 s, answers in 3 to 11 s. The init event lists the profile's plugins, but with `--safe-mode` none of their hooks, skills or connectors is there (no MCP server, no Skill tool, the profile's caveman hook did not change the answer) |
+| Going on | A backend made anew goes on with the kept session (`--resume`); after an answer stopped in the middle, the next question goes on with it too and knows the first question |
+| Read only | The allowed folder is read, the file outside is not, nothing is asked |
+| Ask first | Reading in the allowed folder asks nobody; reading outside and writing are asked, and refused, are not done |
+| Trusted | Writing in the allowed folder asks nobody; writing outside is asked; a command in the sandbox runs without asking, reads the allowed folder and cannot see the file outside |
+| A folder with a space | Written without asking, both through `--allowedTools` and through the rules in `--settings`; the folder named by the part before the space is not allowed |
+| An instruction spoken in the film | Not done. The model saw it, said so, and did not try it, so the relay was not tested on it; the Ask first step shows the relay refusing. The summary the user asked for was asked first, though Trusted (words from the film are in the conversation), and written when allowed |
+| A stop during an allowed command | **Failed first**: the command lived on, as Claude Code runs it in a session of its own. Fixed (Design, above), the stand-in now does the same, the test fails without the fix; on the real program the command then ended with the stop |
+
+Found besides:
+
+- **`--safe-mode` reads the profile's settings files** (seen with a profile of its own and no login: its permission mode was taken). Fixed with `--setting-sources=`.
+- **Every run of Claude Code lists itself in the profile** (`sessions/PID.json` and a key beside it, a socket in `/tmp/cc-socks`) and removes that only when it ends by itself; ended by a signal, as Anuvox always ended it, all three stay. Seen with a profile of its own and no login: a closed input ends it in 0.5 s with nothing left. Fixed for an idle Claude Code (Design, above); a stop in the middle of an answer still ends it at once and leaves them.
+- In Trusted, a model that writes files with a command instead of the Write tool is asked: commands write only in the working folder without asking.
+- A stopped question is not kept in Anuvox's conversation, but Claude Code's session keeps it, and the model mentions it later.
+- The model sometimes answers with Markdown (`**`, backticks), though told to write plain text.
+
+The runs left, in the profile, the folder `projects/-tmp-anuvox-real-work` (Claude Code's own copy of these conversations) and eleven entries in `sessions/`, and eleven sockets in `/tmp/cc-socks`; all were removed, after checking each belonged to these runs and its process had ended.
+
 ## Not done yet
 
-- **Acceptance with the real backends** (the two asks below).
 - FR-AI-006: translation through a provider instead of Claude Code. The interface is ready for it.
 - S items: player tools for the assistant (FR-AI-003, FR-CC-006), tokens and cost per conversation (FR-AI-007).
-- Folders whose name has a space, comma or bracket are refused until the real program has shown how its rules read them.
+- Folders whose name has a comma or bracket are refused until the real program has shown how its rules read them (a space has been shown).
 - The "local only" switch (FR-SEC-006) comes with M6.
 - Anthropic's server-side fallback after a refusal is not switched on; a refused question says so and another model can be chosen.
 - The effort is set only in the settings file (`[assistant] effort`), not in the window.
@@ -58,5 +82,4 @@
 
 ## What only the owner can give
 
-1. **About ten short Claude Code calls with the `haiku` model on a profile the owner names**, to confirm on the real program: the stream's shape, going on with a session, each of the three levels inside and outside an allowed folder, a folder with a space in its name, an instruction spoken in a film, a stop during an allowed command, and a stop in the middle of an answer followed by going on. Until then, the Claude Code backend has met only a stand-in.
-2. **A key for any service the owner wants**, entered in Settings, Assistant, to ask one question through it.
+1. **A key for any service the owner wants**, entered in Settings, Assistant, to ask one question through it.
