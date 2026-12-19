@@ -1,6 +1,6 @@
 # Anuvox M5: The assistant and providers
 
-**State 2026-12-19: built; the Claude Code backend tried with the real program (fourteen short questions with the `haiku` model on the owner's profile, three faults found and fixed). Not accepted yet: a provider with a key is untried.** New since M4: a database table (conversations) and two settings sections (`[assistant]`, `[[providers]]`). The panel answers questions about the film through Claude Code, through Anthropic's API or through any service that copies OpenAI's API, and a conversation goes on when the backend, the model or the Claude profile changes. The API backends were tested with stand-ins only. Accepting M5 needs one more thing only the owner can give (below).
+**State 2026-12-19: built; the Claude Code backend tried with the real program (fourteen short questions with the `haiku` model on the owner's profile, three faults found and fixed). Translation through a provider (FR-AI-006) built since, with stand-ins. Not accepted yet: a provider with a key is untried, for questions and for translating.** New since M4: a database table (conversations) and two settings sections (`[assistant]`, `[[providers]]`). The panel answers questions about the film through Claude Code, through Anthropic's API or through any service that copies OpenAI's API, and a conversation goes on when the backend, the model or the Claude profile changes. The API backends were tested with stand-ins only. Accepting M5 needs one more thing only the owner can give (below).
 
 ## For the owner to try
 
@@ -9,6 +9,7 @@
 3. **Ask first** (the usual), **Read only**, or **Trusted for now** (chosen twice, for this run of Anuvox only; with words from the film in the conversation, writing, commands and the internet still ask). When Claude Code wants to write a file, run a command, go on the internet or read outside the allowed folders, a card shows the whole file, command or address with *Allow once* and *Refuse*; the panel opens for it by itself.
 4. Settings, Assistant: add a provider (Anthropic, OpenAI, DeepSeek, Moonshot, OpenRouter, Ollama on this computer, from `crates/anuvox-core/presets/providers.toml`), paste its key and press Enter. The key goes into the system keyring, never into the settings file, and is shown only by its last four characters. Removing the provider removes its key. A key is sent only over `https://`, or to a server on this computer.
 5. Settings, Assistant: folders the assistant may read besides the film's transcript.
+6. Settings, Dubbing, **Who translates**: Claude Code (a Claude plan pays) or a provider (its account pays for what it translates). Choose the provider, type its model, and paste its key there if it has none yet. The next dub is a version of its own, named in the dub menu ("translated by …"); the dubs made by Claude Code stay. Choosing Claude Code again goes back to them.
 
 ## What works
 
@@ -23,9 +24,10 @@
 | FR-CC-001 to 005, 007, 009, 010 | Claude Code headless, events streamed, sessions resumed, model and effort passed, profiles switchable, the binary found on `PATH`, failures in plain words with the other backends to try |
 | FR-CC-008 permission relay | `--permission-prompts host --permission-prompt-tool stdio`, as S-3 proved: every wish is a card; nobody answering in 5 minutes is a no; a tool of an unknown kind (a connector) is refused without asking; a request Anuvox does not handle ends the answer, so nothing waits |
 | FR-SEC-001 to 003 | Folders by choice. Ask first and Read only kept, Trusted only per run. Read only is `--restricted`. Every allow-rule names a folder. Trusted runs commands in Claude Code's sandbox that reads only the allowed folders. While words from a film are in the conversation, writing, commands and the internet always ask, whatever the level, unless switched off in the settings (with a warning) |
+| FR-AI-006 translation | Through any provider and model, apart from the assistant's choice (`[translation] provider` and `model`; empty provider: Claude Code). The same instructions, batch and answer as Claude Code's translation. The answer's form is a schema where the service takes one (Anthropic's structured outputs, OpenAI's `json_schema`), else any JSON object, else in words: a service that refuses one way is asked the next, and keeps to it. Only lines asked for, once each, not empty, are taken; lines left out are asked for again by the dub. Such a service keeps no conversation, so every batch brings the names chosen so far and up to 120 lines before it with their translations (FR-TR-003). A cut-off answer or a refusal is an error, never half read; no credit (402) or a wait asked for (429, beyond a minute or twice) waits like a used-up plan. No tools. Another provider or model makes another version; one translator never stands in for the other. A missing key is tried again later (entering it does not change the settings file). The command line follows the setting too |
 | FR-SEC-004 | Services with a key get one tool, the transcript, which only reads |
 | FR-SEC-005 keys | System keyring only (`keyring` 4: Secret Service on Linux). Without a keyring nothing is kept, and Anuvox says so |
-| FR-SEC-006 privacy text | Says what a question sends, and to whom, and that Claude Code keeps its own copy of each conversation in the profile's folder, which "Forget" here does not remove |
+| FR-SEC-006 privacy text | Says where the words of a dub go to be translated (Claude, or the provider by name and address), what a question sends, and to whom, and that Claude Code keeps its own copy of each conversation in the profile's folder, which "Forget" here does not remove |
 
 ## Design
 
@@ -38,7 +40,7 @@
 
 ## Checked
 
-- 235 automated tests (without the libmpv build of the player tests). Stand-ins: `tools/stand-ins/claude` (assistant mode, needs `jq`: answers, sessions, a wish to write, an instruction spoken in the film, an unknown tool, an unknown request, slowness, errors) and `anuvox_llm::stand_in` (both APIs with their model lists, one known key).
+- 242 automated tests (without the libmpv build of the player tests). Stand-ins: `tools/stand-ins/claude` (assistant mode, needs `jq`: answers, sessions, a wish to write, an instruction spoken in the film, an unknown tool, an unknown request, slowness, errors) and `anuvox_llm::stand_in` (both APIs with their model lists, one known key).
 - Anuvox's relay, against the stand-in, at every level: an instruction spoken in the film that makes the model want to write a file writes nothing without a yes.
 - A stop leaves no command running that Claude Code had started, and Claude Code ends by itself, so it tidies up after itself; so does an idle one, and the translator's. The stand-in runs a command in a session of its own and takes a while to tidy up, as Claude Code does; the tests fail without the search for descendants, without SIGTERM, and without waiting for an idle one.
 - A sentinel key with the log at TRACE: it reaches the service and appears in no log line, not in the settings file, not in the database.
@@ -76,7 +78,8 @@ The runs left, in the profile, the folder `projects/-tmp-anuvox-real-work` (Clau
 
 ## Not done yet
 
-- FR-AI-006: translation through a provider instead of Claude Code. The interface is ready for it.
+- Translation through a real provider: tried only with the stand-in (both APIs, every way an answer can come or fail). How well a provider translates for a spoken dub, and how fast, is unmeasured.
+- The walk-through, on 2026-12-19 after FR-AI-006: 107 of 109 steps passed. The two that failed (a dub told that its subtitles cannot be used, and saving a copy) wait a fixed time for slow work; they failed the same way with the code of two hours before, which had passed then, and passed with longer waits. The machine was slower then (3 GB in swap); the code is not the cause. The two new steps passed.
 - S items: player tools for the assistant (FR-AI-003, FR-CC-006), tokens and cost per conversation (FR-AI-007).
 - Folders whose name has a comma or bracket are refused until the real program has shown how its rules read them (a space has been shown).
 - The "local only" switch (FR-SEC-006) comes with M6.
@@ -86,4 +89,4 @@ The runs left, in the profile, the folder `projects/-tmp-anuvox-real-work` (Clau
 
 ## What only the owner can give
 
-1. **A key for any service the owner wants**, entered in Settings, Assistant, to ask one question through it.
+1. **A key for any service the owner wants**, entered in Settings, Assistant, to ask one question through it, and, with that service chosen under Settings, Dubbing, Who translates, to dub a minute of a film through it.

@@ -28,7 +28,7 @@ A film with subtitles, inside it or beside it (`film.en.srt`), is dubbed from th
 
 Addresses work like files: paste one (Ctrl+V) to play it, choose its quality under More, Quality, and dub it with the same button; `anuvox prepare ADDRESS --to bn` prepares one ahead. The site's subtitles are used where they fit. When a site refuses one format of a video, Anuvox takes another. Settings, Advanced, "Keep yt-dlp current" fetches yt-dlp from its makers and keeps it so. See [M4-progress.md](M4-progress.md).
 
-Ask about the film with Ctrl+K or the speech bubble at the top: Claude Code answers with your Claude login, or a service you add in Settings, Assistant (Anthropic, OpenAI, DeepSeek, Moonshot, OpenRouter, a server on this computer), with its key kept in the system keyring. The conversation goes on when you change the backend. Before Claude Code writes a file, runs a command, goes on the internet or reads outside the folders you allowed, it asks you; words spoken in a film never act by themselves. See [M5-progress.md](M5-progress.md).
+Ask about the film with Ctrl+K or the speech bubble at the top: Claude Code answers with your Claude login, or a service you add in Settings, Assistant (Anthropic, OpenAI, DeepSeek, Moonshot, OpenRouter, a server on this computer), with its key kept in the system keyring. The conversation goes on when you change the backend. Before Claude Code writes a file, runs a command, goes on the internet or reads outside the folders you allowed, it asks you; words spoken in a film never act by themselves. Translating for dubs can go through such a service too, instead of Claude Code (Settings, Dubbing, Who translates). See [M5-progress.md](M5-progress.md).
 
 The original file is only ever read. `--from ja` overrides the detected language. Each language keeps its own dub; `play --to hi` or `--to original` chooses one, and the choice is remembered for that film.
 
@@ -63,13 +63,13 @@ All keys can be changed in the window under Settings, Shortcuts. In the settings
 
 - `ffmpeg`, `mpv`
 - whisper.cpp tools (`whisper-cli`, `whisper-vad-speech-segments`) and, for GPU speed, its Vulkan backend
-- Claude Code, logged in, for translation
+- Claude Code, logged in, for translation, or a service reached with a key (`[translation] provider` and `model`)
 - A voice engine: `omnivoice-tts` from [omnivoice.cpp](https://github.com/ServeurpersoCom/omnivoice.cpp) (tested at commit `c860954`), or `espeak-ng` as a robotic fallback
 - Models in `~/.local/share/anuvox/models/` (names in the settings)
 
 Settings are in `~/.config/anuvox/config.toml`. Add a Claude profile with `anuvox profile add NAME FOLDER` and choose it with `anuvox profile use NAME`. `player.audio_languages` and `player.subtitle_languages` choose tracks by language, for example `["ja", "jpn"]`.
 
-Privacy: audio never leaves the machine. The recognized text goes to Claude for translation.
+Privacy: audio never leaves the machine. The recognized text goes to Claude for translation, or to the provider chosen to translate.
 
 Moving to another computer: copy `~/.local/share/anuvox/` and `~/.config/anuvox/`. Dubs are found again by the content of the film, also when the file was renamed or moved.
 

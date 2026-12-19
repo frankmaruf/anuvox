@@ -3,7 +3,9 @@
 //! takes over the process's log.
 
 use anuvox_core::{
-    config::Dirs,
+    config::{Config, Dirs},
+    engine::{TranslateItem, Translator},
+    lang,
     secrets::{Memory, Secrets, provider_key},
 };
 use anuvox_llm::{chat::Film, stand_in::StandIn};
@@ -42,11 +44,18 @@ fn a_key_is_seen_only_by_its_service() {
     for (kind, url) in [("openai", server.openai()), ("anthropic", server.anthropic())] {
         std::fs::write(
             dirs.config.join("config.toml"),
-            format!("schema = 1\n[assistant]\nbackend = \"S\"\nmodel = \"stand-in-large\"\n[[providers]]\nname = \"S\"\nkind = \"{kind}\"\nbase_url = \"{url}\"\n"),
+            format!(
+                "schema = 1\n[assistant]\nbackend = \"S\"\nmodel = \"stand-in-large\"\n[translation]\nprovider = \"S\"\nmodel = \"stand-in-large\"\n[[providers]]\nname = \"S\"\nkind = \"{kind}\"\nbase_url = \"{url}\"\n"
+            ),
         )
         .unwrap();
         let secrets = Memory::default();
         secrets.set(&provider_key("S"), sentinel).unwrap();
+        // The translator gets the same key (FR-AI-006).
+        let mut t = anuvox_studio::engines::api_translator(&Config::load(&dirs).unwrap(), &secrets, lang::target("bn").unwrap()).unwrap();
+        let items = [TranslateItem { id: 1, text: "Hello".into(), seconds: 1.0, too_long: None }];
+        let e = runtime.block_on(t.translate(&items)).unwrap_err();
+        assert!(e.to_string().contains("did not accept the key") && !format!("{e:#}").contains(sentinel), "{e:#}");
         let a = Assistant::start(&dirs, Arc::new(secrets)).unwrap();
         a.ask(Ask::Question { key: "film".into(), text: "Hi".into(), film: Film { title: "T".into(), ..Film::default() } });
         let until = std::time::Instant::now() + Duration::from_secs(20);
