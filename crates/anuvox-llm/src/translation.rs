@@ -83,12 +83,31 @@ pub(crate) fn read_answer(text: &str) -> Result<Answer> {
     serde_json::from_str(&text[start..=end]).context("the answer is not in the form asked for")
 }
 
+/// Names and terms kept, at most: each goes into the instructions of every later batch.
+const MOST_NAMES: usize = 60;
+
+/// A name or a term, not a line: a small model lists whole lines among the names (seen with a
+/// model of 4 billion parameters on this computer), and they would then be forced on every later
+/// batch. Short, without the punctuation of a sentence, and not a whole line of the batch unless
+/// it is a single word (a name called out).
+fn a_name(n: &Name, asked: &[TranslateItem]) -> bool {
+    let (source, target) = (n.source.trim(), n.target.trim());
+    let length = source.chars().count();
+    !source.is_empty()
+        && !target.is_empty()
+        && length <= 24
+        && target.chars().count() <= 40
+        && source.split_whitespace().count() <= 4
+        && !source.contains(['。', '！', '？', '!', '?', '、', '，'])
+        && !(length > 4 && asked.iter().any(|i| i.text.trim() == source))
+}
+
 /// The rows of an answer for the lines asked, each once and not empty; its names go into the
 /// glossary where it does not hold them yet.
 pub(crate) fn take(answer: Answer, asked: &[TranslateItem], glossary: &mut BTreeMap<String, String>) -> Vec<(u32, String)> {
     for n in answer.names {
-        if !n.source.trim().is_empty() && !n.target.trim().is_empty() {
-            glossary.entry(n.source).or_insert(n.target);
+        if glossary.len() < MOST_NAMES && a_name(&n, asked) {
+            glossary.entry(n.source.trim().to_string()).or_insert(n.target.trim().to_string());
         }
     }
     let mut seen = std::collections::HashSet::new();
@@ -119,6 +138,28 @@ mod tests {
         assert_eq!(rows, [(2, "b".to_string())], "once each, asked, not empty");
         assert_eq!(glossary.len(), 2);
         assert!(read_answer("no json here").is_err() && read_answer("{\"lines\": [").is_err());
+    }
+
+    #[test]
+    fn only_names_and_terms_are_kept_never_whole_lines() {
+        let asked = [item(1, "おい、恵"), item(2, "恵"), item(3, "学校やめようと思ってるから"), item(4, "出かけてくる")];
+        let names = [
+            ("恵", "Megumi"),
+            ("おい、恵", "Hey, Megumi."),
+            ("学校やめようと思ってるから", "I'm thinking of quitting school."),
+            ("出かけてくる", "He's going out."),
+            ("愛子ちゃん", "Aiko"),
+            ("監督・脚本 朝乃アメ", "x"),
+            ("なんなの一体", "What on earth?"),
+        ];
+        let answer = Answer { lines: vec![], names: names.iter().map(|(s, t)| Name { source: s.to_string(), target: t.to_string() }).collect() };
+        let mut glossary = BTreeMap::new();
+        take(answer, &asked, &mut glossary);
+        assert_eq!(glossary.keys().map(String::as_str).collect::<Vec<_>>(), ["なんなの一体", "恵", "愛子ちゃん", "監督・脚本 朝乃アメ"]);
+        // At most so many, however many come.
+        let many = Answer { lines: vec![], names: (0..100).map(|n| Name { source: format!("名{n}"), target: format!("N{n}") }).collect() };
+        take(many, &asked, &mut glossary);
+        assert_eq!(glossary.len(), MOST_NAMES);
     }
 }
 
