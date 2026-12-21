@@ -3,7 +3,11 @@ import { Player, Choice } from "player.slint";
 
 // A text field that is left counts this up, and the window takes the keys back. Without that
 // nobody would have them, and every shortcut would be dead.
-export global Focus { in-out property <int> given-back; }
+export global Focus {
+    in-out property <int> given-back;
+    // A field in a menu has the keys. It goes with its menu, and cannot give them back itself then.
+    in-out property <bool> in-menu;
+}
 
 // What the button under the pointer does.
 export global Hint { in-out property <string> text; }
@@ -29,7 +33,7 @@ export component Tap inherits Round {
 export component Digits inherits HorizontalLayout {
     in property <[string]> cells;
     in property <color> tint: Theme.text;
-    for c in cells: Label { width: c == ":" ? 4.5px : 8.6px; text: c; color: root.tint; font-size: Theme.small; horizontal-alignment: center; }
+    for c in cells: Label { width: c == ":" ? 4.5px : c == "-" ? 6px : 8.6px; text: c; color: root.tint; font-size: Theme.small; horizontal-alignment: center; }
 }
 
 export component Line inherits Rectangle { height: 1px; background: Theme.edge; }
@@ -58,16 +62,35 @@ export component Slider inherits Rectangle {
     }
 }
 
-// Name, minus, value, plus. A click on the value returns to normal.
+// Name, minus, value, plus. A click on the value returns to normal, or lets it be typed.
 export component Stepper inherits Rectangle {
     in property <string> name;
     in property <string> value;
+    in property <bool> typed;
     callback step(int);
+    callback written(string);
     height: 40px;
     Label { x: 24px; height: 100%; text: root.name; font-size: Theme.small; color: Theme.text2; }
     Tap { x: parent.width - 162px; y: 4px; size: 32px; icon: "M6 12 h12"; label: root.name + ": less"; tapped => { root.step(-1); } }
-    Label { x: parent.width - 130px; width: 76px; height: 100%; text: root.value; font-size: Theme.small; horizontal-alignment: center;
+    if !typed: Label { x: parent.width - 130px; width: 76px; height: 100%; text: root.value; font-size: Theme.small; horizontal-alignment: center;
         TouchArea { mouse-cursor: pointer; clicked => { root.step(0); } } }
+    if typed: Rectangle {
+        x: parent.width - 130px; y: 5px; width: 76px; height: 30px; border-radius: 15px; clip: true;
+        background: Theme.raised; border-width: 1px; border-color: input.has-focus ? Theme.accent : Theme.edge;
+        // Typing ends the link between the text and the value, so it is set at every change.
+        property <string> value: root.value;
+        changed value => { input.text = self.value; }
+        input := TextInput {
+            x: 6px; width: parent.width - 12px; height: 100%; vertical-alignment: center; horizontal-alignment: center; single-line: true;
+            color: Theme.text; font-family: Theme.font; font-size: Theme.small;
+            selection-background-color: Theme.accent; selection-foreground-color: Theme.on-accent;
+            accessible-role: text-input; accessible-label: root.name;
+            init => { self.text = root.value; }
+            changed has-focus => { Focus.in-menu = self.has-focus; if (self.has-focus) { self.select-all(); } else { self.text = root.value; } }
+            accepted => { root.written(self.text); Focus.given-back += 1; }
+            key-pressed(e) => { if (e.text == Key.Escape) { Focus.given-back += 1; return accept; } return reject; }
+        }
+    }
     Tap { x: parent.width - 54px; y: 4px; size: 32px; icon: "M6 12 h12 M12 6 v12"; label: root.name + ": more"; tapped => { root.step(1); } }
 }
 

@@ -166,7 +166,8 @@ fn take_in(app: &App, s: State) {
     p.set_speaking(s.speaking);
     if view::clock(s.position) != view::clock(old.position) || s.duration != old.duration || p.get_position().row_count() == 0 {
         fill(&p.get_position(), cells(&view::clock(s.position)), |m| p.set_position(m));
-        fill(&p.get_left(), cells(&view::clock(s.duration - s.position)), |m| p.set_left(m));
+        fill(&p.get_length(), cells(&view::clock(s.duration)), |m| p.set_length(m));
+        fill(&p.get_left(), cells(&format!("-{}", view::clock(s.duration - s.position))), |m| p.set_left(m));
     }
     if s.position != old.position {
         script::follow(app, s.position);
@@ -435,11 +436,21 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
             return settings.input("subtitle_size", Input::Step(n)); // for all films
         }
         let (s, n) = (state(), f64::from(n));
-        let moved = |now: f64, step: f64, normal: f64| if n == 0.0 { normal } else { ((now + n * step) / step).round() * step };
         send(match what.as_str() {
-            "audio-delay" => Command::AudioDelay { to: moved(s.audio_delay, 0.05, 0.0) },
-            _ => Command::SubtitleDelay { to: moved(s.subtitle_delay, 0.1, 0.0) },
+            "audio-delay" => Command::AudioDelay { to: view::delay_moved(s.audio_delay, n * 0.05) },
+            _ => Command::SubtitleDelay { to: view::delay_moved(s.subtitle_delay, n * 0.1) },
         });
+    });
+    let (send, weak) = (to_player.clone(), app.as_weak());
+    p.on_write_delay(move |what, text| match view::delay_written(&text) {
+        Some(to) if what == "audio-delay" => send(Command::AudioDelay { to }),
+        Some(to) => send(Command::SubtitleDelay { to }),
+        None => weak.upgrade().into_iter().for_each(|app| tell(&app, "Write a number of milliseconds, such as -250")),
+    });
+    let settings = page.clone();
+    p.on_toggle_time_left(move || {
+        let on = !settings.config().player.time_left;
+        settings.input("time_left", Input::On(on));
     });
     let send = to_player.clone();
     p.on_play_entry(move |id| send(Command::PlayEntry { id: id as u64 }));

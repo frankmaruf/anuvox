@@ -553,6 +553,7 @@ pub fn edit(c: &Config, id: &str, input: Input) -> Vec<Edit> {
         ("keep_current", Input::On(on)) => put("online", on.into(), !on),
         ("speakers", Input::On(on)) => put("dub", on.into(), on == usual.1.speakers),
         ("subtitle_box", Input::On(on)) => switch(on, usual.0.subtitle_box),
+        ("time_left", Input::On(on)) => switch(on, usual.0.time_left),
         ("wheel", Input::Pick(n)) => WHEEL.get(n).map(|w| put("player", w.1.into(), w.0 == usual.0.wheel)).unwrap_or_default(),
         ("online_quality", Input::Pick(n)) => QUALITY.get(n).map(|q| put("player", q.1.into(), q.0 == usual.0.online_quality)).unwrap_or_default(),
         ("dub_language", Input::Pick(n)) => {

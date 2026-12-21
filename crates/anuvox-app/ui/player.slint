@@ -12,7 +12,10 @@ export global Player {
     in property <bool> waiting;
     in property <string> title;
     in property <[string]> position;
+    // The film's length and what is left of it; the second is shown when the settings say so.
+    in property <[string]> length;
     in property <[string]> left;
+    in property <bool> show-left;
     // 0.0 to 1.0. A live stream has no length, and so no place to jump to.
     in property <float> progress;
     in property <bool> live;
@@ -105,6 +108,10 @@ export global Player {
     callback choose-chapter(int);
     // "audio-delay", "subtitle-delay" or "subtitle-size", one step up or down, 0 for normal.
     callback step(string, int);
+    // "audio-delay" or "subtitle-delay", as somebody typed it.
+    callback write-delay(string, string);
+    // The length instead of what is left, or the other way round, from now on.
+    callback toggle-time-left();
     callback play-entry(int);
     callback remove-entry(int);
     callback move-entry(int, int);

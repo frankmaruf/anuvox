@@ -53,8 +53,21 @@ export component Island inherits Glass {
     ground := TouchArea { }
 
     Digits { x: 24px; y: 14px; height: 24px; alignment: start; cells: Player.position; }
-    seek := SeekBar { x: 84px; y: 14px; width: parent.width - 168px; }
-    if !Player.live: Digits { x: parent.width - 24px - self.preferred-width; y: 14px; height: 24px; cells: Player.left; tint: Theme.text2; }
+    // An hour or more with a minus before it needs a little of the bar's place.
+    seek := SeekBar { x: 84px; y: 14px; width: parent.width - 84px - (Player.live ? 84px : max(84px, time.preferred-width + 34px)); }
+    time-touch := TouchArea {
+        property <string> does: Player.show-left ? "Show the film's length" : "Show the time left";
+        visible: !Player.live;
+        x: parent.width - 24px - self.width; y: 10px; width: time.preferred-width; height: 32px;
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: self.does;
+        accessible-action-default => { Player.toggle-time-left(); }
+        clicked => { Player.toggle-time-left(); }
+        changed has-hover => { Hint.text = self.has-hover ? self.does : ""; }
+        changed does => { if (self.has-hover) { Hint.text = self.does; } }
+        time := Digits { y: 4px; height: 24px; cells: Player.show-left ? Player.left : Player.length; tint: time-touch.has-hover ? Theme.text : Theme.text2; }
+    }
     if Player.live: Label { x: parent.width - 72px; y: 14px; width: 48px; height: 24px; text: "Live"; font-size: Theme.small; color: Theme.text2; horizontal-alignment: right; }
 
     // Left: the voice, the only coloured control.

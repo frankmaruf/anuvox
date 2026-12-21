@@ -53,6 +53,30 @@ pub fn delay(seconds: f64) -> String {
     if ms == 0.0 { "0 ms".into() } else { format!("{ms:+} ms") }
 }
 
+/// A delay after a step of the buttons, 0 for none at all. From -230 ms it goes on to -180 ms,
+/// so that a typed value can be tuned.
+pub fn delay_moved(now: f64, by: f64) -> f64 {
+    if by == 0.0 { 0.0 } else { ((now + by) * 1000.0).round() / 1000.0 }
+}
+
+/// Longest delay that can be typed, in seconds.
+const LONGEST_DELAY: f64 = 600.0;
+
+/// A delay as somebody types it, in seconds: "-250", "+250 ms", "0,25 s". Nothing means none.
+pub fn delay_written(text: &str) -> Option<f64> {
+    let text = text.trim().to_lowercase().replace('\u{2212}', "-").replace(',', ".");
+    let (number, in_one_second) = match (text.strip_suffix("ms"), text.strip_suffix('s')) {
+        (Some(ms), _) => (ms, 1000.0),
+        (None, Some(s)) => (s, 1.0),
+        (None, None) => (text.as_str(), 1000.0),
+    };
+    if text.is_empty() {
+        return Some(0.0);
+    }
+    let seconds = number.replace(' ', "").parse::<f64>().ok().filter(|x| x.is_finite())? / in_one_second;
+    Some((seconds.clamp(-LONGEST_DELAY, LONGEST_DELAY) * 1000.0).round() / 1000.0)
+}
+
 /// How a dub's language is written by those who speak it.
 pub fn own_name(code: &str) -> String {
     match code {
@@ -357,6 +381,20 @@ mod tests {
         assert_eq!([0.0, 20.0, 290.0, 3600.0, 4300.0].map(left), ["Watched", "1 min left", "5 min left", "1 h left", "1 h 12 min left"]);
         assert_eq!([1.0, 1.25, 0.5].map(speed), ["1.0x", "1.25x", "0.5x"]);
         assert_eq!([0.0, 0.15, -0.1].map(delay), ["0 ms", "+150 ms", "-100 ms"]);
+    }
+
+    #[test]
+    fn reads_a_typed_delay() {
+        let read = ["-250", "+250 ms", "0,25 s", " -1.5s ", "\u{2212}80", "- 80 ms", "", "0", "99999999"].map(delay_written);
+        assert_eq!(read, [-0.25, 0.25, 0.25, -1.5, -0.08, -0.08, 0.0, 0.0, 600.0].map(Some));
+        assert_eq!(["abc", "-", "ms", "1 2x", "inf", "nan"].map(delay_written), [None; 6]);
+        // What the field shows is read back as it is.
+        assert_eq!([-0.1, 0.0, 0.233].map(|x| delay_written(&delay(x))), [-0.1, 0.0, 0.233].map(Some));
+    }
+
+    #[test]
+    fn the_buttons_go_on_from_a_typed_delay() {
+        assert_eq!([(-0.23, 0.05), (0.1, 0.05), (0.05, -0.05), (-0.23, 0.0)].map(|(now, by)| delay_moved(now, by)), [-0.18, 0.15, 0.0, 0.0]);
     }
 
     #[test]

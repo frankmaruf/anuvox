@@ -67,6 +67,8 @@ export component App inherits Window {
     // A button that vanishes under the pointer cannot take its hint back itself.
     property <int> rows: Player.queue.length;
     changed rows => { Hint.text = ""; }
+    // So had a value that was being typed in a menu.
+    changed menu => { if (Focus.in-menu) { Focus.in-menu = false; keys.focus(); } }
     // The question box had the keys; when its panel goes, by whichever way, the film has them again.
     changed side => { Hint.text = ""; Chat.shown(root.side == "assistant"); if (root.side != "assistant") { keys.focus(); } }
     // The assistant wants a yes or a no: it is shown, also when its panel was closed.
@@ -239,7 +241,7 @@ export component App inherits Window {
                 Option { name: Player.has-dub ? "Dub into another language" : "Hear it in your language"; chosen => { root.menu = "dub"; }
                     Icon { x: parent.width - 34px; y: (parent.height - self.height) / 2; size: 18px; d: "M9.5 6 L15.5 12 L9.5 18"; tint: Theme.text2; } } }
             Gap { }
-            Stepper { name: "Sound later or earlier"; value: Player.audio-delay; step(n) => { Player.step("audio-delay", n); } }
+            Stepper { name: "Sound later or earlier"; typed: true; value: Player.audio-delay; step(n) => { Player.step("audio-delay", n); } written(t) => { Player.write-delay("audio-delay", t); } }
             HorizontalLayout { padding-left: 10px; padding-right: 10px; Option { name: "Add a sound file"; icon: Icons.folder; chosen => { root.menu = ""; Player.browse("sound"); } } }
         }
         if root.menu == "dub": Menu {
@@ -289,7 +291,7 @@ export component App inherits Window {
             if Player.subtitles.length == 0: Label { height: 42px; text: "This film has none"; horizontal-alignment: center; color: Theme.text2; }
             Options { rows: Player.subtitles; chosen(id) => { Player.choose-subtitle(id); } }
             Gap { }
-            if Player.subtitles.length > 0: Stepper { name: "Later or earlier"; value: Player.subtitle-delay; step(n) => { Player.step("subtitle-delay", n); } }
+            if Player.subtitles.length > 0: Stepper { name: "Later or earlier"; typed: true; value: Player.subtitle-delay; step(n) => { Player.step("subtitle-delay", n); } written(t) => { Player.write-delay("subtitle-delay", t); } }
             if Player.subtitles.length > 0: Stepper { name: "Size"; value: Player.subtitle-size; step(n) => { Player.step("subtitle-size", n); } }
             HorizontalLayout { padding-left: 10px; padding-right: 10px; Option { name: "Add a subtitle file"; icon: Icons.folder; chosen => { root.menu = ""; Player.browse("subtitle"); } } }
         }

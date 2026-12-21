@@ -315,6 +315,8 @@ pub struct PlayerConfig {
     pub subtitle_box: bool,
     /// What the mouse wheel does over the film.
     pub wheel: Wheel,
+    /// Right of the seek bar: the time that is left instead of the film's length. A click there changes it.
+    pub time_left: bool,
     /// For videos from sites, from the next one on.
     pub online_quality: Quality,
     /// Any further mpv options by name, used from the next start.
@@ -349,6 +351,7 @@ impl Default for PlayerConfig {
             subtitle_position: 100.0,
             subtitle_box: false,
             wheel: Wheel::default(),
+            time_left: false,
             online_quality: Quality::default(),
             mpv: BTreeMap::new(),
         }

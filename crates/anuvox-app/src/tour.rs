@@ -118,6 +118,22 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         ("keys-after-typing", 500, letter(" "), paused()),
         ("player", 2500, Box::new(move |_| drop(open.send(Command::Open { items: items.clone(), add: false }))), playing()),
         ("paused", 500, press(0.0, 74.0), paused()),
+        // Right of the bar: the film's length, and after a click what is left, also while the film rests.
+        ("time-left", 500, press(316.0, 26.0), Box::new(move |app| {
+            let (p, s) = (app.global::<Player>(), state());
+            let left: String = p.get_left().iter().map(String::from).collect();
+            // Counted when the shown second last changed, so up to a second more than now.
+            let fits = [0.0, 1.0].iter().any(|late| left == format!("-{}", view::clock(s.duration - s.position + late)));
+            let fine = p.get_show_left() && file().contains("time_left = true") && s.status == Status::Paused && fits;
+            if !fine {
+                eprintln!("time-left: shown {}, {left:?} at {} of {}, in the file {}", p.get_show_left(), s.position, s.duration, file().contains("time_left"));
+            }
+            fine
+        })),
+        ("length-again", 500, press(316.0, 26.0), Box::new(move |app| {
+            let p = app.global::<Player>();
+            !p.get_show_left() && !file().contains("time_left") && p.get_length().iter().map(String::from).collect::<String>() == view::clock(state().duration)
+        })),
         ("playing", 500, press(0.0, 74.0), playing()),
         // The picture dragged moves the window (here there is no real pointer to move it with);
         // the press does not count as a click, so the film goes on.
@@ -134,6 +150,30 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         // Kept on for the rest of the walk, so that the dub is heard through them too.
         ("clear-speech", 800, Box::new(|app| app.global::<Player>().invoke_act("toggle_clear_speech".into())), Box::new(move |app| state().clear_speech && app.get_menu() == "sound")),
         ("boosted", 800, Box::new(|app| app.global::<Player>().invoke_set_booster(250.0)), Box::new(move |_| state().booster == 250.0 && state().status == Status::Playing)),
+        // The sound's delay, typed, then moved by the button; the film has its keys again after Enter.
+        ("delay-clicked", 400, press(274.0, -84.0), Box::new(move |app| app.get_menu() == "sound" && state().audio_delay == 0.0)),
+        ("delay-typed", 600, Box::new(|app| {
+            "-230".chars().for_each(|c| key(app, &c.to_string()));
+            key(app, &SharedString::from(Key::Return));
+        }), Box::new(move |app| state().audio_delay == -0.23 && app.global::<Player>().get_audio_delay() == "-230 ms")),
+        ("delay-by-the-button", 600, press(328.0, -84.0), Box::new(move |app| state().audio_delay == -0.18 && app.global::<Player>().get_audio_delay() == "-180 ms")),
+        ("keys-after-the-delay", 500, letter(" "), paused()),
+        ("keys-after-the-delay-again", 500, letter(" "), playing()),
+        ("delay-clicked-again", 400, press(274.0, -84.0), menu("sound")),
+        ("delay-nonsense", 600, Box::new(|app| {
+            "m".chars().for_each(|c| key(app, &c.to_string()));
+            key(app, &SharedString::from(Key::Return));
+        }), Box::new(move |app| state().audio_delay == -0.18 && !state().muted && app.global::<Player>().get_notice().contains("milliseconds"))),
+        ("delay-clicked-to-reset", 400, press(274.0, -84.0), menu("sound")),
+        ("delay-none", 600, Box::new(|app| {
+            key(app, "0");
+            key(app, &SharedString::from(Key::Return));
+        }), Box::new(move |_| state().audio_delay == 0.0)),
+        // A menu closed while its field has the keys: they go back to the film.
+        ("delay-clicked-and-left", 400, press(274.0, -84.0), menu("sound")),
+        ("delay-left", 500, Box::new(|app| click(app, 100.0, 300.0)), menu("")),
+        ("keys-after-the-menu", 500, letter(" "), paused()),
+        ("keys-after-the-menu-again", 500, letter(" "), playing()),
         ("subtitles", 500, press(360.0 - 118.0, 74.0), menu("subtitles")),
         ("speed", 500, press(360.0 - 78.0, 74.0), menu("speed")),
         ("closed-by-click-beside", 400, Box::new(|app| click(app, 100.0, 300.0)), Box::new(move |app| app.get_menu().is_empty() && state().status == Status::Playing)),

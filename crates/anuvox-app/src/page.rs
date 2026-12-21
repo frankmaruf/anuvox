@@ -118,6 +118,7 @@ impl Page {
         });
         HERE.set(Rc::downgrade(&page));
         prefer(&page.config().player.dub_language);
+        app.global::<Player>().set_show_left(page.config().player.time_left);
         page.connect(app);
         page.know_speakers();
         (page, mistakes)
@@ -611,6 +612,9 @@ impl Page {
                 self.keys.replace(Keys::new(&c.shortcuts).0);
                 self.player.send(for_player(&self.dirs, &c)).ok(); // fails only when the player has ended
                 prefer(&c.player.dub_language);
+                if let Some(app) = self.app.upgrade() {
+                    app.global::<Player>().set_show_left(c.player.time_left);
+                }
                 self.config.replace(c);
                 self.know_speakers();
                 if let Some(app) = self.app.upgrade() {
