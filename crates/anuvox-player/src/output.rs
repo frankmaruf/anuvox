@@ -15,27 +15,39 @@ use std::{
 /// Short enough that a seek sounds immediate, long enough to survive a busy machine.
 const BUFFERS_PER_SECOND: u32 = 25;
 
-/// The sound of a clip, shared by every track that has it.
+/// The sound of a clip, shared by every track that has it: how long it is, always known.
 pub struct Sound {
     rate: f64,
-    samples: Vec<i16>,
+    frames: usize,
 }
+
+/// What is heard of a clip. A track has it only where the film is near.
+pub type Samples = Arc<Vec<i16>>;
 
 impl Sound {
     pub fn new(a: &Audio) -> Arc<Sound> {
-        Arc::new(Sound { rate: f64::from(a.rate.max(1)), samples: a.samples.iter().map(|s| (s.clamp(-1.0, 1.0) * 32767.0) as i16).collect() })
+        Arc::new(Sound { rate: f64::from(a.rate.max(1)), frames: a.samples.len() })
     }
+
+    pub fn seconds(&self) -> f64 {
+        self.frames as f64 / self.rate
+    }
+}
+
+pub fn samples(a: &Audio) -> Samples {
+    Arc::new(a.samples.iter().map(|s| (s.clamp(-1.0, 1.0) * 32767.0) as i16).collect())
 }
 
 #[derive(Clone)]
 struct Clip {
     start: f64,
     sound: Arc<Sound>,
+    samples: Option<Samples>,
 }
 
 impl Clip {
     fn end(&self) -> f64 {
-        self.start + self.sound.samples.len() as f64 / self.sound.rate
+        self.start + self.sound.seconds()
     }
     fn same(&self, other: &Clip) -> bool {
         self.start == other.start && Arc::ptr_eq(&self.sound, &other.sound)
@@ -48,8 +60,8 @@ pub struct Track {
 }
 
 impl Track {
-    pub fn new(clips: impl IntoIterator<Item = (f64, Arc<Sound>)>) -> Self {
-        let mut clips: Vec<Clip> = clips.into_iter().map(|(start, sound)| Clip { start, sound }).collect();
+    pub fn new(clips: impl IntoIterator<Item = (f64, Arc<Sound>, Option<Samples>)>) -> Self {
+        let mut clips: Vec<Clip> = clips.into_iter().map(|(start, sound, samples)| Clip { start, sound, samples }).collect();
         clips.sort_by(|a, b| a.start.total_cmp(&b.start));
         Track { clips }
     }
@@ -69,9 +81,9 @@ impl Track {
     }
 
     pub fn sample(&self, t: f64) -> f32 {
-        let Some(c) = self.clip_at(t) else { return 0.0 };
+        let Some((c, samples)) = self.clip_at(t).and_then(|c| Some((c, c.samples.as_ref()?))) else { return 0.0 };
         let x = (t - c.start) * c.sound.rate;
-        let at = |i: usize| f32::from(c.sound.samples.get(i).copied().unwrap_or(0)) / 32768.0;
+        let at = |i: usize| f32::from(samples.get(i).copied().unwrap_or(0)) / 32768.0;
         let k = x as usize;
         at(k) + (at(k + 1) - at(k)) * x.fract() as f32
     }
@@ -214,7 +226,7 @@ fn fill(data: &mut [f32], channels: usize, sample: impl Fn(usize) -> f32, (from,
 
 /// Plays a sound once, beside everything else, and returns when it has been heard.
 pub fn play_once(audio: &Audio, device: Option<&str>) -> Result<()> {
-    let track = Arc::new(Mutex::new(Arc::new(Track::new([(0.0, Sound::new(audio))]))));
+    let track = Arc::new(Mutex::new(Arc::new(Track::new([(0.0, Sound::new(audio), Some(samples(audio)))]))));
     let (clock, gain) = (Arc::new(Mutex::new(Clock::default())), Arc::new(Gain::default()));
     gain.set(1.0);
     let stream = open(&track, &clock, &gain, device, &Arc::default())?;
@@ -229,8 +241,11 @@ mod tests {
     use super::*;
 
     fn track() -> Track {
-        let clip = |v: f32| Sound::new(&Audio { rate: 1000, samples: vec![v; 1000] });
-        Track::new(vec![(5.0, clip(-0.5)), (2.0, clip(0.5))])
+        let clip = |at: f64, v: f32| {
+            let a = Audio { rate: 1000, samples: vec![v; 1000] };
+            (at, Sound::new(&a), Some(samples(&a)))
+        };
+        Track::new([clip(5.0, -0.5), clip(2.0, 0.5)])
     }
 
     #[test]
@@ -258,9 +273,9 @@ mod tests {
     #[test]
     fn a_grown_track_takes_over_only_where_nobody_is_cut_off() {
         let (first, second) = (Sound::new(&Audio { rate: 1000, samples: vec![0.5; 1000] }), Sound::new(&Audio { rate: 1000, samples: vec![0.1; 500] }));
-        let old = Track::new([(2.0, first.clone())]);
-        let more = Track::new([(2.0, first), (5.0, second.clone())]);
-        let other = Track::new([(2.0, second)]);
+        let old = Track::new([(2.0, first.clone(), None)]);
+        let more = Track::new([(2.0, first, None), (5.0, second.clone(), None)]);
+        let other = Track::new([(2.0, second, None)]);
         assert!(!old.changes_at(2.5, &more) && !old.changes_at(4.0, &other), "the same clip, or silence");
         assert!(old.changes_at(2.5, &other), "another text for the line that is being spoken");
     }

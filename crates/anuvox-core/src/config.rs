@@ -317,6 +317,10 @@ pub struct PlayerConfig {
     pub wheel: Wheel,
     /// Right of the seek bar: the time that is left instead of the film's length. A click there changes it.
     pub time_left: bool,
+    /// A thin line at the top of the film shows how far it is while the controls are hidden.
+    pub progress_line: bool,
+    /// The film waits while the settings are open.
+    pub pause_in_settings: bool,
     /// For videos from sites, from the next one on.
     pub online_quality: Quality,
     /// Any further mpv options by name, used from the next start.
@@ -352,6 +356,8 @@ impl Default for PlayerConfig {
             subtitle_box: false,
             wheel: Wheel::default(),
             time_left: false,
+            progress_line: true,
+            pause_in_settings: false,
             online_quality: Quality::default(),
             mpv: BTreeMap::new(),
         }

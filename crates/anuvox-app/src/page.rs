@@ -95,6 +95,14 @@ pub fn for_player(dirs: &Dirs, c: &Config) -> ForPlayer {
     ForPlayer { player: c.player.clone(), dub: c.dub.clone(), show_notices: false, silent: false, ytdlp: anuvox_core::online::ytdlp(dirs, c) }
 }
 
+/// The settings that change how the window itself looks and behaves.
+fn show_choices(app: &App, c: &Config) {
+    let p = app.global::<Player>();
+    p.set_show_left(c.player.time_left);
+    p.set_progress_line(c.player.progress_line);
+    p.set_pause_in_settings(c.player.pause_in_settings);
+}
+
 impl Page {
     pub fn new(app: &App, dirs: &Dirs, config: Config, player: Sender<ForPlayer>, versions: String, secrets: Arc<dyn Secrets>) -> (Rc<Page>, Vec<String>) {
         let (keys, mistakes) = Keys::new(&config.shortcuts);
@@ -118,7 +126,7 @@ impl Page {
         });
         HERE.set(Rc::downgrade(&page));
         prefer(&page.config().player.dub_language);
-        app.global::<Player>().set_show_left(page.config().player.time_left);
+        show_choices(app, &page.config());
         page.connect(app);
         page.know_speakers();
         (page, mistakes)
@@ -613,7 +621,7 @@ impl Page {
                 self.player.send(for_player(&self.dirs, &c)).ok(); // fails only when the player has ended
                 prefer(&c.player.dub_language);
                 if let Some(app) = self.app.upgrade() {
-                    app.global::<Player>().set_show_left(c.player.time_left);
+                    show_choices(&app, &c);
                 }
                 self.config.replace(c);
                 self.know_speakers();

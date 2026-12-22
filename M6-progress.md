@@ -59,6 +59,10 @@ The owner installed `llama.cpp-tools` (Debian's 1.1.0, build 12774). Qwen3.5 4B 
 
 Pictures over the seek bar, repeating a part, the sleep timer, and media keys (FR-PLAY-026, 027, 034, 032). 292 automated tests, the libmpv build of the player tests included. The walk-through has 142 steps; on battery `dub-subtitles-refused` and `copy-saved` failed, as they did in the same place before the changes. Media keys were tried on the real window with `busctl` on a bus of its own; a real keyboard's keys and Plasma's media controls were not. Windows on the hidden screen leave the user's media keys alone (`ANUVOX_NO_MEDIA_KEYS`).
 
+## Memory (measured 2026-12-22, version 0.1.5)
+
+On this computer (graphics share the RAM): the window took 74 MB idle and 114 MB while playing 1080p, plus some 210 MB of graphics memory. `whisper-cli` peaked at 167 MB plus 925 MB graphics, `omnivoice-tts` at 493 MB plus 970 MB. They already take turns and end when the dub is far enough ahead, so only one is there at a time. The dub's sound used to be decoded whole in memory (48 KB per second of speech, some 170 MB for an hour); now only what lies from 5 s behind to 30 s ahead of the film is.
+
 ## Not done yet
 
 - A translation model good enough for Bengali and Hindi on this computer: Qwen3.5 4B is weak there (above); Gemma 4 E4B is untried until its download ends (it is larger, 4.6 GB). Lowering the server's temperature, which now is its own default, might make runs alike; not tried.

@@ -23,6 +23,10 @@ export global Player {
     in property <[string]> length;
     in property <[string]> left;
     in property <bool> show-left;
+    // Chosen in the settings: the line over the film while the controls are hidden, and whether
+    // the film waits behind the settings.
+    in property <bool> progress-line: true;
+    in property <bool> pause-in-settings;
     // 0.0 to 1.0. A live stream has no length, and so no place to jump to.
     in property <float> progress;
     in property <bool> live;

@@ -161,6 +161,8 @@ Priority: **M** = must have for version 1, **S** = should have, **L** = later.
 | FR-PLAY-043 | Plugin or scripting interface of Anuvox's own, as one of the users of the control interface (FR-FUT-004). | S |
 | FR-PLAY-048 | **Memory per audio output:** delay, volume and device settings are remembered for each output, so a Bluetooth headset and the speakers each stay in sync. | M |
 | FR-PLAY-049 | The queue, positions, tracks and window are saved all the time and restored after closing or a crash. | M |
+| FR-PLAY-059 | **Line at the top** (asked by the owner 2026-12-22): while the controls are hidden, a thin line at the very top of the film shows how much is played and how much is left. A switch in Settings, Playback; on by default. Built 2026-12-22. | M |
+| FR-PLAY-060 | The film plays on while the settings are open (the owner reported the pause 2026-12-22). A switch in Settings, Playback brings the pause back; off by default. Built 2026-12-22. | M |
 | FR-PLAY-050 | Skip intro, recap and credits: from chapters, or marked once and then recognized in every episode of the series. | S |
 | FR-PLAY-051 | Skip or speed through silence, for lectures, talks and podcasts. | S |
 | FR-PLAY-052 | Save a part (A to B) as its own file without re-encoding, or as a short clip or GIF, with the original or the dubbed sound. | S |

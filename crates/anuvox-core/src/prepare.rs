@@ -62,6 +62,13 @@ fn unchanged() -> f32 {
     1.0
 }
 
+/// A clip of a dub, at the dub's gain.
+pub fn clip(folder: &Path, name: &str, gain: f32) -> Result<Audio> {
+    let mut a = wav::read(&folder.join(name)).context("the dub is incomplete; run prepare again")?;
+    a.samples.iter_mut().for_each(|s| *s = mix::amplify(*s, gain));
+    Ok(a)
+}
+
 impl Dub {
     /// Reads all clips at their final loudness, with the time each one starts.
     pub fn clips(&self, folder: &Path) -> Result<Vec<(f64, Audio)>> {
@@ -69,9 +76,7 @@ impl Dub {
     }
     /// One clip at its final loudness.
     pub fn clip(&self, folder: &Path, name: &str) -> Result<Audio> {
-        let mut a = wav::read(&folder.join(name)).context("the dub is incomplete; run prepare again")?;
-        a.samples.iter_mut().for_each(|s| *s = mix::amplify(*s, self.gain));
-        Ok(a)
+        clip(folder, name, self.gain)
     }
     pub fn original(&self) -> Vec<Line> {
         self.lines.iter().map(|l| l.line.clone()).collect()

@@ -47,6 +47,7 @@ export component App inherits Window {
     in property <string> dropping;
     out property <string> typed: start.typed;
     out property <bool> bar-pointed: island.bar-pointed;
+    out property <bool> line-shown: line.visible && line.opacity == 1;
     property <bool> awake: true;
 
     title: name;
@@ -77,12 +78,12 @@ export component App inherits Window {
     changed attention => { if (Player.open) { root.side = "assistant"; } }
 
     property <string> does;
-    // The film waits behind the settings, and goes on afterwards if it was running.
+    // Where the settings say so, the film waits behind them, and goes on afterwards if it was running.
     property <bool> paused-for-settings;
     public function open-settings() {
         root.menu = ""; Hint.text = ""; Settings.show(Settings.section); root.settings = true; keys.focus();
-        root.paused-for-settings = Player.playing;
-        if (Player.playing) { Player.act("pause"); }
+        root.paused-for-settings = Player.playing && Player.pause-in-settings;
+        if (root.paused-for-settings) { Player.act("pause"); }
     }
     public function close-settings() {
         root.settings = false; Settings.waiting = ""; Settings.list = ""; Settings.search = ""; Hint.text = ""; keys.focus(); root.wake();
@@ -165,6 +166,15 @@ export component App inherits Window {
                 }
             }
             scroll-event(e) => { Player.wheel(e.delta-y); return accept; }
+        }
+
+        // How far the film is, while the controls are away. A dark edge keeps it readable over a bright scene.
+        line := Rectangle {
+            visible: Player.progress-line && !Player.live && self.opacity > 0;
+            opacity: 1 - controls.opacity;
+            y: 0; height: 4px; background: rgba(0, 0, 0, 0.45);
+            Rectangle { y: 0; height: 3px; background: Theme.faint; }
+            Rectangle { x: 0; y: 0; height: 3px; width: parent.width * Player.progress; background: Theme.accent; }
         }
 
         // Everything that floats over the film and goes away together.

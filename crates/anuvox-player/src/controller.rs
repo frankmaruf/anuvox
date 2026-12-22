@@ -649,7 +649,7 @@ impl Controller {
             }
             self.play_dub(dub.clone());
             self.read_script(Some(dub.clone()));
-            let voice = Voice::load(dub, self.cache.clips().into(), &self.settings.dub, self.voice_output(), self.settings.silent);
+            let voice = Voice::load(dub, self.state.position, self.cache.clips().into(), &self.settings.dub, self.voice_output(), self.settings.silent);
             {
                 let (mut clock, now) = (voice.clock.lock().unwrap_or_else(|e| e.into_inner()), Instant::now());
                 clock.set_speed(self.state.speed, now);

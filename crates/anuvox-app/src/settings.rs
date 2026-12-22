@@ -206,6 +206,14 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
         "At most this sharp, from the next one on. Less spares a slow connection".into(),
         Kind::Pick(QUALITY.map(|q| q.2.to_string()).into(), quality),
     );
+    add(
+        section,
+        "progress_line",
+        "Line at the top of the film",
+        "Shows how much is played and how much is left while the buttons are hidden".into(),
+        Kind::Switch(p.progress_line),
+    );
+    add(section, "pause_in_settings", "Pause while the settings are open", "Otherwise the film plays on behind them".into(), Kind::Switch(p.pause_in_settings));
 
     section += 1;
     add(
@@ -554,6 +562,8 @@ pub fn edit(c: &Config, id: &str, input: Input) -> Vec<Edit> {
         ("speakers", Input::On(on)) => put("dub", on.into(), on == usual.1.speakers),
         ("subtitle_box", Input::On(on)) => switch(on, usual.0.subtitle_box),
         ("time_left", Input::On(on)) => switch(on, usual.0.time_left),
+        ("progress_line", Input::On(on)) => switch(on, usual.0.progress_line),
+        ("pause_in_settings", Input::On(on)) => switch(on, usual.0.pause_in_settings),
         ("wheel", Input::Pick(n)) => WHEEL.get(n).map(|w| put("player", w.1.into(), w.0 == usual.0.wheel)).unwrap_or_default(),
         ("online_quality", Input::Pick(n)) => QUALITY.get(n).map(|q| put("player", q.1.into(), q.0 == usual.0.online_quality)).unwrap_or_default(),
         ("dub_language", Input::Pick(n)) => {

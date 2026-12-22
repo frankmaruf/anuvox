@@ -254,9 +254,14 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             point(app, x, 300.0);
             point(app, x, y);
         }), Box::new(|app| app.get_glass())),
-        // Settings: the film waits, no key reaches it, and changes go into the file and the film.
-        ("settings", 600, Box::new(move |app| { point(app, 640.0, 300.0); click(app, app.get_stage_width() - 96.0, 50.0) }), Box::new(move |app| app.get_settings() && state().status == Status::Paused)),
-        ("settings-rest", 500, Box::new(|app| { key(app, "q"); key(app, " "); key(app, "m") }), Box::new(move |app| app.get_settings() && state().status == Status::Paused && !state().muted)),
+        // Settings: the film plays on, or waits if chosen; no key reaches it, and changes go into the file and the film.
+        ("settings", 600, Box::new(move |app| { point(app, 640.0, 300.0); click(app, app.get_stage_width() - 96.0, 50.0) }), Box::new(move |app| app.get_settings() && state().status == Status::Playing)),
+        ("settings-rest", 500, Box::new(|app| { key(app, "q"); key(app, " "); key(app, "m") }), Box::new(move |app| app.get_settings() && state().status == Status::Playing && !state().muted)),
+        ("settings-pause-chosen", 900, Box::new(|app| {
+            app.global::<Settings>().invoke_switch("pause_in_settings".into(), true);
+            app.invoke_close_settings();
+        }), Box::new(move |app| !app.get_settings() && state().status == Status::Playing && file().contains("pause_in_settings = true"))),
+        ("settings-paused", 900, Box::new(|app| { point(app, 640.0, 300.0); click(app, app.get_stage_width() - 96.0, 50.0) }), Box::new(move |app| app.get_settings() && state().status == Status::Paused)),
         ("settings-picture", 600, Box::new(|app| { click(app, 84.0, 155.0); click(app, 1153.0, 130.0) }), Box::new(|_| file().contains("hardware_decoding = false"))),
         // From here with real clicks at the places a person would click.
         ("settings-playback", 700, Box::new(|app| { click(app, 100.0, 109.0); click(app, 1022.0, 403.0) }), Box::new(|_| file().contains("wheel = \"seek\""))),
@@ -359,10 +364,10 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         })),
         ("settings-key-after-search", 700, Box::new(|app| {
             click(app, 140.0, 46.0);
-            "pause".chars().for_each(|c| key(app, &c.to_string()));
+            "or pause".chars().for_each(|c| key(app, &c.to_string()));
             click(app, 1160.0, 152.0);
             key(app, "x");
-        }), Box::new(|app| app.global::<Settings>().get_search() == "pause" && file().contains("x = { do = \"toggle_pause\" }"))),
+        }), Box::new(|app| app.global::<Settings>().get_search() == "or pause" && file().contains("x = { do = \"toggle_pause\" }"))),
         ("settings-privacy", 600, Box::new(|app| { click(app, 100.0, 431.0); app.global::<Settings>().invoke_press("forget".into()) }), Box::new(|app| app.global::<Settings>().get_rows().row_data(1).is_some_and(|r| r.text == "Really?"))),
         ("settings-local-only", 600, Box::new(|app| app.global::<Settings>().invoke_switch("local_only".into(), true)), Box::new(|app| {
             file().contains("[privacy]\nlocal_only = true") && app.global::<Settings>().get_rows().iter().any(|r| r.id == "local_only" && r.on)
@@ -392,7 +397,9 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             key(app, &SharedString::from(Key::Escape));
         }), Box::new(move |app| !app.get_settings() && state().status == Status::Playing && state().hardware_decoder.is_empty())),
         ("dropping", 300, Box::new(|app| app.set_dropping("Let go to watch".into())), Box::new(|_| true)),
-        ("calm", 4500, Box::new(move |app| { app.set_dropping("".into()); point(app, 640.0, 300.0) }), Box::new(|app| !app.get_glass())),
+        ("calm", 4500, Box::new(move |app| { app.set_dropping("".into()); point(app, 640.0, 300.0) }), Box::new(|app| !app.get_glass() && app.get_line_shown())),
+        ("no-line", 600, Box::new(|app| app.global::<Settings>().invoke_switch("progress_line".into(), false)), Box::new(|app| !app.get_line_shown() && file().contains("progress_line = false"))),
+        ("line-again", 600, Box::new(|app| app.global::<Settings>().invoke_switch("progress_line".into(), true)), Box::new(|app| app.get_line_shown() && !file().contains("progress_line"))),
         // Dubbing, with the stand-ins of tools/window-tour.sh. The film has no English dub yet.
         ("dub-controls", 400, Box::new(|app| point(app, 660.0, 330.0)), Box::new(|app| app.get_glass())),
         ("dub-menu", 600, Box::new(|app| {

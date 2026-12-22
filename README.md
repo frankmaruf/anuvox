@@ -41,6 +41,8 @@ Anuvox remembers for every film: position, audio and subtitle track, delays and 
 
 Under Sound: **Clear speech** lifts voices over music and effects and calms the bass, for quiet dialogue; the **Sound booster** makes a quiet film louder than full volume, from 100 % up to 400 % (+18 dB), held under full scale so that it does not crackle. The dub grows with it. The volume itself stops at 100 %, also for the up key, the wheel and mpv's own keys. While clear speech is on, surround sound is played as stereo.
 
+While the buttons are hidden, a thin line at the very top shows how much of the film is played (Settings, Playback, "Line at the top of the film"). The film plays on while the settings are open, unless "Pause while the settings are open" is chosen there.
+
 Pointing at the seek bar shows a small picture of that place, for films on this computer. Under More (or a right click): **Repeat a part** marks its start, then its end, and the third click lets it go, for a line to hear again; **Sleep timer** pauses the film after some minutes, or stops when it ends, with the next one in the queue waiting.
 
 The keyboard's and headset's media keys control Anuvox, and the desktop's media controls show what plays (Linux, through MPRIS).
