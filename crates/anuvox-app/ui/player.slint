@@ -6,6 +6,13 @@ export struct Recent { source: string, title: string, left: string, done: float,
 // A part of the film, from 0.0 to 1.0.
 export struct Stretch { from: float, to: float }
 
+// The small picture over the seek bar, of the place under the pointer.
+export global Preview {
+    in property <image> picture;
+    // It shows the place that is pointed at. The bar takes this back when it is left.
+    in-out property <bool> ready;
+}
+
 export global Player {
     in property <bool> open;
     in property <bool> playing;
@@ -75,6 +82,14 @@ export global Player {
     in property <[Queued]> queue;
     in property <bool> shuffle;
     in property <int> repeat;
+    // The part that is repeated, from 0.0 to 1.0: below zero is no mark. And its row in a menu.
+    in property <float> part-from: -1;
+    in property <float> part-to: -1;
+    in property <string> part-name;
+    in property <string> part-note;
+    // The sleep timer: what it will do, empty when it is off, and what can be chosen.
+    in property <string> sleep-text;
+    in property <[Choice]> sleeps;
     in property <string> statistics;
     in property <[Recent]> recent;
     // Counted up for every new message, so that the same text twice is seen twice.
@@ -106,6 +121,7 @@ export global Player {
     callback choose-subtitle(int);
     callback choose-output(int);
     callback choose-chapter(int);
+    callback choose-sleep(int);
     // "audio-delay", "subtitle-delay" or "subtitle-size", one step up or down, 0 for normal.
     callback step(string, int);
     // "audio-delay" or "subtitle-delay", as somebody typed it.

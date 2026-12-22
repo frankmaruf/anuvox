@@ -1,9 +1,12 @@
 import { Theme, Icon, Icons, Wave, Glass, Label, Round } from "theme.slint";
-import { Player } from "player.slint";
+import { Player, Preview } from "player.slint";
 import { Tap, Digits, Hint } from "parts.slint";
 
 component SeekBar inherits Rectangle {
     out property <bool> busy: touch.pressed;
+    // The pointer is on the bar, and where.
+    out property <bool> pointed: near;
+    out property <length> pointed-at: touch.at * self.width;
     property <bool> near: touch.has-hover || touch.pressed;
     property <float> shown: touch.pressed ? touch.at : Player.progress;
     property <length> thick: near ? 6px : 4px;
@@ -24,6 +27,9 @@ component SeekBar inherits Rectangle {
         }
     }
     for c in Player.chapters: Rectangle { x: parent.width * c - 1px; y: (parent.height - self.height) / 2; width: 2px; height: 11px; border-radius: 1px; background: Theme.text2; }
+    // The part that is repeated, or its start alone.
+    if Player.part-from >= 0 && Player.part-to >= 0: Rectangle { x: parent.width * Player.part-from; y: (parent.height - self.height) / 2; width: parent.width * (Player.part-to - Player.part-from); height: 14px; background: Theme.accent.with-alpha(0.28); }
+    for at in [Player.part-from, Player.part-to]: Rectangle { visible: at >= 0; x: parent.width * at - 1px; y: (parent.height - self.height) / 2; width: 2px; height: 20px; border-radius: 1px; background: Theme.accent; }
     Rectangle { x: 0; y: (parent.height - self.height) / 2; height: root.thick; width: parent.width * root.shown; border-radius: self.height / 2; background: Theme.accent; }
     Rectangle { visible: !Player.live; x: parent.width * root.shown - self.width / 2; y: (parent.height - self.height) / 2; width: root.near ? 16px : 14px; height: self.width; border-radius: self.width / 2; background: white; }
     touch := TouchArea {
@@ -36,7 +42,7 @@ component SeekBar inherits Rectangle {
             if (e.kind == PointerEventKind.move) { Hint.text = Player.time-at(self.at); }
         }
         moved => { Player.seek(self.at, true); }
-        changed has-hover => { if (!self.has-hover) { Hint.text = ""; } }
+        changed has-hover => { if (!self.has-hover) { Hint.text = ""; Preview.ready = false; } }
     }
 }
 
@@ -44,6 +50,8 @@ component SeekBar inherits Rectangle {
 export component Island inherits Glass {
     in-out property <string> menu;
     out property <bool> busy: seek.busy;
+    out property <bool> bar-pointed: seek.pointed;
+    out property <length> bar-pointer: seek.x + seek.pointed-at;
     // Over a button its hint is shown, over the rest the ground is touched.
     out property <bool> hovered: ground.has-hover || play.has-hover || Hint.text != "";
     // A narrow window keeps what matters most.

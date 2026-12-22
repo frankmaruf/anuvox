@@ -29,6 +29,8 @@ fn actions() -> Vec<(&'static str, Action, &'static [&'static str])> {
         ("One picture forward", P(Command::Frame { back: false }), &["."]),
         ("Next in the queue", P(Command::Next), &[]),
         ("Previous in the queue", P(Command::Previous), &[]),
+        // mpv's own key for it.
+        ("Repeat a part: start, end, off", P(Command::MarkPart), &["l"]),
         ("Next chapter", P(Command::ChapterBy { by: 1 }), &["PGUP"]),
         ("Previous chapter", P(Command::ChapterBy { by: -1 }), &["PGDWN"]),
         ("Chapters", W("chapters"), &["c"]),
@@ -252,7 +254,7 @@ mod tests {
         let does = |k: &str| keys.action(k, false, false, false);
         assert_eq!(does("m"), Some(Action::Player(Command::Next)));
         assert_eq!(does("#"), Some(Action::Player(Command::NextAudio)));
-        assert_eq!(does("l"), Some(Action::Player(Command::Press { key: "l".into() })));
+        assert_eq!(does("L"), Some(Action::Player(Command::Press { key: "L".into() })));
         assert_eq!((does("j"), does("x")), (None, Some(Action::Window("queue"))));
         assert!(mistakes.len() == 1 && mistakes[0].contains("'y'"), "{mistakes:?}");
         assert_eq!(keys.taken("m").as_deref(), Some("Next in the queue"));

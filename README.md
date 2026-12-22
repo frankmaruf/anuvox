@@ -41,6 +41,10 @@ Anuvox remembers for every film: position, audio and subtitle track, delays and 
 
 Under Sound: **Clear speech** lifts voices over music and effects and calms the bass, for quiet dialogue; the **Sound booster** makes a quiet film louder than full volume, from 100 % up to 400 % (+18 dB), held under full scale so that it does not crackle. The dub grows with it. The volume itself stops at 100 %, also for the up key, the wheel and mpv's own keys. While clear speech is on, surround sound is played as stereo.
 
+Pointing at the seek bar shows a small picture of that place, for films on this computer. Under More (or a right click): **Repeat a part** marks its start, then its end, and the third click lets it go, for a line to hear again; **Sleep timer** pauses the film after some minutes, or stops when it ends, with the next one in the queue waiting.
+
+The keyboard's and headset's media keys control Anuvox, and the desktop's media controls show what plays (Linux, through MPRIS).
+
 ## Keys
 
 All of mpv's usual keys work (space, arrows, `f`, `m`, `9` and `0`, `[` and `]`, `j` for subtitles). In Anuvox's window, up and down change the volume, Ctrl with left and right jumps a minute, Ctrl+V opens a copied link or file, Ctrl+O chooses a file, Ctrl+C copies the picture, Ctrl+L shows the queue, `c` the chapters and `i` the picture facts. Ctrl+D switches the dub on and off, Ctrl+T shows what is said. A click pauses, a double click is full screen, the wheel is the volume, the right button opens a menu. Different in Anuvox:
@@ -52,6 +56,7 @@ All of mpv's usual keys work (space, arrows, `f`, `m`, `9` and `0`, `[` and `]`,
 | `D` | Dub, dub with the original clearly audible, original |
 | `s` `S` | Screenshot with and without subtitles, into `Pictures/Anuvox` |
 | Backspace | Normal speed |
+| `l` | Repeat a part: its start, its end, off |
 
 All keys can be changed in the window under Settings, Shortcuts. In the settings file any key can send any command, also with details the window does not offer. All commands are in [control.rs](crates/anuvox-player/src/control.rs):
 
@@ -98,7 +103,7 @@ voice = "ria"
 
 ```sh
 cargo test --workspace && cargo clippy --workspace --all-targets
-cargo test --workspace                   # needs mpv, libmpv-dev and ffmpeg; `-p anuvox-cli` builds without libmpv
+cargo test --workspace                   # needs mpv, libmpv-dev, ffmpeg and dbus-daemon; `-p anuvox-cli` builds without libmpv
 tools/sync-check.sh                      # measures dub timing, ducking and volume on a silent virtual output
 tools/hidden-screen.sh tools/window-tour.sh out film.mkv   # clicks through the whole window on an invisible screen
 tools/hidden-screen.sh tools/window-check.sh film.mkv      # measures it: first picture, lost pictures, seeks

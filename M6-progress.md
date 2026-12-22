@@ -55,6 +55,10 @@ The owner installed `llama.cpp-tools` (Debian's 1.1.0, build 12774). Qwen3.5 4B 
 
 **But the translation is weak, by Anuvox's own reading** (the owner's judgement decides; the side-by-side file is `~/anuvox-m6-review/translation_on_this_computer.md`, Qwen beside Claude and the film's human English, all 147 lines in three languages). English is mostly right. Bengali and Hindi have many lines wrong in meaning, and they differ from run to run: "Mom" (ママ) became "মামা" / "मामा", maternal uncle, in one run of each; names are guessed differently in every run (愛子ちゃん as "আয়শী ছেলে", 隆 as "লং" or "तल"); one Hindi line kept a Japanese word (最近). A model of 4 billion parameters is probably too small for Bengali and Hindi dubs. Gemma 4 E4B, the other model offered, is being downloaded to compare (the connection broke at 48 % and the download went on from there, slowly).
 
+## More for watching (2026-12-22)
+
+Pictures over the seek bar, repeating a part, the sleep timer, and media keys (FR-PLAY-026, 027, 034, 032). 292 automated tests, the libmpv build of the player tests included. The walk-through has 142 steps; on battery `dub-subtitles-refused` and `copy-saved` failed, as they did in the same place before the changes. Media keys were tried on the real window with `busctl` on a bus of its own; a real keyboard's keys and Plasma's media controls were not. Windows on the hidden screen leave the user's media keys alone (`ANUVOX_NO_MEDIA_KEYS`).
+
 ## Not done yet
 
 - A translation model good enough for Bengali and Hindi on this computer: Qwen3.5 4B is weak there (above); Gemma 4 E4B is untried until its download ends (it is larger, 4.6 GB). Lowering the server's temperature, which now is its own default, might make runs alike; not tried.
@@ -62,7 +66,7 @@ The owner installed `llama.cpp-tools` (Debian's 1.1.0, build 12774). Qwen3.5 4B 
 - Local only is checked before every batch of every translator, but no test switches it on in the middle of a dub through a provider elsewhere (the stand-in services are all on this computer); a dub restarts within a second of the change anyway, and is then refused where the engines are made (tested).
 - The cost meter has seen only the stand-in's counts; Claude Code's plan is not metered (it reports a price at list rates that its plan does not charge).
 - The installed package and a double click in Dolphin: the owner's step (it needs the password too).
-- The "S" items of section 5.0, in an order of Anuvox's choosing, as the owner left it: not begun. Those built before M6: clear speech (FR-PLAY-053), recent items (FR-SRC-005). Next in line: media keys and the desktop's "now playing" (FR-PLAY-032), A-B loop (027), sleep timer (034), private session (057), settings import in the window (037), thumbnails on the seek bar (026).
+- The "S" items of section 5.0, in an order of Anuvox's choosing, as the owner left it. Built: clear speech (FR-PLAY-053), recent items (FR-SRC-005), and on 2026-12-22 pictures over the seek bar (FR-PLAY-026), repeating a part (027), media keys and the desktop's "now playing" (032), the sleep timer (034). Next in line: private session (057), settings import in the window (037), picture adjustments (028).
 - A restore is done from the command line with Anuvox closed; the window only backs up.
 - The models folder cannot be moved to another disk from the settings yet (section 8.4 asks for it).
 - Anuvox's own programs in the package name no folder of this computer (built with the paths remapped). The two that come with it but were built elsewhere still do, a few times each: `anuvox-speakers` and OmniVoice with its ggml, which also keeps its build folder as a place to look for its libraries (harmless: the packaged ones go first, as the check shows). Before the package goes to anyone else, those two are built again the same way.

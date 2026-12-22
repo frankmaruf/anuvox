@@ -338,7 +338,7 @@ dependencies = [
 
 [[package]]
 name = "anuvox-app"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anuvox-core",
  "anuvox-llm",
@@ -369,11 +369,12 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-plasma",
+ "zbus",
 ]
 
 [[package]]
 name = "anuvox-cli"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anuvox-core",
  "anuvox-llm",
@@ -389,7 +390,7 @@ dependencies = [
 
 [[package]]
 name = "anuvox-core"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -413,7 +414,7 @@ dependencies = [
 
 [[package]]
 name = "anuvox-engines"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anuvox-core",
  "anyhow",
@@ -427,7 +428,7 @@ dependencies = [
 
 [[package]]
 name = "anuvox-llm"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anthropic",
  "anuvox-core",
@@ -446,7 +447,7 @@ dependencies = [
 
 [[package]]
 name = "anuvox-player"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anuvox-core",
  "anyhow",
@@ -461,7 +462,7 @@ dependencies = [
 
 [[package]]
 name = "anuvox-studio"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anuvox-core",
  "anuvox-engines",

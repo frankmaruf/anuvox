@@ -38,6 +38,7 @@ rustix = { version = "1", features = ["event", "pipe"] }
 smithay-clipboard = "0.7"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
+zbus.workspace = true
 
 # For examples/drag.rs, which tries that out.
 [target.'cfg(target_os = "linux")'.dev-dependencies]

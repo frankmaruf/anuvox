@@ -61,7 +61,7 @@ pub struct SubtitleTrack {
 }
 
 /// An ffmpeg input argument that cannot be mistaken for an option or a protocol.
-pub(crate) fn input(path: &Path) -> OsString {
+pub fn input(path: &Path) -> OsString {
     let mut s = OsString::from("file:");
     s.push(path);
     s

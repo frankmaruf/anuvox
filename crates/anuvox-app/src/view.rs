@@ -5,7 +5,7 @@ use anuvox_core::{
     lang::{TARGETS, name as language},
     pieces::Step,
 };
-use anuvox_player::control::{Making, Mode, Repeat, Sound, State, Status, Track, TrackKind};
+use anuvox_player::control::{Making, Mode, Part, Repeat, Sleep, Sound, State, Status, Track, TrackKind};
 
 /// A row of a menu.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -263,6 +263,44 @@ pub fn chapters(s: &State) -> Vec<Choice> {
     s.chapters.iter().enumerate().map(row).collect()
 }
 
+/// The row in the menu that marks the part to repeat, by what the next click does, and its note.
+pub fn part(p: Option<Part>) -> (&'static str, String) {
+    match p {
+        None => ("Repeat a part", "It starts here; then mark its end".into()),
+        Some(Part { from, to: None }) => ("The part ends here", format!("It starts at {}", clock(from))),
+        Some(Part { from, to: Some(to) }) => ("Stop repeating", format!("{} to {}", clock(from), clock(to))),
+    }
+}
+
+/// What the sleep timer can be set to, in minutes.
+const SLEEPS: [i32; 6] = [15, 30, 45, 60, 90, 120];
+const AT_THE_END: i32 = -1;
+
+/// The sleep timer's menu: the number is the minutes, 0 is off.
+pub fn sleeps(s: &State) -> Vec<Choice> {
+    let row = |id, name: String, on| Choice { id, name, on, ..Default::default() };
+    let end = row(AT_THE_END, "When this film ends".into(), s.sleep == Sleep::End);
+    let off = row(0, "Off".into(), s.sleep == Sleep::Off);
+    std::iter::once(off).chain(SLEEPS.map(|m| row(m, format!("In {m} minutes"), false))).chain([end]).collect()
+}
+
+pub fn sleep(id: i32) -> Sleep {
+    match id {
+        AT_THE_END => Sleep::End,
+        m if m > 0 => Sleep::In(f64::from(m) * 60.0),
+        _ => Sleep::Off,
+    }
+}
+
+/// What the sleep timer will do; nothing when it is off.
+pub fn sleep_text(s: Sleep) -> String {
+    match s {
+        Sleep::Off => String::new(),
+        Sleep::In(left) => format!("Pauses in {:.0} min", (left / 60.0).ceil()),
+        Sleep::End => "When this film ends".into(),
+    }
+}
+
 /// What is at this time, for the pointer on the seek bar.
 pub fn place(s: &State, at: f64) -> String {
     let chapter = s.chapters.iter().rfind(|c| c.start <= at).map(|c| format!("   {}", c.title));
@@ -353,8 +391,19 @@ pub fn flash(old: &State, new: &State) -> Option<Flash> {
     if old.subtitle_delay != new.subtitle_delay {
         return say("subtitles", delay(new.subtitle_delay));
     }
+    if old.part != new.part {
+        return say(
+            "repeat",
+            new.part.map_or("Not repeated".into(), |p| p.to.map_or_else(|| format!("From {}", clock(p.from)), |to| format!("{} to {}", clock(p.from), clock(to)))),
+        );
+    }
     if old.status != new.status {
         return say(if new.status == Status::Paused { "pause" } else { "play" }, String::new());
+    }
+    // A repeated part that starts over does so by itself, every time.
+    let over = |p: Part| p.to.is_some_and(|to| (old.position - to).abs() < 1.0 && (new.position - p.from).abs() < 1.0);
+    if new.part.is_some_and(over) {
+        return None;
     }
     // A jump, as opposed to playing on. Two states are never this far apart.
     if (new.position - old.position).abs() > 0.9 * new.speed.max(1.0) && new.duration > 0.0 {
@@ -456,6 +505,27 @@ mod tests {
         let s = State { chapters: vec![chapter("Opening", 5.0), chapter("The station", 90.0)], chapter: Some(1), ..playing() };
         assert_eq!(chapters(&s).iter().map(|c| (c.id, c.note.as_str(), c.on)).collect::<Vec<_>>(), [(0, "0:05", false), (1, "1:30", true)]);
         assert_eq!([2.0, 5.0, 100.0].map(|t| place(&s, t)), ["0:02", "0:05   Opening", "1:40   The station"]);
+    }
+
+    #[test]
+    fn the_menu_names_the_next_step_of_a_repeated_part() {
+        let p = |to| Some(Part { from: 80.0, to });
+        assert_eq!([None, p(None), p(Some(125.0))].map(|p| part(p).0), ["Repeat a part", "The part ends here", "Stop repeating"]);
+        assert_eq!(part(p(Some(125.0))).1, "1:20 to 2:05");
+        let marked = State { part: p(Some(125.0)), position: 80.0, ..playing() };
+        let at = |position| State { position, ..marked.clone() };
+        assert_eq!(flash(&at(124.9), &at(80.1)), None, "it starts over by itself");
+        assert!(flash(&at(100.0), &at(80.0)).is_some() && flash(&at(124.9), &at(110.0)).is_some(), "the user's jumps");
+        assert_eq!(flash(&State { part: p(None), ..playing() }, &marked).map(|f| f.text).as_deref(), Some("1:20 to 2:05"), "more than the jump to its start");
+    }
+
+    #[test]
+    fn the_sleep_timer_says_what_it_will_do() {
+        let on = |sleep| sleeps(&State { sleep, ..playing() }).into_iter().filter(|c| c.on).map(|c| c.name).collect::<Vec<_>>();
+        assert_eq!((on(Sleep::Off), on(Sleep::End), on(Sleep::In(900.0))), (vec!["Off".to_string()], vec!["When this film ends".into()], vec![]));
+        assert_eq!([Sleep::Off, Sleep::In(1500.0), Sleep::End].map(sleep_text), ["", "Pauses in 25 min", "When this film ends"]);
+        assert_eq!(sleeps(&playing()).iter().map(|c| sleep(c.id)).collect::<Vec<_>>()[..2], [Sleep::Off, Sleep::In(900.0)]);
+        assert_eq!(sleep(sleeps(&playing()).last().unwrap().id), Sleep::End);
     }
 
     #[test]

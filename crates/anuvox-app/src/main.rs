@@ -11,10 +11,13 @@ mod clipboard;
 mod copy;
 mod drop;
 mod keys;
+#[cfg(target_os = "linux")]
+mod now_playing;
 #[cfg(unix)]
 mod one;
 mod page;
 mod picture;
+mod preview;
 mod recent;
 mod script;
 mod settings;
@@ -75,6 +78,7 @@ struct Args {
 fn main() -> Result<()> {
     tracing_subscriber::fmt().with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn,pulseaudio=off".into())).with_writer(std::io::stderr).init();
     let args = Args::parse();
+    let testing = args.tour.is_some() || args.check.is_some();
     let dirs = Dirs::system()?;
     // A mistake in the settings must not keep anyone from watching a film.
     let (config, mut mistakes) = match Config::load(&dirs) {
@@ -144,7 +148,15 @@ fn main() -> Result<()> {
     }
     chat::start(&app, &dirs, secrets.clone());
     let check = args.check.map(|file| check::Check::start(file, send.clone()));
-    let state = window::connect(&app, handle, &dirs, &page, &send, window::Signals { can_draw, freed }, check)?;
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut state = window::connect(&app, handle, &dirs, &page, &send, window::Signals { can_draw, freed }, check)?;
+    // Checks and walk-throughs must not take the media keys from what the user listens to;
+    // tools/hidden-screen.sh says so for every window on it.
+    #[cfg(target_os = "linux")]
+    if !testing && std::env::var_os("ANUVOX_NO_MEDIA_KEYS").is_none() {
+        let weak = app.as_weak();
+        state.tell_desktop(now_playing::start(send.clone(), move || drop(weak.upgrade_in_event_loop(|app| app.window().set_minimized(false)))));
+    }
 
     let weak = app.as_weak();
     let pictures = clipboard::start(move |problem| drop(weak.upgrade_in_event_loop(move |app| window::tell(&app, &problem))));

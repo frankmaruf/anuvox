@@ -11,4 +11,5 @@ trap quit EXIT
 for _ in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/$NAME" ] && break; sleep .1; done
 [ -S "$XDG_RUNTIME_DIR/$NAME" ] || { echo "no hidden screen:"; tail -5 "$LOG"; exit 1; }
 sleep 1
-env -u DISPLAY WAYLAND_DISPLAY="$NAME" "$@"
+# The desktop's bus is still the user's: a window here must not take their media keys.
+env -u DISPLAY WAYLAND_DISPLAY="$NAME" ANUVOX_NO_MEDIA_KEYS=1 "$@"

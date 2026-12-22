@@ -2,12 +2,13 @@
 
 mod making;
 mod online;
+mod rest;
 mod sound;
 
 pub use making::ScriptReader;
 
 use crate::{
-    control::{Chapter, Command, Mode, Output, Repeat, Sound, State, Status, Track, TrackKind},
+    control::{Chapter, Command, Mode, Output, Repeat, Sleep, Sound, State, Status, Track, TrackKind},
     dub::Voice,
     queue::{self, Queue},
     transport::{End, Event, Transport},
@@ -101,6 +102,8 @@ pub struct Controller {
     /// Until the picture is at the new place, positions mpv reports are old ones.
     seeking: Option<Instant>,
     changed: bool,
+    /// When the sleep timer pauses the film.
+    sleep_at: Option<Instant>,
     /// Set when the last item has ended by itself.
     finished: bool,
 }
@@ -123,6 +126,8 @@ const OBSERVED: &[&str] = &[
     "track-list",
     "chapter-list",
     "chapter",
+    "ab-loop-a",
+    "ab-loop-b",
     "media-title",
     "fullscreen",
     "audio-delay",
@@ -183,6 +188,7 @@ impl Controller {
             looked: now,
             seeking: None,
             changed: true,
+            sleep_at: None,
             finished: false,
         };
         c.tell_mpv_about_ytdlp()?;
@@ -426,6 +432,8 @@ impl Controller {
             }
             C::Chapter { to } => self.mpv.set("chapter", json!(to))?,
             C::ChapterBy { by } => self.mpv.command(&["add", "chapter", &by.to_string()])?,
+            C::MarkPart => self.mark_part()?,
+            C::Sleep { to } => self.sleep(to),
             C::Next => {
                 if !self.advance(false)? {
                     bail!("this is the last one");
@@ -714,6 +722,7 @@ impl Controller {
             self.mpv.set("speed", json!(item.speed))?;
         }
         self.mpv.set("pause", json!(false))?;
+        self.forget_part()?;
         let s = &mut self.state;
         (s.status, s.title, s.position, s.duration) = (Status::Loading, entry.title, item.position, 0.0);
         s.key.clone_from(&item.key);
@@ -738,6 +747,7 @@ impl Controller {
         let s = &mut self.state;
         (s.tracks, s.chapters, s.chapter, s.dubs, s.sound) = (vec![], vec![], None, vec![], Sound::Original);
         s.partial_dubs.clear();
+        s.part = None;
         (s.speaking, s.picture) = (false, Default::default());
         self.seeking = None;
     }
@@ -753,14 +763,22 @@ impl Controller {
 
     /// Goes to the next item. Returns false when there is none.
     fn advance(&mut self, ended: bool) -> Result<bool> {
-        if self.queue.next(ended).is_none() {
-            let more = self.queue.current().filter(|_| self.settings.player.continue_folder && !self.queue.shuffled()).and_then(|e| queue::next_in_folder(&e.source));
-            let Some(next) = more else { return Ok(false) };
-            self.queue.add(vec![next]);
-            self.queue.next(false);
+        if !self.choose_next(ended) {
+            return Ok(false);
         }
         self.load()?;
         Ok(true)
+    }
+
+    /// Makes the next item the current one, without opening it: of the queue, or of the folder.
+    fn choose_next(&mut self, ended: bool) -> bool {
+        if self.queue.next(ended).is_none() {
+            let more = self.queue.current().filter(|_| self.settings.player.continue_folder && !self.queue.shuffled()).and_then(|e| queue::next_in_folder(&e.source));
+            let Some(next) = more else { return false };
+            self.queue.add(vec![next]);
+            self.queue.next(false);
+        }
+        true
     }
 
     fn failed(&mut self, why: &str) -> Result<()> {
@@ -880,6 +898,7 @@ impl Controller {
         self.follow_dub();
         self.follow_making();
         self.follow_site();
+        self.follow_sleep();
         if let Err(e) = self.settle_booster(false) {
             tracing::warn!("sound booster: {e:#}");
         }
@@ -974,6 +993,9 @@ impl Controller {
             }
             Event::Ended { reason: End::Finished, .. } => {
                 self.state.position = self.state.duration;
+                if self.state.sleep == Sleep::End {
+                    return self.sleep_at_the_end();
+                }
                 if !self.advance(true)? {
                     self.finished = true;
                     self.stop()?;
@@ -1057,6 +1079,7 @@ impl Controller {
             ("video-codec", _) => s.picture.codec = v.as_str().unwrap_or_default().into(),
             ("frame-drop-count", Some(n)) => s.picture.lost = n as i64,
             ("decoder-frame-drop-count", Some(n)) => s.picture.lost_by_decoder = n as i64,
+            ("ab-loop-a" | "ab-loop-b", _) if open => self.saw_part(),
             ("chapter", n) => s.chapter = n.filter(|n| *n >= 0.0).map(|n| n as usize),
             ("pause", _) => {
                 let paused = v.as_bool().unwrap_or(false);

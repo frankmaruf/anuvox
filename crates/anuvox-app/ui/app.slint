@@ -1,5 +1,5 @@
 import { Theme, Icon, Icons, Wave, Glass, Label } from "theme.slint";
-import { Player, Choice, Queued, Recent, Stretch } from "player.slint";
+import { Player, Preview, Choice, Queued, Recent, Stretch } from "player.slint";
 import { Tap, Hint, Focus, Menu, Options, Option, Stepper, Slider, Gap } from "parts.slint";
 import { Island } from "island.slint";
 import { Queue } from "queue.slint";
@@ -18,7 +18,7 @@ import "../fonts/NotoSansDevanagari-Regular.ttf";
 import "../fonts/NotoSansDevanagari-Medium.ttf";
 import "../fonts/NotoSansDevanagari-SemiBold.ttf";
 
-export { Player, Choice, Queued, Recent, Stretch, Script, Said, Settings, Setting, Cap, Theme, Guide, Chat, Turn }
+export { Player, Preview, Choice, Queued, Recent, Stretch, Script, Said, Settings, Setting, Cap, Theme, Guide, Chat, Turn }
 
 // The film, drawn by mpv into a texture, and its blurred copy for the glass.
 export global Film {
@@ -38,7 +38,7 @@ export component App inherits Window {
     out property <length> stage-width: side != "" ? root.width - min(400px, root.width * 0.45) : root.width;
     out property <length> stage-height: root.height;
     out property <bool> glass: Player.open && !settings && (awake || menu != "" || flash.shown || toast.shown || figures || Player.waiting-for-dub);
-    // Open menu: "volume", "sound", "dub", "subtitles", "speed", "more", "chapters". Open panel: "queue", "transcript", "assistant".
+    // Open menu: "volume", "sound", "dub", "subtitles", "speed", "more", "chapters", "sleep". Open panel: "queue", "transcript", "assistant".
     in-out property <string> menu;
     in-out property <string> side;
     in-out property <bool> figures;
@@ -46,6 +46,7 @@ export component App inherits Window {
     // Over the window while files are dragged: "", or what letting go would do.
     in property <string> dropping;
     out property <string> typed: start.typed;
+    out property <bool> bar-pointed: island.bar-pointed;
     property <bool> awake: true;
 
     title: name;
@@ -187,9 +188,19 @@ export component App inherits Window {
             }
             if Hint.text != "": Glass {
                 x: (parent.width - self.width) / 2; y: island.y - 44px; width: hint-label.preferred-width + 28px; height: 32px; border-radius: 16px;
-                visible: root.menu == "";
+                visible: root.menu == "" && !small-picture.visible;
                 blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
                 hint-label := Label { x: 14px; height: 100%; text: Hint.text; font-size: Theme.small; }
+            }
+            // Over the seek bar: what the film shows there, with the time under it.
+            small-picture := Glass {
+                property <length> shown-width: 216px * Preview.picture.width / 288;
+                visible: Preview.ready && island.bar-pointed && root.menu == "";
+                width: max(self.shown-width, 96px) + 12px; height: 216px * Preview.picture.height / 288 + 36px; border-radius: 16px;
+                x: clamp(island.x + island.bar-pointer - self.width / 2, 12px, root.stage-width - self.width - 12px); y: island.y - self.height - 10px;
+                blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
+                Rectangle { x: (parent.width - self.width) / 2; y: 6px; width: parent.shown-width; height: parent.height - 36px; border-radius: 11px; clip: true; Image { width: 100%; height: 100%; source: Preview.picture; image-fit: fill; } }
+                Label { x: 10px; y: parent.height - 28px; width: parent.width - 20px; height: 24px; text: Hint.text; font-size: Theme.small; horizontal-alignment: center; overflow: elide; }
             }
             island := Island {
                 width: min(720px, root.stage-width - 32px);
@@ -200,7 +211,7 @@ export component App inherits Window {
         }
         // A click beside an open menu closes it and does nothing else.
         if root.menu != "": TouchArea {
-            height: root.menu == "more" || root.menu == "chapters" || root.menu == "quality" ? parent.height : island.y;
+            height: root.menu == "more" || root.menu == "chapters" || root.menu == "quality" || root.menu == "sleep" ? parent.height : island.y;
             clicked => { root.menu = ""; }
             pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { root.menu = ""; } }
         }
@@ -317,6 +328,8 @@ export component App inherits Window {
                 if Player.chapter-rows.length > 0: Option { name: "Chapters"; icon: "M5 4.5 v15 M9 6 h10.5 M9 12 h7 M9 18 h10.5"; chosen => { root.show-chapters(); } }
                 Option { name: "Copy this picture"; icon: "M9 8.5 h9 a1.5 1.5 0 0 1 1.5 1.5 v9 a1.5 1.5 0 0 1 -1.5 1.5 h-9 a1.5 1.5 0 0 1 -1.5 -1.5 v-9 a1.5 1.5 0 0 1 1.5 -1.5 Z M4.5 15 v-9 a1.5 1.5 0 0 1 1.5 -1.5 h9"; chosen => { root.menu = ""; Player.act("copy"); } }
                 Option { name: "Save this picture"; icon: "M4 7.5 h3.5 l1.5 -2.5 h6 l1.5 2.5 h3.5 v11.5 h-16 Z M12 10 a3.2 3.2 0 1 0 0 6.4 a3.2 3.2 0 1 0 0 -6.4"; chosen => { root.menu = ""; Player.act("picture"); } }
+                Option { name: Player.part-name; note: Player.part-note; on: Player.part-to >= 0; icon: Icons.repeat; chosen => { root.menu = ""; Player.act("mark_part"); } }
+                Option { name: "Sleep timer"; note: Player.sleep-text; on: Player.sleep-text != ""; icon: Icons.moon; chosen => { root.menu = "sleep"; } }
                 if Player.link && Player.qualities.length > 1: Option { name: "Quality"; note: Player.quality-text; icon: "M4 6.5 h16 v11 h-16 Z M8 10 v4 M8 12 h2.5 M10.5 10 v4 M14 10 h1.8 a2 2 0 0 1 0 4 h-1.8 Z"; chosen => { root.menu = "quality"; } }
                 Option { name: "Full screen"; icon: Icons.fullscreen; chosen => { root.menu = ""; Player.act("toggle_fullscreen"); } }
                 Option { name: "Picture facts"; icon: "M5 19 v-7 M12 19 V5 M19 19 v-10"; on: root.figures; chosen => { root.menu = ""; root.figures = !root.figures; } }
@@ -330,6 +343,13 @@ export component App inherits Window {
             most: min(root.height - 24px, 560px);
             x: clamp(more.at-x, 12px, root.stage-width - self.width - 12px); y: clamp(more.at-y, 12px, root.height - self.height - 12px);
             Options { rows: Player.qualities; chosen(id) => { root.menu = ""; Player.choose-quality(id); } }
+        }
+        if root.menu == "sleep": Menu {
+            title: "Sleep timer"; width: 260px;
+            blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
+            most: root.height - 24px;
+            x: clamp(more.at-x, 12px, root.stage-width - self.width - 12px); y: clamp(more.at-y, 12px, root.height - self.height - 12px);
+            Options { rows: Player.sleeps; chosen(id) => { root.menu = ""; Player.choose-sleep(id); } }
         }
         if root.menu == "chapters": Menu {
             title: "Chapters";
@@ -365,7 +385,7 @@ export component App inherits Window {
                 x: Player.flash-text == "" ? 24px : 26px; y: (parent.height - self.height) / 2; size: flash.size;
                 solid: Player.flash-icon == "play" || Player.flash-icon == "pause";
                 d: Player.flash-icon == "play" ? Icons.play : Player.flash-icon == "pause" ? Icons.pause : Player.flash-icon == "back" ? Icons.back : Player.flash-icon == "forward" ? Icons.forward
-                    : Player.flash-icon == "subtitles" ? Icons.subtitles : Player.flash-icon == "speed" ? "M4.5 17 a8.5 8.5 0 1 1 15 0 M12 14 L16 9" : Player.flash-icon == "muted" ? "M4 9.5 v5 h3.5 l4.5 4 v-13 l-4.5 4 Z M16 9.5 l5 5 M21 9.5 l-5 5" : Icons.sound;
+                    : Player.flash-icon == "repeat" ? Icons.repeat : Player.flash-icon == "subtitles" ? Icons.subtitles : Player.flash-icon == "speed" ? "M4.5 17 a8.5 8.5 0 1 1 15 0 M12 14 L16 9" : Player.flash-icon == "muted" ? "M4 9.5 v5 h3.5 l4.5 4 v-13 l-4.5 4 Z M16 9.5 l5 5 M21 9.5 l-5 5" : Icons.sound;
             }
             flash-label := Label { x: 62px; height: 100%; text: Player.flash-text; font-size: Theme.large; font-weight: 500; }
         }

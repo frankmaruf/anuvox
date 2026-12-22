@@ -13,7 +13,7 @@ export component Queue inherits Panel {
     HorizontalLayout {
         x: 20px; y: 68px; width: parent.width - 40px; height: 40px; alignment: start; spacing: 4px;
         Tap { icon: "M4 7 h3 c5 0 5 10 10 10 h3 M17.5 14 L20.5 17 L17.5 20 M4 17 h3 c1.6 0 2.8 -1 3.8 -2.4 M13.2 9.4 C14.2 8 15.4 7 17 7 h3 M17.5 4 L20.5 7 L17.5 10"; label: "Shuffle"; on: Player.shuffle; tapped => { Player.act(Player.shuffle ? "shuffle-off" : "shuffle-on"); } }
-        Tap { icon: "M17 3.5 L20.5 7 L17 10.5 M20 7 H7 a3 3 0 0 0 -3 3 v2 M7 20.5 L3.5 17 L7 13.5 M4 17 h13 a3 3 0 0 0 3 -3 v-2"; label: "Repeat"; on: Player.repeat != 0; tapped => { Player.act(Player.repeat == 0 ? "repeat-all" : (Player.repeat == 2 ? "repeat-one" : "repeat-off")); }
+        Tap { icon: Icons.repeat; label: "Repeat"; on: Player.repeat != 0; tapped => { Player.act(Player.repeat == 0 ? "repeat-all" : (Player.repeat == 2 ? "repeat-one" : "repeat-off")); }
             if Player.repeat == 1: Label { width: 100%; height: 100%; text: "1"; font-size: 10px; font-weight: 600; color: Theme.accent; horizontal-alignment: center; } }
         Tap { icon: "M6 12 h12 M12 6 v12"; label: "Add files"; tapped => { Player.browse("add"); } }
     }

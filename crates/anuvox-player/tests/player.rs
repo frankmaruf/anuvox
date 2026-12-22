@@ -15,7 +15,7 @@ use anuvox_core::{
     wav,
 };
 use anuvox_player::{
-    control::{Command as C, Mode, Repeat, Sound, State, Status, TrackKind},
+    control::{Command as C, Mode, Part, Repeat, Sleep, Sound, State, Status, TrackKind},
     controller::{Controller, OutputProbe, Settings},
     ipc::MpvProcess,
     transport::Transport,
@@ -77,6 +77,8 @@ scenarios! {
     never_stands_still_without_need
     a_dub_goes_with_its_film
     subtitles_that_came_by_themselves_go_with_the_original
+    repeats_a_part_of_one_film_only
+    the_sleep_timer_pauses_and_stops
 }
 
 struct Place {
@@ -1023,4 +1025,98 @@ fn a_dub_goes_with_its_film(connect: Connect) {
     maker.say(News::Finished { key: wish.key, dub: Arc::new(p.lines("bn", &[2.0], None)) });
     until(&mut c, 2.0, "told by its title", |s| s.notice.as_ref().is_some_and(|n| n.1 == "The Bengali dub of 2 is ready") && s.making.is_none());
     assert_eq!((c.state().title.as_str(), maker.last()), ("1", None));
+}
+
+fn repeats_a_part_of_one_film_only(connect: Connect) {
+    let p = Place::new(connect);
+    let (a, b) = (p.film("one/a.mkv", 30.0, &["eng"]), p.film("two/b.mkv", 31.0, &["eng"]));
+    p.dub(&a, "bn", &[10.8]);
+    let mut c = p.player();
+    c.apply(C::MarkPart);
+    assert!(notice(c.state()).contains("nothing is open"));
+    open(&mut c, &[&a, &b]);
+    c.apply(C::Pause);
+    let go = |c: &mut Controller, to: f64| {
+        c.apply(C::Seek { to, rough: false });
+        run(c, 0.4);
+    };
+    go(&mut c, 12.0);
+    c.apply(C::MarkPart);
+    c.apply(C::MarkPart);
+    assert!(notice(c.state()).contains("too short"));
+    // Marked backwards, it is the same part.
+    go(&mut c, 10.0);
+    c.apply(C::MarkPart);
+    let near = |x: f64, y: f64| (x - y).abs() < 0.1;
+    let whole = |part: Option<Part>| part.is_some_and(|p| near(p.from, 10.0) && p.to.is_some_and(|to| near(to, 12.0)));
+    assert!(whole(c.state().part), "{:?}", c.state().part);
+    c.apply(C::Play);
+    // Longer than the part twice: without repeating, the film would be beyond it. The dubbed
+    // line in it is spoken every time.
+    let end = Instant::now() + Duration::from_secs(5);
+    let (mut spoken, mut low) = (0, false);
+    while Instant::now() < end {
+        run(&mut c, 0.02);
+        let now = c.original_level() < 0.5;
+        spoken += usize::from(now && !low);
+        low = now;
+        assert!((9.9..12.3).contains(&c.state().position), "at {}", c.state().position);
+    }
+    assert!(spoken >= 2, "the dub was heard {spoken} times");
+    assert!(whole(c.state().part), "the news from mpv changed it: {:?}", c.state().part);
+    c.apply(C::Next);
+    until(&mut c, 5.0, "the next film", |s| s.title == "b" && s.status == Status::Playing && s.position > 0.0);
+    assert_eq!(c.state().part, None);
+    go(&mut c, 11.5);
+    run(&mut c, 1.2);
+    assert!(c.state().position > 12.3, "the part of the first film is repeated in the second");
+    // mpv's own command is seen too, and the third press lets go.
+    for _ in 0..2 {
+        c.apply(C::Press { key: "l".into() });
+        run(&mut c, 0.8);
+    }
+    assert!(c.state().part.is_some_and(|p| p.to.is_some()));
+    c.apply(C::MarkPart);
+    run(&mut c, 0.3);
+    assert_eq!(c.state().part, None);
+    c.apply(C::MarkPart);
+    c.apply(C::Close);
+    assert_eq!(c.state().part, None, "a mark in a film that is closed");
+}
+
+fn the_sleep_timer_pauses_and_stops(connect: Connect) {
+    let p = Place::new(connect);
+    let (a, b) = (p.film("one/a.mkv", 8.0, &["eng"]), p.film("two/b.mkv", 9.0, &["eng"]));
+    let mut c = p.player();
+    open(&mut c, &[&a, &b]);
+    c.apply(C::Sleep { to: Sleep::In(1500.0) });
+    assert_eq!(c.state().sleep, Sleep::In(1500.0));
+    c.apply(C::Sleep { to: Sleep::In(0.5) });
+    assert_eq!(c.state().sleep, Sleep::In(60.0), "whole minutes");
+    until(&mut c, 3.0, "paused by the timer", |s| s.status == Status::Paused);
+    assert_eq!(c.state().sleep, Sleep::Off);
+    c.apply(C::Play);
+    run(&mut c, 0.8);
+    assert_eq!(c.state().status, Status::Playing, "it pauses once only");
+    c.apply(C::Sleep { to: Sleep::In(0.5) });
+    c.apply(C::Sleep { to: Sleep::Off });
+    run(&mut c, 0.8);
+    assert_eq!(c.state().status, Status::Playing, "switched off");
+    c.apply(C::Sleep { to: Sleep::End });
+    c.apply(C::Seek { to: 7.5, rough: false });
+    until(&mut c, 5.0, "stopped at the end", |s| s.status == Status::Idle);
+    assert_eq!(c.state().sleep, Sleep::Off);
+    run(&mut c, 0.5);
+    assert_eq!(c.state().status, Status::Idle, "the next film waits");
+    c.apply(C::Play);
+    until(&mut c, 5.0, "the next film", |s| s.title == "b" && s.status == Status::Playing);
+    // Of a series, opened as one file, the next episode is the one that waits.
+    let one = p.film("series/e1.mkv", 8.0, &["eng"]);
+    p.film("series/e2.mkv", 9.0, &["eng"]);
+    open(&mut c, &[&one]);
+    c.apply(C::Sleep { to: Sleep::End });
+    c.apply(C::Seek { to: 7.5, rough: false });
+    until(&mut c, 5.0, "stopped after the episode", |s| s.status == Status::Idle);
+    c.apply(C::Play);
+    until(&mut c, 5.0, "the next episode", |s| s.title == "e2" && s.status == Status::Playing);
 }

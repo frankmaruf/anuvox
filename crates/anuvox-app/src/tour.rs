@@ -2,9 +2,9 @@
 //! (`--tour FOLDER`). For checking by eye that everything looks right, and by itself that the
 //! buttons do what they say.
 
-use crate::{App, Chat, Guide, Player, Script, Settings, view};
+use crate::{App, Chat, Guide, Player, Preview, Script, Settings, view};
 use anuvox_core::config::{Config, Dirs};
-use anuvox_player::control::{Command, Sound, State, Status};
+use anuvox_player::control::{Command, Sleep, Sound, State, Status};
 use slint::{
     ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString, Timer, TimerMode,
     platform::{Key, PointerEventButton, WindowEvent},
@@ -193,6 +193,28 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         // Made by tools/window-tour.sh: twelve, fifty seconds each.
         ("chapters", 500, letter("c"), Box::new(|app| app.get_menu() == "chapters" && app.global::<Player>().get_chapter_rows().row_count() == 12)),
         ("chapter-chosen", 700, Box::new(|app| click(app, app.get_stage_width() - 180.0, 551.0)), Box::new(move |app| app.get_menu().is_empty() && (500.0..503.0).contains(&state().position))),
+        // Over the seek bar: a picture of the place under the pointer, gone when that leaves.
+        ("seek-bar-picture", 2500, Box::new(|app| {
+            let (x, y) = island(app, 60.0, 26.0);
+            point(app, x, y);
+        }), Box::new(|app| app.get_bar_pointed() && app.global::<Preview>().get_ready() && app.global::<Preview>().get_picture().size().width == 288)),
+        ("seek-bar-left", 400, Box::new(|app| point(app, 600.0, 300.0)), Box::new(|app| !app.get_bar_pointed() && !app.global::<Preview>().get_ready())),
+        ("part-started", 1500, letter("l"), Box::new(move |_| state().part.is_some_and(|p| p.to.is_none()))),
+        ("part-repeated", 600, letter("l"), Box::new(move |app| {
+            let p = app.global::<Player>();
+            state().part.is_some_and(|p| p.to.is_some_and(|to| to > p.from)) && p.get_part_to() > p.get_part_from() && p.get_part_name() == "Stop repeating"
+        })),
+        ("sleep-row", 500, Box::new(|app| click(app, app.get_stage_width() - 52.0, 50.0)), menu("more")),
+        ("sleep-menu", 500, Box::new(|app| app.set_menu("sleep".into())), Box::new(|app| app.get_menu() == "sleep" && app.global::<Player>().get_sleeps().row_count() == 8)),
+        ("sleep-chosen", 700, Box::new(|app| {
+            app.set_menu("".into());
+            app.global::<Player>().invoke_choose_sleep(30);
+        }), Box::new(move |app| state().sleep == Sleep::In(1800.0) && app.global::<Player>().get_sleep_text() == "Pauses in 30 min")),
+        ("sleep-off-part-off", 700, Box::new(|app| {
+            app.global::<Player>().invoke_choose_sleep(0);
+            key(app, "l");
+            point(app, 610.0, 300.0);
+        }), Box::new(move |_| state().sleep == Sleep::Off && state().part.is_none() && state().status == Status::Playing)),
         // Through the glass one sees the film as it is now: a dark scene, then a camera flash.
         ("glass-dark", 900, Box::new(move |_| [Command::Pause, Command::Seek { to: 355.0, rough: false }].into_iter().for_each(|c| drop(dark.send(c)))), Box::new(|app| glass(app).is_some_and(|x| x < 40))),
         ("glass-bright", 900, Box::new(move |_| drop(bright.send(Command::Seek { to: 358.7, rough: false }))), Box::new(|app| glass(app).is_some_and(|x| x > 50))),

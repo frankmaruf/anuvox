@@ -1,14 +1,16 @@
 //! Connects the window with the player: pictures and state in, commands out.
 
+#[cfg(target_os = "linux")]
+use crate::now_playing;
 use crate::{
-    App, Choice, Film, Keys, Player, Queued, Recent, Script, Stretch, awake,
+    App, Choice, Film, Keys, Player, Preview, Queued, Recent, Script, Stretch, awake,
     check::Check,
     copy,
     drop::{self, Drag},
     keys,
     page::Page,
     picture::{Handle, Picture},
-    recent, script,
+    preview, recent, script,
     settings::Input,
     view,
 };
@@ -44,6 +46,8 @@ pub struct StateSender {
     app: slint::Weak<App>,
     awake: Sender<bool>,
     check: Option<Sender<State>>,
+    #[cfg(target_os = "linux")]
+    desktop: Option<now_playing::Desktop>,
 }
 
 const SUBTITLES: [&str; 7] = ["srt", "ass", "ssa", "vtt", "sub", "sup", "idx"];
@@ -73,6 +77,11 @@ pub fn prefer(language: &str) {
     SHOWN.with_borrow_mut(|s| s.preferred = language.into());
 }
 
+/// The open film, if it is a file on this computer.
+fn playing_file(s: &State) -> Option<&str> {
+    s.queue.iter().find(|e| Some(e.id) == s.current).map(|e| e.source.as_str()).filter(|f| !is_address(f))
+}
+
 /// Seconds until the dub is finished, going by how fast it was so far.
 fn time_left(m: &Making) -> Option<f64> {
     SHOWN.with_borrow_mut(|s| {
@@ -86,6 +95,12 @@ fn time_left(m: &Making) -> Option<f64> {
 }
 
 impl StateSender {
+    /// The desktop's media controls follow the film too.
+    #[cfg(target_os = "linux")]
+    pub fn tell_desktop(&mut self, d: now_playing::Desktop) {
+        self.desktop = Some(d);
+    }
+
     pub fn show(&self, s: &State) {
         let old = std::mem::replace(&mut *lock(&self.newest), s.clone());
         // Compared here, where no state is ever left out.
@@ -98,6 +113,10 @@ impl StateSender {
         }
         if let Some(c) = &self.check {
             c.send(s.clone()).ok();
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(d) = &self.desktop {
+            d.show(s);
         }
         if self.on_the_way.swap(true, Ordering::SeqCst) {
             return; // the window has not yet taken the last one and will find this one instead
@@ -231,6 +250,14 @@ fn take_in(app: &App, s: State) {
     p.set_subtitle_size(format!("{:.0} %", s.subtitle_size * 100.0).into());
     p.set_shuffle(s.shuffle);
     p.set_repeat(view::repeat(s.repeat));
+    let mark = |at: Option<f64>| at.filter(|_| s.duration > 0.0).map_or(-1.0, part);
+    p.set_part_from(mark(s.part.map(|p| p.from)));
+    p.set_part_to(mark(s.part.and_then(|p| p.to)));
+    let (name, note) = view::part(s.part);
+    p.set_part_name(name.into());
+    p.set_part_note(note.into());
+    p.set_sleep_text(view::sleep_text(s.sleep).into());
+    fill(&p.get_sleeps(), choices(view::sleeps(&s)), |m| p.set_sleeps(m));
     fill(&p.get_sounds(), choices(view::sounds(&s)), |m| p.set_sounds(m));
     fill(&p.get_subtitles(), choices(view::subtitles(&s)), |m| p.set_subtitles(m));
     fill(&p.get_outputs(), choices(view::outputs(&s)), |m| p.set_outputs(m));
@@ -330,12 +357,29 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
     });
     let send = to_player.clone();
     p.on_seek(move |part, rough| send(Command::Seek { to: f64::from(part) * state().duration, rough }));
+    let weak = app.as_weak();
+    let show = move |place: preview::Place, picture: Option<preview::Small>| {
+        let put = move |app: App| {
+            let p = app.global::<Preview>();
+            // The film may be another one by now, and the pointer elsewhere.
+            let fits = playing_file(&state()).is_some_and(|f| f == place.source) && app.get_bar_pointed();
+            p.set_ready(fits && picture.is_some());
+            picture.filter(|_| fits).into_iter().for_each(|i| p.set_picture(slint::Image::from_rgb8(i)));
+        };
+        weak.upgrade_in_event_loop(put).ok();
+    };
+    let previews = preview::start(show);
     p.on_time_at(move |part| {
         let s = state();
+        if let Some(file) = playing_file(&s).filter(|_| s.picture.width > 0 && s.duration > 0.0) {
+            previews.send(preview::Place::new(file, s.duration, f64::from(part) * s.duration)).ok();
+        }
         view::place(&s, f64::from(part) * s.duration).into()
     });
     let send = to_player.clone();
     p.on_choose_chapter(move |n| send(Command::Chapter { to: n as usize }));
+    let send = to_player.clone();
+    p.on_choose_sleep(move |id| send(Command::Sleep { to: view::sleep(id) }));
     let send = to_player.clone();
     p.on_set_volume(move |v| send(Command::Volume { to: snap(v, 100.0, 4.0) }));
     let send = to_player.clone();
@@ -683,7 +727,16 @@ pub fn connect(app: &App, mpv: Handle, dirs: &Dirs, page: &Rc<Page>, send: &Send
             }
         })
         .context("the window cannot show films")?;
-    Ok(StateSender { newest: Arc::default(), flash: Arc::default(), on_the_way: Arc::default(), app: app.as_weak(), awake: awake::start(), check: states })
+    Ok(StateSender {
+        newest: Arc::default(),
+        flash: Arc::default(),
+        on_the_way: Arc::default(),
+        app: app.as_weak(),
+        awake: awake::start(),
+        check: states,
+        #[cfg(target_os = "linux")]
+        desktop: None,
+    })
 }
 
 fn set_up(app: &App, mpv: Handle, api: &GraphicsAPI<'_>) -> Result<Picture> {

@@ -137,15 +137,15 @@ Priority: **M** = must have for version 1, **S** = should have, **L** = later.
 | FR-PLAY-023 | Every shortcut is customizable. Mouse: double-click for fullscreen, wheel for volume or seek (configurable), right-click context menu. | M |
 | FR-PLAY-024 | For URLs: choose stream quality (for example 1080p, 720p, audio only) with a default in settings. Network streams that mpv supports (HLS, DASH, RTSP, direct HTTP) also play. | M |
 | FR-PLAY-025 | All formats and codecs the installed mpv/ffmpeg supports play, including 4K and 8K, HDR (with tone mapping on normal screens), AV1, HEVC, VP9 and lossless audio. Anuvox adds no format limits of its own. | M |
-| FR-PLAY-026 | Seek bar hover preview thumbnails. | S |
-| FR-PLAY-027 | A-B loop, and loop the current file. | S |
+| FR-PLAY-026 | Seek bar hover preview thumbnails. **Built 2026-12-22** for files, not for films from the internet: a picture of the nearest key frame, made by ffmpeg when it is pointed at and kept in memory only. | S |
+| FR-PLAY-027 | A-B loop, and loop the current file. **Built 2026-12-22:** "Repeat a part" under More and on `l`, marked on the seek bar, gone with the film. Repeating the whole file is the queue's Repeat. | S |
 | FR-PLAY-028 | Video adjustments: aspect ratio, zoom and pan, rotate, flip, deinterlace, brightness, contrast, saturation, gamma. | S |
 | FR-PLAY-029 | Audio tools: loudness normalization ("night mode" that evens out quiet speech and loud action), equalizer with presets. | S |
 | FR-PLAY-030 | **Advanced escape hatch.** A settings page for raw mpv options, and support for the user's own mpv configuration, scripts and shaders (for example upscaling shaders). This is the main future-proofing measure: any mpv capability stays reachable even without an Anuvox button. | S |
 | FR-PLAY-031 | Mini player: a small always-on-top window (picture-in-picture) for watching while working. | S |
-| FR-PLAY-032 | System media integration: media keys, and the desktop's "now playing" controls (MPRIS on Linux, System Media Transport Controls on Windows, Now Playing on macOS). | S |
+| FR-PLAY-032 | System media integration: media keys, and the desktop's "now playing" controls (MPRIS on Linux, System Media Transport Controls on Windows, Now Playing on macOS). **Built for Linux 2026-12-22** (MPRIS); Windows and macOS with their builds. | S |
 | FR-PLAY-033 | A second subtitle track shown at the same time (for language learning). | S |
-| FR-PLAY-034 | Sleep timer, and "when playback ends: do nothing / close / suspend". | S |
+| FR-PLAY-034 | Sleep timer, and "when playback ends: do nothing / close / suspend". **Built 2026-12-22:** pauses after 15 to 120 minutes, or stops when the film ends. **Decided for the owner:** it does not suspend the computer; paused, Anuvox no longer keeps the screen on, and the desktop's own power settings do the rest. | S |
 | FR-PLAY-035 | Register as a handler for media file types and offer to become the default player. Single-instance behaviour: opening a file from the file manager uses the running window or a new one, as configured. | S |
 | FR-PLAY-036 | Light and dark themes with an accent colour, following the system by default. | S |
 | FR-PLAY-037 | Settings export and import, so a setup can move to another machine or operating system. | S |

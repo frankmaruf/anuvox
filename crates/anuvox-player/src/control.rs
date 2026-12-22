@@ -156,6 +156,12 @@ pub enum Command {
     ChapterBy {
         by: i64,
     },
+    /// Marks the start of a part to repeat, then its end, then lets it go (FR-PLAY-027).
+    MarkPart,
+    /// Pauses by itself later (FR-PLAY-034).
+    Sleep {
+        to: Sleep,
+    },
     Next,
     Previous,
     /// Queue entries are named by their id, which stays the same when they move.
@@ -230,6 +236,24 @@ pub enum Repeat {
     Off,
     One,
     All,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sleep {
+    #[default]
+    Off,
+    /// In so many seconds. In the state: what is left, in whole minutes.
+    In(f64),
+    /// When the open film ends; the next one waits.
+    End,
+}
+
+/// A part of the film that is repeated, in seconds. Without an end yet, it only is marked.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Part {
+    pub from: f64,
+    pub to: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -411,6 +435,10 @@ pub struct State {
     pub current: Option<u64>,
     pub shuffle: bool,
     pub repeat: Repeat,
+    #[serde(default)]
+    pub part: Option<Part>,
+    #[serde(default)]
+    pub sleep: Sleep,
     /// The last thing worth telling the user, with a number that rises for each new one.
     pub notice: Option<(u64, String)>,
 }
@@ -464,6 +492,8 @@ impl Default for State {
             current: None,
             shuffle: false,
             repeat: Repeat::Off,
+            part: None,
+            sleep: Sleep::Off,
             notice: None,
         }
     }
@@ -542,6 +572,9 @@ mod tests {
         same(Command::Sound { to: Sound::Dub("bn".into()) }, r#"{"do":"sound","to":{"dub":"bn"}}"#);
         same(Command::Mode { to: Mode::Mixed }, r#"{"do":"mode","to":"mixed"}"#);
         same(Command::Repeat { mode: Repeat::All }, r#"{"do":"repeat","mode":"all"}"#);
+        same(Command::MarkPart, r#"{"do":"mark_part"}"#);
+        same(Command::Sleep { to: Sleep::In(1800.0) }, r#"{"do":"sleep","to":{"in":1800.0}}"#);
+        same(Command::Sleep { to: Sleep::End }, r#"{"do":"sleep","to":"end"}"#);
         assert_eq!(serde_json::from_str::<Command>(r#"{"do":"frame"}"#).unwrap(), Command::Frame { back: false });
         assert!(serde_json::from_str::<Command>(r#"{"do":"explode"}"#).is_err());
         assert!(serde_json::from_str::<Command>(r#"{"do":"seek","too":3}"#).is_err(), "typing errors are not ignored");
