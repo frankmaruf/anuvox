@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs every light TTS engine+voice once per language, one process each.
 PY=$HOME/.cache/anuvox-dev/venv-tts/bin/python
-B=/mnt/data/Project/Rust/anuvox/spikes/s0-engines/tts_bench.py
+B=$(dirname "$(realpath "$0")")/tts_bench.py
 S=$HOME/.cache/anuvox-dev/out/tts_sentences.json
 O=$HOME/anuvox-m0-review/tts
 M=$HOME/.local/share/anuvox/models

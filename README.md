@@ -18,7 +18,7 @@ The film in the pictures is *Tears of Steel*, (CC) Blender Foundation | mango.bl
 
 ## Download
 
-The [releases](https://github.com/frankmaruf/anuvox/releases) have a Debian package for Linux and a zip for Windows. The Windows one is a preview: it plays films, but does not make dubs yet.
+Anuvox is free: nothing to buy, no account with Anuvox, no advertisements. The [releases](https://github.com/frankmaruf/anuvox/releases) have a Debian package for Linux and a zip for Windows. The Windows one is a preview: it plays films, but does not make dubs yet. The Debian package is built on Kali and needs a system as new (glibc 2.43 or later); on older ones, build it yourself (below).
 
 ## Use
 
@@ -135,3 +135,11 @@ tools/check-dub.py film.anuvox.mkv latest   # finds every line in a finished dub
 ```
 
 Put build output elsewhere with a local `.cargo/config.toml` (`[build] target-dir = "..."`, ignored by git). `spikes/` is throwaway code from M0.
+
+## Licence
+
+Copyright © 2026 frankmaruf. Anuvox is free software under the [GNU General Public License, version 3 or later](LICENSE), without any warranty: use it, pass it on and change it; whoever passes on a changed Anuvox gives its source under the same licence.
+
+Of others, under their own licences: the fonts in `crates/anuvox-app/fonts/` (SIL Open Font License 1.1), `vendor/smithay-clipboard` (MIT), the notices in `packaging/licences/`, and the pictures of *Tears of Steel* (CC BY 3.0). [Slint](https://slint.dev) is used under the GPL. The packages carry the licences of everything in them. Models are downloaded by you and have licences of their own, shown before each download; some may not allow commercial use.
+
+Anuvox is a project of its own, not connected with Anthropic, mpv or the makers of the other programs and services it can use.

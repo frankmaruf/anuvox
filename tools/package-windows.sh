@@ -36,6 +36,9 @@ x86_64-w64-mingw32-strip "$P/anuvox.exe" "$P/anuvox-app.exe"
 cp "$CACHE"/ffmpeg/*/bin/{ffmpeg.exe,ffprobe.exe} "$CACHE"/ffmpeg/*/bin/*.dll "$P/"
 cp "$CACHE"/ffmpeg/*/LICENSE.txt "$P/licences/FFmpeg.txt"
 cp /usr/share/common-licenses/GPL-2 "$P/licences/mpv.txt"   # from Debian and Ubuntu themselves
+cp LICENSE "$P/LICENSE.txt"; cp LICENSE "$P/licences/GPL-3.txt"
+cp crates/anuvox-app/fonts/OFL-1.1.txt "$P/licences/fonts.txt"
+tools/third-party.py $T Cargo.toml anuvox-app anuvox-cli > "$P/licences/Rust libraries.txt"
 sed 's/$/\r/' packaging/windows/README.txt > "$P/README.txt"
 Z="$OUT/anuvox_${VERSION}_windows_x64.zip"; rm -f "$Z"; (cd "$W" && zip -q -r "$Z" Anuvox)
 echo "$Z"

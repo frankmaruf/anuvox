@@ -3,6 +3,7 @@ name = "anuvox-speakers"
 version = "0.1.0"
 edition = "2024"
 publish = false
+license = "GPL-3.0-or-later"
 description = "Voice prints of short sound files, so that Anuvox can tell speakers apart"
 
 # A project of its own: its library is downloaded when it is built, and nothing else of

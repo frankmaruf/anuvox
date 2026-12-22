@@ -67,7 +67,7 @@ On this computer (graphics share the RAM): the window took 74 MB idle and 114 MB
 
 The owner asked for Linux and Windows releases on GitHub. `tools/package-windows.sh` builds with mingw and packs mpv's library and ffmpeg (LGPL build); the workflow "windows", started by hand, runs it and tries the result on GitHub's Windows. There the command line read a film with the bundled ffprobe, and the window played one for 30 s: 439 pictures, a jump in 153 ms, drawn by the processor (Mesa) because that machine has no graphics chip.
 
-Decided for the owner: the zip is a player only. Not in it: the dubbing engines (none has run on Windows; OmniVoice has no Windows build here, and ending Claude Code cleanly relies on Unix), yt-dlp, an installer. Not tried: a real PC, sound, clicks. Before anything becomes public the project needs a licence that goes with mpv's (GPL) and Slint's terms.
+Decided for the owner: the zip is a player only. Not in it: the dubbing engines (none has run on Windows; OmniVoice has no Windows build here, and ending Claude Code cleanly relies on Unix), yt-dlp, an installer. Not tried: a real PC, sound, clicks. The licence is GNU GPL, version 3 or later, since 0.1.7 (decided for the owner, who wants Anuvox public and free of charge): it goes with mpv's GPL and Slint's free terms. `tools/third-party.py` collects the licences of the libraries for both packages.
 
 ## Not done yet
 
@@ -79,8 +79,8 @@ Decided for the owner: the zip is a player only. Not in it: the dubbing engines 
 - The "S" items of section 5.0, in an order of Anuvox's choosing, as the owner left it. Built: clear speech (FR-PLAY-053), recent items (FR-SRC-005), and on 2026-12-22 pictures over the seek bar (FR-PLAY-026), repeating a part (027), media keys and the desktop's "now playing" (032), the sleep timer (034). Next in line: private session (057), settings import in the window (037), picture adjustments (028).
 - A restore is done from the command line with Anuvox closed; the window only backs up.
 - The models folder cannot be moved to another disk from the settings yet (section 8.4 asks for it).
-- Anuvox's own programs in the package name no folder of this computer (built with the paths remapped). The two that come with it but were built elsewhere still do, a few times each: `anuvox-speakers` and OmniVoice with its ggml, which also keeps its build folder as a place to look for its libraries (harmless: the packaged ones go first, as the check shows). Before the package goes to anyone else, those two are built again the same way.
-- AppStream: the id is not a reverse domain name and there is no homepage (warnings); no licence has been chosen for Anuvox, so the package says "all rights reserved".
+- Anuvox's own programs in the package name no folder of this computer (built with the paths remapped). In the two that come with it but were built elsewhere, `anuvox-speakers` and OmniVoice with its ggml, `tools/package-deb.sh` replaces it, and it stops if any is left.
+- AppStream: the id is not a reverse domain name (a warning).
 - Bringing the open window to the front when a film is handed to it: Wayland lets a program do that only with a token from the one that opened the film; it is asked to show itself, which KDE may not do.
 - macOS: not built, as the owner asked. Windows: asked for on 2026-12-22, see "Windows" above.
 

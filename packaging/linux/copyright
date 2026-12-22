@@ -1,18 +1,31 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: anuvox
+Source: https://github.com/frankmaruf/anuvox
 
 Files: *
-Copyright: Anuvox's owner
-License: proprietary
- All rights reserved. No licence has been chosen yet.
+Copyright: 2026 frankmaruf
+License: GPL-3.0-or-later
+Comment: The programs contain Rust libraries under their own licences (THIRD-PARTY.gz) and the
+ fonts Inter and Noto under the SIL Open Font License 1.1 (fonts.OFL-1.1). Slint is used under
+ the GPL, version 3.
 
 Files: usr/lib/anuvox/omnivoice/*
-Copyright: the omnivoice.cpp and ggml authors
-License: MIT
- See omnivoice.cpp.LICENSE in this folder.
+Copyright: the omnivoice.cpp, ggml, yyjson and cpp-httplib authors
+License: Expat
+ See omnivoice.cpp.LICENSE, ggml.LICENSE, yyjson.LICENSE and cpp-httplib.LICENSE in this folder.
+ Source: https://github.com/ServeurpersoCom/omnivoice.cpp
 
 Files: usr/lib/anuvox/anuvox-speakers
-Copyright: Anuvox's owner; sherpa-onnx by Xiaomi Corporation and the k2-fsa authors
-License: proprietary and Apache-2.0
- anuvox-speakers contains sherpa-onnx, under the Apache License 2.0
- (/usr/share/common-licenses/Apache-2.0).
+Copyright: 2026 frankmaruf; sherpa-onnx by Xiaomi Corporation and the k2-fsa authors; onnxruntime by
+ Microsoft Corporation
+License: GPL-3.0-or-later and Apache-2.0 and Expat
+ Its own few lines are under the GPL. It contains sherpa-onnx 2.0.4 and its Kaldi and OpenFst
+ parts under the Apache License 2.0 (/usr/share/common-licenses/Apache-2.0), and onnxruntime
+ 1.28.2 (onnxruntime.LICENSE, onnxruntime.ThirdPartyNotices.gz).
+ Source: https://github.com/k2-fsa/sherpa-onnx, https://github.com/microsoft/onnxruntime
+
+License: GPL-3.0-or-later
+ This program is free software: you can redistribute it and/or modify it under the terms of the
+ GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ License, or (at your option) any later version. It comes without any warranty.
+ The whole text is in LICENSE in this folder and in /usr/share/common-licenses/GPL-3.

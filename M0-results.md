@@ -16,7 +16,7 @@
 ## Environment notes (affect every later milestone)
 
 - `ls` in the owner's shell is aliased to `eza`, which can hang in non-interactive use. Scripts use `command ls`.
-- `claude` in the owner's shell is an alias that only prints a message. The real binary is `/home/frank/.local/bin/claude` (confirms FR-CC-010: locate the binary on `PATH`, never rely on the alias).
+- `claude` in the owner's shell is an alias that only prints a message. The real binary is `~/.local/bin/claude` (confirms FR-CC-010: locate the binary on `PATH`, never rely on the alias).
 - `CARGO_TARGET_DIR` for spikes: `~/.cache/anuvox-dev/target` (home disk; `/mnt/data` has 17 GB free).
 - Debian `piper` package is a gaming-mouse configuration tool, **not** Piper TTS. Piper TTS must come from its own distribution.
 - Debian's `whisper.cpp` 1.9.6 with `libggml1-backend-vulkan` uses the 780M through Vulkan (`KHR_coopmat`) with **no source build**. The package also ships `whisper-vad-speech-segments` (Silero VAD) and `parakeet-cli`.

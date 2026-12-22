@@ -108,7 +108,8 @@ fn main() -> Result<()> {
     let own: Vec<_> = config.player.mpv.clone().into_iter().collect();
     let (mut mpv, refused) = MpvInside::start_with(&options, &own)?;
     mistakes.extend(refused.into_iter().map(|r| format!("an option for mpv in the settings is wrong. {r}")));
-    let versions = format!("Version {}, with {}", env!("CARGO_PKG_VERSION"), mpv.get("mpv-version")?.as_str().unwrap_or("mpv"));
+    let versions =
+        format!("Version {}, with {}. Free software under the GNU GPL, version 3 or later", env!("CARGO_PKG_VERSION"), mpv.get("mpv-version")?.as_str().unwrap_or("mpv"));
     let handle = Handle(mpv.handle());
 
     #[cfg(target_os = "linux")]

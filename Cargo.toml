@@ -4,7 +4,9 @@ members = ["crates/*"]
 exclude = ["spikes", "vendor"]
 
 [workspace.package]
-version = "0.1.6"
+version = "0.1.7"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/frankmaruf/anuvox"
 edition = "2024"
 rust-version = "1.100"
 publish = false
