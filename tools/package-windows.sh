@@ -35,6 +35,7 @@ cp "$BIN/anuvox.exe" "$BIN/anuvox-app.exe" "$CACHE/mpv/libmpv-2.dll" "$P/"
 x86_64-w64-mingw32-strip "$P/anuvox.exe" "$P/anuvox-app.exe"
 cp "$CACHE"/ffmpeg/*/bin/{ffmpeg.exe,ffprobe.exe} "$CACHE"/ffmpeg/*/bin/*.dll "$P/"
 cp "$CACHE"/ffmpeg/*/LICENSE.txt "$P/licences/FFmpeg.txt"
+cp /usr/share/common-licenses/GPL-2 "$P/licences/mpv.txt"   # from Debian and Ubuntu themselves
 sed 's/$/\r/' packaging/windows/README.txt > "$P/README.txt"
 Z="$OUT/anuvox_${VERSION}_windows_x64.zip"; rm -f "$Z"; (cd "$W" && zip -q -r "$Z" Anuvox)
 echo "$Z"
