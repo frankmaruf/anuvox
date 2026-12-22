@@ -95,6 +95,19 @@ pub fn for_player(dirs: &Dirs, c: &Config) -> ForPlayer {
     ForPlayer { player: c.player.clone(), dub: c.dub.clone(), show_notices: false, silent: false, ytdlp: anuvox_core::online::ytdlp(dirs, c) }
 }
 
+/// Opens a file or folder with the program the system has for it.
+fn open(path: &std::path::Path) -> std::io::Result<()> {
+    let program = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let started = std::process::Command::new(program).arg(path).spawn();
+    started.map(drop).map_err(|e| std::io::Error::new(e.kind(), format!("{program}: {e}")))
+}
+
 /// The settings that change how the window itself looks and behaves.
 fn show_choices(app: &App, c: &Config) {
     let p = app.global::<Player>();
@@ -818,7 +831,7 @@ impl Page {
             "translation_local" | "assistant_local" => return self.show(settings::MODELS),
             "models_folder" => {
                 let folder = models::folder(&self.dirs);
-                if let Err(e) = std::fs::create_dir_all(&folder).and_then(|()| std::process::Command::new("xdg-open").arg(&folder).spawn().map(drop)) {
+                if let Err(e) = std::fs::create_dir_all(&folder).and_then(|()| open(&folder)) {
                     self.say(&format!("{e}"));
                 }
             }
@@ -901,15 +914,8 @@ impl Page {
         if let Err(e) = Config::change(&self.dirs, &[(&["schema"], Some(i64::from(anuvox_core::config::SCHEMA).into()))]) {
             self.say(&format!("{e:#}")); // and open it all the same, to correct the mistake
         }
-        let program = if cfg!(windows) {
-            "explorer"
-        } else if cfg!(target_os = "macos") {
-            "open"
-        } else {
-            "xdg-open"
-        };
-        if let Err(e) = std::process::Command::new(program).arg(Config::path(&self.dirs)).spawn() {
-            self.say(&format!("{program}: {e}"));
+        if let Err(e) = open(&Config::path(&self.dirs)) {
+            self.say(&format!("{e}"));
         }
     }
 

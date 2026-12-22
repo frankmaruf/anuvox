@@ -20,6 +20,7 @@ pub mod script;
 pub mod secrets;
 pub mod speakers;
 pub mod srt;
+pub mod start;
 pub mod subtitles;
 pub mod timing;
 pub mod wav;

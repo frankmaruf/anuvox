@@ -1,0 +1,81 @@
+# Builds the Windows package and starts it on a real Windows. By hand only: it uses up minutes.
+name: windows
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq mingw-w64 7zip zip unzip nasm libfontconfig1-dev
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu
+          rustup default stable
+          rustc --version
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-${{ hashFiles('Cargo.lock') }}
+      - run: tools/package-windows.sh out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: out/*.zip
+          compression-level: 0
+  try:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Expand-Archive (Get-Item *.zip) .
+          # Only what comes with it, and what every Windows has.
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+          Anuvox\anuvox.exe --version
+          if ($LASTEXITCODE) { throw 'anuvox.exe does not run' }
+          # Its own ffmpeg makes a film, and Anuvox reads it with its own ffprobe.
+          Anuvox\ffmpeg.exe -v error -f lavfi -i testsrc2=s=1280x720:r=25:d=40 -f lavfi -i sine=f=440:d=40 -c:v mpeg4 -q:v 4 -c:a flac film.mkv
+          if ($LASTEXITCODE) { throw 'ffmpeg does not run' }
+          Anuvox\anuvox.exe dubs film.mkv
+          if ($LASTEXITCODE) { throw 'anuvox.exe cannot read a film' }
+      # This machine has no graphics chip. Mesa draws with the processor, for this test only.
+      - shell: bash
+        run: |
+          curl -sSfL -o mesa.7z https://github.com/pal1000/mesa-dist-win/releases/download/26.3.2/mesa3d-26.3.2-release-mingw.7z
+          echo "51c13c9c6fa0226d89141ccd6745a1352733fee6ecbcb99699599de64f49cbd7  mesa.7z" | sha256sum -c
+          7z x -y -omesa mesa.7z > /dev/null
+          cp mesa/x64/*.dll Anuvox/
+      - shell: pwsh
+        run: |
+          $env:GALLIUM_DRIVER = 'llvmpipe'; $env:RUST_LOG = 'info'
+          $p = Start-Process Anuvox\anuvox-app.exe -ArgumentList 'film.mkv','--mpv','ao=null','--check','report.json' -RedirectStandardError said.txt -PassThru
+          Start-Sleep 12
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $i = New-Object System.Drawing.Bitmap $b.Width,$b.Height
+          [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size)
+          $i.Save("$pwd\screen.png")
+          $ended = $p.WaitForExit(60000)
+          Get-Content said.txt | Select-Object -First 40
+          if (-not $ended) { $p.Kill(); throw 'the window did not end by itself' }
+          Get-Content report.json
+          $r = Get-Content report.json | ConvertFrom-Json
+          if ($r.pictures -lt 100) { throw "only $($r.pictures) pictures shown" }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: tried
+          path: |
+            screen.png
+            said.txt
+            report.json

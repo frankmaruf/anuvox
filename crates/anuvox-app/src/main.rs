@@ -4,6 +4,9 @@
 //! itself. The window sends commands and shows the state. It never waits for the player, and
 //! the player waits for the window only once, at the end.
 
+// No console beside the window on Windows, except in builds for finding mistakes.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod awake;
 mod chat;
 mod check;
@@ -78,6 +81,7 @@ struct Args {
 fn main() -> Result<()> {
     tracing_subscriber::fmt().with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn,pulseaudio=off".into())).with_writer(std::io::stderr).init();
     let args = Args::parse();
+    #[cfg(target_os = "linux")]
     let testing = args.tour.is_some() || args.check.is_some();
     let dirs = Dirs::system()?;
     // A mistake in the settings must not keep anyone from watching a film.

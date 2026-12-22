@@ -72,7 +72,7 @@ fn parse_language(text: &str) -> Option<(String, f64)> {
 
 impl Whisper {
     fn command(&self) -> Command {
-        let mut c = Command::new(&self.cli);
+        let mut c = Command::from(anuvox_core::start::program(&self.cli));
         c.arg("-m").arg(&self.model);
         if !self.gpu {
             c.arg("-ng");
@@ -89,7 +89,9 @@ impl Asr for Whisper {
     }
 
     async fn detect_speech(&self, wav: &Path) -> Result<Vec<Region>> {
-        let out = output(Command::new(&self.vad_tool).arg("-vm").arg(&self.vad_model).arg("-f").arg(wav).arg("-np").args(VAD_ARGS), "speech detection").await?;
+        let out =
+            output(Command::from(anuvox_core::start::program(&self.vad_tool)).arg("-vm").arg(&self.vad_model).arg("-f").arg(wav).arg("-np").args(VAD_ARGS), "speech detection")
+                .await?;
         Ok(parse_regions(&String::from_utf8_lossy(&out.stdout)))
     }
 

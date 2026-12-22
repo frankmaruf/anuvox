@@ -11,10 +11,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::path::{Path, PathBuf};
 
 /// Raised when subtitles are read, fitted or placed differently, so that old results are made again.
 pub const VERSION: &str = "subtitles-1";
@@ -346,7 +343,7 @@ pub fn read(media: &Media, offer: &Offer, folder: &Path) -> Result<Subtitles> {
             if std::str::from_utf8(&bytes).is_err() {
                 bail!("{} is not written in UTF-8, so its letters cannot be known", path.display());
             }
-            let out = media::run(Command::new("ffmpeg").args(["-nostdin", "-v", "error", "-i"]).arg(media::input(path)).args(["-f", "ass", "pipe:1"]))?;
+            let out = media::run(crate::start::program("ffmpeg").args(["-nostdin", "-v", "error", "-i"]).arg(media::input(path)).args(["-f", "ass", "pipe:1"]))?;
             subtitles(offer, parse_ass(&String::from_utf8_lossy(&out)))
         }
         Pick::Track(n) => {
@@ -358,7 +355,7 @@ pub fn read(media: &Media, offer: &Offer, folder: &Path) -> Result<Subtitles> {
             std::fs::create_dir_all(folder)?;
             let tracks: Vec<usize> = (media.subtitles.iter().enumerate()).filter(|(_, t)| TEXT.contains(&t.codec.as_str())).map(|(i, _)| i).collect();
             let dir = tempfile::tempdir()?;
-            let mut cmd = Command::new("ffmpeg");
+            let mut cmd = crate::start::program("ffmpeg");
             cmd.args(["-nostdin", "-v", "error", "-i"]).arg(media::input(&media.path));
             for i in &tracks {
                 cmd.args(["-map", &format!("0:s:{i}"), "-f", "ass"]).arg(dir.path().join(format!("{i}.ass")));

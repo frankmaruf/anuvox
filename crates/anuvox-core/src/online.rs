@@ -194,7 +194,7 @@ pub fn fetch_subtitle_files(files: &[(String, String, String)], languages: &[&st
 
 fn fetch_subtitles_pausing(files: &[(String, String, String)], languages: &[&str], folder: &Path, stem: &str, pause: std::time::Duration) -> Vec<String> {
     let once = |address: &str, ext: &str, tmp: &Path| {
-        std::process::Command::new("ffmpeg")
+        crate::start::program("ffmpeg")
             .args(["-nostdin", "-v", "error", "-y", "-rw_timeout", "20000000", "-i", address, "-c", "copy", "-f", if ext == "srt" { "srt" } else { "webvtt" }])
             .arg(tmp)
             .stdin(Stdio::null())
@@ -337,7 +337,7 @@ pub fn keep_current(dirs: &crate::config::Dirs, config: &crate::config::Config) 
     let dir = own.parent().context("no folder for programs")?.to_path_buf();
     std::fs::create_dir_all(&dir)?;
     let said = if own.is_file() {
-        let out = Command::new(&own).arg("-U").stdin(Stdio::null()).output().context("cannot start Anuvox's yt-dlp")?;
+        let out = crate::start::program(&own).arg("-U").stdin(Stdio::null()).output().context("cannot start Anuvox's yt-dlp")?;
         let text = String::from_utf8_lossy(&out.stdout).lines().last().unwrap_or_default().to_string();
         if !out.status.success() {
             bail!("yt-dlp could not update itself: {}", String::from_utf8_lossy(&out.stderr).trim());
@@ -349,7 +349,7 @@ pub fn keep_current(dirs: &crate::config::Dirs, config: &crate::config::Config) 
         let new = dir.join(format!("{name}.new"));
         let sums = dir.join("yt-dlp.sums");
         let fetch = |from: String, to: &Path| -> Result<()> {
-            let out = Command::new("curl").args(["-fsSL", "--max-time", "300", "-o"]).arg(to).arg(&from).stdin(Stdio::null()).output().context("cannot start curl")?;
+            let out = crate::start::program("curl").args(["-fsSL", "--max-time", "300", "-o"]).arg(to).arg(&from).stdin(Stdio::null()).output().context("cannot start curl")?;
             if !out.status.success() {
                 bail!("{from} could not be fetched: {}", String::from_utf8_lossy(&out.stderr).trim());
             }
@@ -368,7 +368,7 @@ pub fn keep_current(dirs: &crate::config::Dirs, config: &crate::config::Config) 
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
         }
-        let version = Command::new(&new).arg("--version").stdin(Stdio::null()).output();
+        let version = crate::start::program(&new).arg("--version").stdin(Stdio::null()).output();
         let Some(version) = version.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()) else {
             std::fs::remove_file(&new).ok();
             bail!("the fetched yt-dlp does not run here; it was thrown away");
@@ -392,7 +392,7 @@ pub struct Ytdlp {
 
 impl Ytdlp {
     fn command(&self) -> Command {
-        let mut c = Command::new(&self.program);
+        let mut c = crate::start::program(&self.program);
         c.args(["--no-playlist", "--no-warnings", "--ignore-config"]).args(&self.options);
         c
     }

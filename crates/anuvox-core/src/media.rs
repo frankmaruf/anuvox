@@ -97,7 +97,7 @@ impl Media {
     pub fn open(path: &Path) -> Result<Media> {
         let path = path.canonicalize().with_context(|| format!("cannot open {}", path.display()))?;
         let entries = "format=duration:stream=codec_type,codec_name:stream_tags=language,title:stream_disposition=default,forced,hearing_impaired";
-        let out = run(Command::new("ffprobe").args(["-v", "error", "-of", "json", "-show_entries", entries]).arg(input(&path)))?;
+        let out = run(crate::start::program("ffprobe").args(["-v", "error", "-of", "json", "-show_entries", entries]).arg(input(&path)))?;
         let j: serde_json::Value = serde_json::from_slice(&out)?;
         let streams = j["streams"].as_array().cloned().unwrap_or_default();
         let of = |kind: &str| streams.iter().filter(|s| s["codec_type"] == kind).cloned().collect::<Vec<_>>();
@@ -227,7 +227,7 @@ impl Media {
     fn extract_from(&self, start: f64, end: f64, out: &Path) -> Result<()> {
         let seconds = format!("{:.3}", end - start);
         let from_site = self.stream.is_some() && !self.path.is_file();
-        let mut cmd = Command::new("ffmpeg");
+        let mut cmd = crate::start::program("ffmpeg");
         cmd.args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-t", &seconds, "-i", "anullsrc=r=16000:cl=mono", "-ss", &format!("{start:.3}"), "-t", &seconds])
             .args(self.sound())
             .args(["-filter_complex", &format!("[1:a:{}]{FROM_ZERO},aresample=16000,aformat=channel_layouts=mono[s];[0][s]amix=duration=first:normalize=0[o]", self.track)])
@@ -282,7 +282,7 @@ impl Media {
         let tmp = tempfile::Builder::new().prefix(".anuvox-").suffix(".mkv").tempfile_in(dir).with_context(|| format!("cannot write to {}", dir.display()))?;
         let errors = tempfile::tempfile()?;
 
-        let mut decoder = Command::new("ffmpeg")
+        let mut decoder = crate::start::program("ffmpeg")
             .args(["-nostdin", "-v", "error", "-i"])
             .arg(input(&self.path))
             .args(["-map", &format!("0:a:{}", self.track), "-af", FROM_ZERO, "-ac", "2", "-ar", &RATE.to_string(), "-f", "f32le", "pipe:1"])
@@ -292,7 +292,7 @@ impl Media {
             .spawn()
             .context("cannot start ffmpeg. Is it installed?")?;
         let n = self.audio_tracks;
-        let mut enc = Command::new("ffmpeg");
+        let mut enc = crate::start::program("ffmpeg");
         enc.args(["-v", "error", "-y", "-i"]).arg(input(&self.path));
         enc.args(["-f", "f32le", "-ar", &RATE.to_string(), "-ac", "2", "-i", "pipe:0"]);
         enc.args(["-map", "0:v?", "-map", "0:a", "-map", "0:s?", "-map", "0:t?", "-map", "1:a", "-c", "copy"]);
@@ -362,7 +362,11 @@ fn pump(mut from: impl Read, mut to: impl Write, mixer: &mut Mixer, stop: &Atomi
 pub fn faster(from: &Path, to: &Path, rate: f64) -> Result<()> {
     let dir = to.parent().context("clip path has no directory")?;
     let tmp = tempfile::Builder::new().suffix(".wav").tempfile_in(dir)?;
-    run(Command::new("ffmpeg").args(["-nostdin", "-v", "error", "-y", "-i"]).arg(input(from)).args(["-af", &format!("atempo={rate:.4}"), "-c:a", "pcm_s16le"]).arg(tmp.path()))?;
+    run(crate::start::program("ffmpeg")
+        .args(["-nostdin", "-v", "error", "-y", "-i"])
+        .arg(input(from))
+        .args(["-af", &format!("atempo={rate:.4}"), "-c:a", "pcm_s16le"])
+        .arg(tmp.path()))?;
     tmp.persist(to)?;
     Ok(())
 }

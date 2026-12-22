@@ -54,10 +54,19 @@ mkdir -p "$W/shlibs/debian"; printf 'Source: anuvox\n\nPackage: anuvox\nArchitec
 SHLIBS=$(cd "$W/shlibs" && dpkg-shlibdeps -O --ignore-missing-info -l"$LIB/omnivoice" "${ELF[@]}" 2> "$W/shlibs/said" | sed -n 's/^shlibs:Depends=//p')
 [ -n "$SHLIBS" ] || { cat "$W/shlibs/said"; echo "the libraries the programs need could not be found"; exit 1; }
 strip --strip-unneeded "$R/usr/bin/anuvox" "$R/usr/bin/anuvox-app"
-# What still names this computer's home: OmniVoice's own build keeps its build folder as a place
-# for its libraries (the script beside it puts the packaged ones first).
+# The programs built outside this script name their source files, and OmniVoice its build folder
+# as a place for its libraries, under this computer's home. The packaged copies get another
+# beginning of the same length, which leads nowhere (the script beside it finds the libraries).
+python3 -I - "$HOME" "${ELF[@]}" <<'PY'
+import sys
+home, new = sys.argv[1].encode(), b"/usr/src"
+if len(home) < len(new): sys.exit(f"{sys.argv[1]} is too short to be replaced")
+for f in sys.argv[2:]:
+    b = open(f, "rb").read()
+    if home in b: open(f, "wb").write(b.replace(home, new + b"/" * (len(home) - len(new))))
+PY
 HOMES=$(for f in "${ELF[@]}"; do strings "$f" | grep -c "$HOME" | sed "s|^|$(basename "$f"): |"; done | grep -v ": 0$" || true)
-[ -n "$HOMES" ] && echo "naming $HOME: $HOMES"
+[ -z "$HOMES" ] || { echo "naming $HOME: $HOMES"; exit 1; }
 SIZE=$(du -sk "$R/usr" | cut -f1)
 mkdir -p "$R/DEBIAN"
 cat > "$R/DEBIAN/control" <<END

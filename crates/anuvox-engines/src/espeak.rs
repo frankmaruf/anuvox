@@ -26,7 +26,7 @@ impl Tts for Espeak {
         let (text, clip) = (dir.path().join("text"), dir.path().join("clip.wav"));
         for (id, t) in items {
             std::fs::write(&text, t)?;
-            output(Command::new(&self.program).args(["-v", lang.code, "-w"]).arg(&clip).arg("-f").arg(&text), "espeak-ng").await?;
+            output(Command::from(anuvox_core::start::program(&self.program)).args(["-v", lang.code, "-w"]).arg(&clip).arg("-f").arg(&text), "espeak-ng").await?;
             on_clip(*id, wav::read(&clip)?)?;
         }
         Ok(())

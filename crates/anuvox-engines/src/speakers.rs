@@ -38,7 +38,7 @@ impl Prints for SpeakerPrints {
         if wavs.is_empty() {
             return Ok(vec![]);
         }
-        let out = output(Command::new(&self.program).arg(&self.model).args(wavs), "telling speakers apart").await?;
+        let out = output(Command::from(anuvox_core::start::program(&self.program)).arg(&self.model).args(wavs), "telling speakers apart").await?;
         parse(&String::from_utf8_lossy(&out.stdout), wavs.len())
     }
 }

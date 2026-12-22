@@ -45,7 +45,7 @@ pub struct Account {
 impl ClaudeCode {
     /// A clean environment: nothing from a surrounding Claude Code session leaks in.
     pub(crate) fn command(&self) -> Command {
-        let mut c = Command::new(&self.binary);
+        let mut c = Command::from(anuvox_core::start::program(&self.binary));
         c.env_clear().kill_on_drop(true);
         const KEEP: &[&str] = &[
             "HOME",

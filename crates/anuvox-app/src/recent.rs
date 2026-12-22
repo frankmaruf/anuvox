@@ -11,7 +11,7 @@ use anuvox_player::queue::is_address;
 use anyhow::{Context, Result, ensure};
 use std::{
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 const MOST: usize = 6;
@@ -78,7 +78,7 @@ fn make_still(dirs: &Dirs, i: &Item) -> Result<PathBuf> {
     for old in std::fs::read_dir(&folder)?.flatten().filter(|f| f.file_name().to_string_lossy().starts_with(&own)) {
         std::fs::remove_file(old.path()).ok();
     }
-    let mut c = Command::new("ffmpeg");
+    let mut c = anuvox_core::start::program("ffmpeg");
     c.args(["-nostdin", "-v", "error", "-y", "-ss", &moment(i).to_string(), "-i", &i.source, "-map", "0:v:0", "-frames:v", "1"]);
     // Twice the size it is shown in, for dense screens.
     c.args(["-vf", "scale=504:284:force_original_aspect_ratio=increase,crop=504:284", "-q:v", "4"]).arg(&file);
@@ -94,7 +94,7 @@ pub fn forget_pictures(dirs: &Dirs) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
+    use std::{process::Command, sync::Mutex};
 
     #[test]
     fn shows_films_first_and_their_pictures_after() {

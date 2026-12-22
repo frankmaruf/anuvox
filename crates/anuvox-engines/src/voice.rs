@@ -129,7 +129,7 @@ impl Splitter {
 
 impl VoiceProgram {
     fn command(&self, lang: Lang) -> Command {
-        let mut c = Command::new(&self.program);
+        let mut c = Command::from(anuvox_core::start::program(&self.program));
         c.args(self.args.iter().map(|a| a.replace("{language}", lang.name).replace("{lang}", lang.code))).kill_on_drop(true);
         c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         c

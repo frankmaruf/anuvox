@@ -852,7 +852,10 @@ pub fn window_open(dirs: &Dirs) -> bool {
         window_socket(dirs).is_some_and(|s| std::os::unix::net::UnixStream::connect(s).is_ok())
     }
     #[cfg(not(unix))]
-    false
+    {
+        let _ = dirs;
+        false
+    }
 }
 
 /// "Local only" is on, and an engine off this computer was wanted. Only the settings end it.
@@ -893,6 +896,11 @@ pub fn program(name: &Path) -> Result<PathBuf> {
 /// programs, wherever it is installed (`/usr/bin` and `/usr/lib/anuvox`, say).
 fn beside_anuvox(file: &Path) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    // On Windows everything lies in one folder.
+    let beside = exe.parent()?.join(file);
+    if cfg!(windows) && beside.is_file() {
+        return Some(beside);
+    }
     let found = exe.parent()?.parent()?.join("lib").join("anuvox").join(file);
     found.is_file().then_some(found)
 }

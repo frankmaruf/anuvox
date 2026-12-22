@@ -4,6 +4,8 @@
 //! so it is let end by itself: an idle one when its input closes, a busy one on SIGTERM once the
 //! commands it runs are ended. Either took about half a second. It runs each command in a
 //! session of its own, outside its process group, so those are found among its descendants.
+//! All of that is for Unix; elsewhere its input is closed and it is ended with its handle.
+#![cfg_attr(not(unix), allow(dead_code, unused_variables))]
 
 use std::time::{Duration, Instant};
 use tokio::process::{Child, ChildStdin};

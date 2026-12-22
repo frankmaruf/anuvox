@@ -9,7 +9,7 @@ use slint::{Rgb8Pixel, SharedPixelBuffer};
 use std::{
     collections::HashMap,
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
     sync::mpsc::{Receiver, Sender, channel},
 };
 
@@ -64,7 +64,7 @@ fn work(wishes: &Receiver<Place>, show: impl Fn(Place, Option<Small>), make: imp
 }
 
 fn make(p: &Place) -> Result<Small> {
-    let mut c = Command::new("ffmpeg");
+    let mut c = anuvox_core::start::program("ffmpeg");
     c.args(["-nostdin", "-v", "error", "-threads", "2", "-skip_frame", "nokey", "-noaccurate_seek", "-ss", &format!("{:.2}", p.seconds), "-i"]);
     c.arg(media::input(Path::new(&p.source))).args(["-map", "0:v:0", "-frames:v", "1"]);
     // The key picture lies before the place asked for, and would be left out as too early.
@@ -81,7 +81,7 @@ fn make(p: &Place) -> Result<Small> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::RefCell, rc::Rc};
+    use std::{cell::RefCell, process::Command, rc::Rc};
 
     #[test]
     fn neighbours_share_a_picture_and_none_lies_outside_the_film() {

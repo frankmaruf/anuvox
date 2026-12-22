@@ -157,7 +157,7 @@ async fn start(spec: &LocalSpec) -> Result<Server> {
         c
     };
     #[cfg(not(unix))]
-    let mut command = Command::new(&spec.program);
+    let mut command = Command::from(anuvox_core::start::program(&spec.program));
     command.args(&args).stdin(Stdio::piped()).stdout(log.try_clone()?).stderr(log).kill_on_drop(true);
     tracing::info!("starting the model on this computer: {} {}", spec.program.display(), args.join(" "));
     let mut child = command.spawn().with_context(|| format!("cannot start {}", spec.program.display()))?;
