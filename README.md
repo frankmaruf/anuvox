@@ -4,6 +4,18 @@ Listen to a video in your own language: Anuvox recognizes the speech of a film, 
 
 Status: the window plays films, dubs them while they are watched, and shows what is said. The same works from the command line. New and little used so far. What it should become is in [anuvox-requirements.md](anuvox-requirements.md), the measurements behind the design are in [M0-results.md](M0-results.md), [M1-results.md](M1-results.md), [M2-progress.md](M2-progress.md), [M3-progress.md](M3-progress.md), [M4-progress.md](M4-progress.md), [M5-progress.md](M5-progress.md) and [M6-progress.md](M6-progress.md).
 
+## Screenshots
+
+![A film with the controls hidden; the thin line at the top shows how much is played](docs/screenshots/film.jpg)
+
+| | |
+|---|---|
+| ![Start page with the films to go on with](docs/screenshots/start.jpg) | ![Choosing the language of the dub](docs/screenshots/dub-menu.jpg) |
+| ![A small picture over the seek bar](docs/screenshots/seek-bar.jpg) | ![Sleep timer](docs/screenshots/sleep-timer.jpg) |
+| ![Settings for dubbing](docs/screenshots/settings-dubbing.jpg) | |
+
+The film in the pictures is *Tears of Steel*, (CC) Blender Foundation | mango.blender.org, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+
 ## Use
 
 ```sh
