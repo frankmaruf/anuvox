@@ -4,7 +4,8 @@ Start anuvox-app.exe. Windows may say that it protected your PC, because the pro
 signed: "More info", then "Run anyway". Nothing is installed; delete the folder to remove it.
 Keep all files together.
 
-Works here: playing films, subtitles, the queue, pictures over the seek bar, settings.
+Tried on Windows so far: playing a film and jumping in it. Subtitles, the queue, pictures over
+the seek bar and the settings are there, but nobody has clicked through them on Windows yet.
 Not ready here: making dubs. The programs that hear and speak are not in this package, and
 dubbing has not been tried on Windows. Media keys work on Linux only so far.
 Videos from the internet need yt-dlp.exe in this folder (github.com/yt-dlp/yt-dlp).
