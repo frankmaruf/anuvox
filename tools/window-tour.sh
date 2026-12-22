@@ -16,8 +16,9 @@ trap 'kill $SP 2>/dev/null; pactl unload-module "$MOD"; rm -rf "$W"' EXIT
 for _ in $(seq 50); do [ -s "$W/stand-in" ] && break; sleep 0.1; done
 export STAND_IN=$(head -1 "$W/stand-in")
 rm -f "$OUT"/*.ppm "$OUT"/*.png
-mkdir -p "$W/config/anuvox"; tools/stand-ins/settings.sh "$W/stand-ins" > "$W/config/anuvox/config.toml"; echo 13 2 | tee "$W/stand-ins/profile/behave" > "$W/stand-ins/other/behave"   # dubs cost nothing here
-run() { XDG_DATA_HOME="$W/data" XDG_CONFIG_HOME="$W/config" XDG_CACHE_HOME="$W/cache" XDG_PICTURES_DIR="$W" "$BIN" --audio-device "pulse/$SINK" "$@"; }
+mkdir -p "$W/config/anuvox"; echo "XDG_PICTURES_DIR=\"$W\"" > "$W/config/user-dirs.dirs"   # screenshots go there too
+tools/stand-ins/settings.sh "$W/stand-ins" > "$W/config/anuvox/config.toml"; echo 13 2 | tee "$W/stand-ins/profile/behave" > "$W/stand-ins/other/behave"   # dubs cost nothing here
+run() { XDG_DATA_HOME="$W/data" XDG_CONFIG_HOME="$W/config" XDG_CACHE_HOME="$W/cache" "$BIN" --audio-device "pulse/$SINK" "$@"; }
 for film in "$@"; do run "$film" --check /dev/null & P=$!; sleep 14; kill $P; wait $P 2>/dev/null || true; done   # a history to show
 # Only on the hidden screen: elsewhere it would replace what the user has copied.
 if [[ ${WAYLAND_DISPLAY:-} == anuvox-hidden-* ]] && command -v wl-copy >/dev/null; then printf "%s" "$(realpath "$1")" | wl-copy; export ANUVOX_COPIED=1; else echo "(pasting is not tried here)"; fi
