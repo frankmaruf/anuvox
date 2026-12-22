@@ -16,6 +16,10 @@ Status: the window plays films, dubs them while they are watched, and shows what
 
 The film in the pictures is *Tears of Steel*, (CC) Blender Foundation | mango.blender.org, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
 
+## Download
+
+The [releases](https://github.com/frankmaruf/anuvox/releases) have a Debian package for Linux and a zip for Windows. The Windows one is a preview: it plays films, but does not make dubs yet.
+
 ## Use
 
 ```sh
@@ -126,6 +130,7 @@ tools/play-through.sh film.mkv bn          # plays a whole film silently and fin
 tools/offline-check.sh film.mkv 120 llama-server MODEL.gguf en hi bn   # prepare and play with no network at all
 tools/package-deb.sh out && tools/hidden-screen.sh tools/package-check.sh out/anuvox_*.deb a.mkv b.mkv
 tools/windows-test.sh film.mkv 4k.mkv out   # packs the picture test for a Windows computer
+tools/package-windows.sh out               # the zip for Windows; the workflow "windows" on GitHub also starts it there
 tools/check-dub.py film.anuvox.mkv latest   # finds every line in a finished dub track
 ```
 

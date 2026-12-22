@@ -63,6 +63,12 @@ Pictures over the seek bar, repeating a part, the sleep timer, and media keys (F
 
 On this computer (graphics share the RAM): the window took 74 MB idle and 114 MB while playing 1080p, plus some 210 MB of graphics memory. `whisper-cli` peaked at 167 MB plus 925 MB graphics, `omnivoice-tts` at 493 MB plus 970 MB. They already take turns and end when the dub is far enough ahead, so only one is there at a time. The dub's sound used to be decoded whole in memory (48 KB per second of speech, some 170 MB for an hour); now only what lies from 5 s behind to 30 s ahead of the film is.
 
+## Windows (2026-12-22, version 0.1.6)
+
+The owner asked for Linux and Windows releases on GitHub. `tools/package-windows.sh` builds with mingw and packs mpv's library and ffmpeg (LGPL build); the workflow "windows", started by hand, runs it and tries the result on GitHub's Windows. There the command line read a film with the bundled ffprobe, and the window played one for 30 s: 439 pictures, a jump in 153 ms, drawn by the processor (Mesa) because that machine has no graphics chip.
+
+Decided for the owner: the zip is a player only. Not in it: the dubbing engines (none has run on Windows; OmniVoice has no Windows build here, and ending Claude Code cleanly relies on Unix), yt-dlp, an installer. Not tried: a real PC, sound, clicks. Before anything becomes public the project needs a licence that goes with mpv's (GPL) and Slint's terms.
+
 ## Not done yet
 
 - A translation model good enough for Bengali and Hindi on this computer: Qwen3.5 4B is weak there (above); Gemma 4 E4B is untried until its download ends (it is larger, 4.6 GB). Lowering the server's temperature, which now is its own default, might make runs alike; not tried.
@@ -76,7 +82,7 @@ On this computer (graphics share the RAM): the window took 74 MB idle and 114 MB
 - Anuvox's own programs in the package name no folder of this computer (built with the paths remapped). The two that come with it but were built elsewhere still do, a few times each: `anuvox-speakers` and OmniVoice with its ggml, which also keeps its build folder as a place to look for its libraries (harmless: the packaged ones go first, as the check shows). Before the package goes to anyone else, those two are built again the same way.
 - AppStream: the id is not a reverse domain name and there is no homepage (warnings); no licence has been chosen for Anuvox, so the package says "all rights reserved".
 - Bringing the open window to the front when a film is handed to it: Wayland lets a program do that only with a token from the one that opened the film; it is asked to show itself, which KDE may not do.
-- Windows and macOS: not built, as the owner asked.
+- macOS: not built, as the owner asked. Windows: asked for on 2026-12-22, see "Windows" above.
 
 ## What only the owner can give
 
