@@ -61,6 +61,7 @@ impl Place {
             version: None,
             source: None,
             voices: None,
+            captions: false,
             want,
         }
     }
@@ -97,8 +98,32 @@ fn finished(n: News) -> Option<Arc<Dub>> {
     match n {
         News::Finished { dub, .. } => Some(dub),
         News::Failed { reason, .. } => panic!("{reason}"),
-        News::Grown { .. } => None,
+        News::Grown { .. } | News::Captions { .. } => None,
     }
+}
+
+#[test]
+fn makes_subtitles_without_a_voice_and_a_dub_of_them_asks_for_nothing_more() {
+    let p = Place::new(400);
+    let mut s = Studio::start(&p.dirs, std::sync::Arc::new(anuvox_core::secrets::Memory::default())).unwrap();
+    s.wish(Some(Wish { captions: true, ..p.wish(Want { position: 200.0, whole: true, ..Want::default() }) }));
+    let file = until(&mut s, 20, "the subtitles", |n| match n {
+        News::Captions { file, whole, target, .. } => {
+            assert_eq!(target, "bn");
+            assert!(!anuvox_core::srt::read(&std::fs::read_to_string(&file).unwrap()).is_empty(), "there is something to show each time");
+            whole.then_some(file)
+        }
+        News::Failed { reason, .. } => panic!("{reason}"),
+        _ => None,
+    });
+    assert_eq!(anuvox_core::captions::language_of(&file).unwrap().code, "bn");
+    let cache = Cache::open(&p.dirs.data.join("anuvox.db"), &p.dirs.data.join("clips")).unwrap();
+    assert!(cache.dubs(&media::identity(&p.film).unwrap()).unwrap().is_empty(), "no dub was made");
+    let asked = p.asked("profile");
+    assert!(asked > 0);
+    s.wish(Some(p.wish(Want { whole: true, ..Want::default() })));
+    until(&mut s, 20, "the dub", finished);
+    assert_eq!(p.asked("profile"), asked, "its words were there");
 }
 
 #[test]

@@ -57,6 +57,11 @@ export global Player {
     in property <[Choice]> languages;
     // The same languages, to prepare the whole film in.
     in property <[Choice]> to-prepare;
+    // The languages subtitles can be made in, and how many of them there are.
+    in property <[Choice]> to-caption;
+    in property <int> made-subtitles;
+    in property <bool> can-save-subtitles;
+    in property <bool> making-captions;
     // The open film is from the internet; its quality, and the ones the site has.
     in property <bool> link;
     in property <string> quality-text;
@@ -122,6 +127,8 @@ export global Player {
     callback choose-spoken(int);
     // The whole film in one of the languages, by its place in the list.
     callback prepare-dub(int);
+    callback make-subtitles(int);
+    callback save-subtitled();
     callback save-copy();
     // A dub that stopped with a problem is tried again at once (a key was entered).
     callback dub-again();

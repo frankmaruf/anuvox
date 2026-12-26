@@ -235,6 +235,10 @@ fn take_in(app: &App, s: State) {
     p.set_problem(s.making.as_ref().and_then(|m| m.problem.clone()).unwrap_or_default().into());
     fill(&p.get_languages(), choices(view::languages(&s)), |m| p.set_languages(m));
     fill(&p.get_to_prepare(), choices(view::to_prepare(&s)), |m| p.set_to_prepare(m));
+    fill(&p.get_to_caption(), choices(view::to_caption(&s)), |m| p.set_to_caption(m));
+    p.set_made_subtitles(s.made_subtitles.len() as i32);
+    p.set_can_save_subtitles(s.made_subtitles.iter().any(|m| m.whole) && !is_address(source));
+    p.set_making_captions(s.making.as_ref().is_some_and(|m| m.captions));
     fill(&p.get_versions(), choices(view::versions(&s)), |m| p.set_versions(m));
     p.set_dub_each_voice(s.dub_each_voice);
     p.set_dub_spoken(s.dub_spoken.as_deref().and_then(anuvox_core::lang::name).unwrap_or_default().into());
@@ -339,6 +343,7 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
             "repeat-one" => Command::Repeat { mode: Repeat::One },
             "repeat-all" => Command::Repeat { mode: Repeat::All },
             "from-subtitles" => Command::DubFrom { subtitles: true },
+            "delete-subtitles" => Command::DeleteMadeSubtitles,
             "from-speech" => Command::DubFrom { subtitles: false },
             "each-voice" => Command::Voices { each: true },
             "one-voice" => Command::Voices { each: false },
@@ -447,6 +452,12 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
         }
     });
     let send = to_player.clone();
+    p.on_make_subtitles(move |n| {
+        if let Some(l) = TARGETS.iter().rev().nth(n as usize) {
+            send(Command::MakeSubtitles { to: l.code.into() });
+        }
+    });
+    let send = to_player.clone();
     p.on_dub_again(move || send(Command::DubAgain));
     let (weak, places) = (app.as_weak(), dirs.clone());
     p.on_save_copy(move || {
@@ -454,7 +465,16 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
         let (Sound::Dub(language), Some(film)) = (&s.sound, s.queue.iter().find(|e| Some(e.id) == s.current)) else { return };
         let weak = weak.clone();
         let say = move |text: String| drop(weak.upgrade_in_event_loop(move |app| tell(&app, &text)));
-        copy::start(&places, PathBuf::from(&film.source), language.clone(), say);
+        copy::start(&places, PathBuf::from(&film.source), copy::With::Dub(language.clone()), say);
+    });
+    let (weak, places) = (app.as_weak(), dirs.clone());
+    p.on_save_subtitled(move || {
+        let s = state();
+        let Some(film) = s.queue.iter().find(|e| Some(e.id) == s.current) else { return };
+        let weak = weak.clone();
+        let say = move |text: String| drop(weak.upgrade_in_event_loop(move |app| tell(&app, &text)));
+        let files = s.made_subtitles.iter().filter(|m| m.whole).map(|m| m.file.clone()).collect();
+        copy::start(&places, PathBuf::from(&film.source), copy::With::Subtitles(files), say);
     });
     let g = app.global::<Script>();
     let weak = app.as_weak();

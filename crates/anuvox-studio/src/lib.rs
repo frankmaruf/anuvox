@@ -6,6 +6,7 @@ pub mod engines;
 
 use anuvox_core::{
     cache::Cache,
+    captions,
     config::{self, ClaudeProfile, Config, Dirs},
     dubber::{Dubber, News, Wish},
     engine::{Audio, Hopeless, TranslateItem, Translator, UsedUp},
@@ -136,7 +137,7 @@ async fn work(dirs: &Dirs, secrets: &dyn Secrets, mut wishes: watch::Receiver<Op
         if let Err(e) = result {
             failures += 1;
             tracing::warn!("dub: {e:#}");
-            tell.send(News::Failed { key: wish.key.clone(), target: wish.target.clone(), reason: format!("{e:#}"), again_in: wait }).ok();
+            tell.send(News::Failed { key: wish.key.clone(), target: wish.target.clone(), captions: wish.captions, reason: format!("{e:#}"), again_in: wait }).ok();
         }
         let pause = async {
             match wait {
@@ -216,9 +217,14 @@ async fn make(dirs: &Dirs, secrets: &dyn Secrets, wish: &Wish, want: watch::Rece
     // A program that is not there will not come by itself. When the settings name another one,
     // the work begins anew anyway.
     let hopeless = |e: anyhow::Error| Hopeless(format!("{e:#}"));
-    let (asr, tts) = (engines::recognizer(dirs, &config).map_err(hopeless)?, engines::voice(dirs, &config, target).map_err(hopeless)?);
+    let asr = engines::recognizer(dirs, &config).map_err(hopeless)?;
     // A key entered later does not change the settings file: that failure is tried again.
-    let mut translator = Translation::new(dirs, &config, secrets, target).map_err(|e| if e.is::<engines::NoKey>() { e } else { hopeless(e).into() })?;
+    let translator = Translation::new(dirs, &config, secrets, target).map_err(|e| if e.is::<engines::NoKey>() { e } else { hopeless(e).into() });
+    if wish.captions {
+        return make_captions(&cache, &media, &asr, translator, wish, want, tell).await;
+    }
+    let mut translator = translator?;
+    let tts = engines::voice(dirs, &config, target).map_err(hopeless)?;
     let opts = Options {
         target,
         source: wish.source.clone(),
@@ -243,6 +249,31 @@ async fn make(dirs: &Dirs, secrets: &dyn Secrets, wish: &Wish, want: watch::Rece
         tracing::warn!("the sound of old dubs could not be trimmed: {e:#}");
     }
     Ok(())
+}
+
+/// Writes subtitles for the film into Anuvox's own folder, and tells whenever there are more.
+async fn make_captions(
+    cache: &Cache,
+    media: &Media,
+    asr: &dyn anuvox_core::engine::Asr,
+    mut translator: Result<Translation>,
+    wish: &Wish,
+    want: watch::Receiver<Want>,
+    tell: &Sender<News>,
+) -> Result<()> {
+    let target = lang::target(&wish.target)?;
+    let file = captions::file(cache, &wish.key, wish.track, target.code);
+    let mut grown = |c: &captions::Captions| {
+        captions::save(cache, &file, c)?;
+        let news = News::Captions { key: wish.key.clone(), target: target.code.into(), file: file.clone(), step: c.step, done: c.done, whole: c.whole };
+        tell.send(news).ok();
+        Ok(())
+    };
+    let translator = match &mut translator {
+        Ok(t) => Ok(t as &mut dyn Translator),
+        Err(_) => Err(translator.err().expect("just seen")),
+    };
+    captions::make(media, cache, (asr, translator), target, wish.source.as_deref(), want, &mut grown).await
 }
 
 /// The sound of a film from the internet on its way. When the work ends, so does the fetch,

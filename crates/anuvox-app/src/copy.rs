@@ -1,13 +1,16 @@
-//! Writes a copy of the film with the dub as one more sound track, for other players (FR-DUB-010).
+//! Writes a copy of the film with the dub as one more sound track, or with the subtitles
+//! Anuvox made, for other players (FR-DUB-010). The film itself is only read.
 
 use anuvox_core::{
     cache::Cache,
+    captions,
     config::{Config, Dirs},
     lang,
     media::Media,
     mix::{Clip, Mixer},
+    models,
 };
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
@@ -17,6 +20,14 @@ use std::{
     },
     thread::JoinHandle,
 };
+
+/// What the copy has more than the film.
+pub enum With {
+    /// The whole dub in this language.
+    Dub(String),
+    /// These files, as [`captions`] names them.
+    Subtitles(Vec<PathBuf>),
+}
 
 struct Running {
     stop: Arc<AtomicBool>,
@@ -28,15 +39,18 @@ thread_local! {
 }
 
 /// Starts in the background; `say` gets the result. One at a time.
-pub fn start(dirs: &Dirs, film: PathBuf, language: String, say: impl Fn(String) + Send + 'static) {
+pub fn start(dirs: &Dirs, film: PathBuf, with: With, say: impl Fn(String) + Send + 'static) {
     if RUNNING.with_borrow(|r| r.as_ref().is_some_and(|r| !r.thread.is_finished())) {
         return say("A copy is being written already".into());
     }
-    say("Writing a copy of the film with the dub. That can take some minutes".into());
+    say(match &with {
+        With::Dub(_) => "Writing a copy of the film with the dub. That can take some minutes".into(),
+        With::Subtitles(_) => "Writing a copy of the film with the subtitles".to_string(),
+    });
     let (stop, dirs) = (Arc::new(AtomicBool::new(false)), dirs.clone());
     let stopped = stop.clone();
     let thread = std::thread::spawn(move || {
-        let result = write(&dirs, &film, &language, &stopped);
+        let result = write(&dirs, &film, &with, &stopped);
         if !stopped.load(Ordering::Relaxed) {
             say(match result {
                 Ok(p) => format!("Saved {}", p.display()),
@@ -55,8 +69,21 @@ pub fn end() {
     }
 }
 
-fn write(dirs: &Dirs, film: &Path, language: &str, stop: &AtomicBool) -> Result<PathBuf> {
+fn write(dirs: &Dirs, film: &Path, with: &With, stop: &AtomicBool) -> Result<PathBuf> {
     let mut media = Media::open(film)?;
+    let (needed, there) = (film.metadata()?.len(), models::free_space(film));
+    if there.is_some_and(|t| t < needed + needed / 20 + 50_000_000) {
+        bail!("the copy needs {} beside the film, and {} are free", models::gigabytes(needed), models::gigabytes(there.unwrap_or(0)));
+    }
+    let language = match with {
+        With::Dub(l) => l.as_str(),
+        With::Subtitles(files) => {
+            let files: Vec<_> = files.iter().filter_map(|f| Some((f.clone(), captions::language_of(f)?))).collect();
+            let out = free(&media.dubbed_path()).context("no free name")?;
+            media.write_subtitled(&out, &files, stop)?;
+            return Ok(out);
+        }
+    };
     let cache = Cache::open(&dirs.data.join("anuvox.db"), &dirs.data.join("clips"))?;
     let dub = cache.dubs(&media.id)?.into_iter().map(|d| d.dub).find(|d| d.target == language && d.ready.is_none()).context("this film has no whole dub")?;
     let clips = dub.clips(cache.clips())?.iter().map(|(at, a)| Clip::new(*at, a)).collect();

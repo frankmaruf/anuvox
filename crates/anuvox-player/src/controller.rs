@@ -407,6 +407,8 @@ impl Controller {
             C::SubtitlePosition { to } => self.mpv.set("sub-pos", json!(to.clamp(0.0, 150.0)))?,
             C::Sound { to } => self.choose_sound(to)?,
             C::PrepareDub { to } => self.make_dub(&to, true)?,
+            C::MakeSubtitles { to } => self.make_subtitles(&to)?,
+            C::DeleteMadeSubtitles => self.delete_made()?,
             C::StopDub => self.stop_dub(),
             C::DubAgain => self.dub_again()?,
             C::DubFrom { subtitles } => self.dub_from(subtitles)?,
@@ -591,7 +593,11 @@ impl Controller {
             self.early.push(added);
             return Ok(());
         }
-        self.mpv.command(&[if added.subtitle { "sub-add" } else { "audio-add" }, &added.file, flag]).with_context(|| format!("cannot add {}", added.file))?;
+        let mut command = vec![if added.subtitle { "sub-add" } else { "audio-add" }, &added.file, flag];
+        if let Some(l) = anuvox_core::captions::language_of(Path::new(&added.file)).filter(|_| added.subtitle) {
+            command.extend(["Made by Anuvox", l.code]);
+        }
+        self.mpv.command(&command).with_context(|| format!("cannot add {}", added.file))?;
         if !item.added.contains(&added) {
             item.added.push(added);
         }
@@ -603,6 +609,11 @@ impl Controller {
         let Some(item) = &self.item else { return Ok(()) };
         let (files, audio, subtitle) = (item.added.clone(), item.audio, item.subtitle);
         for f in &files {
+            // Cleared in the settings since: nothing went wrong.
+            if anuvox_core::captions::language_of(Path::new(&f.file)).is_some() && !Path::new(&f.file).exists() {
+                self.item.iter_mut().for_each(|i| i.added.retain(|a| a != f));
+                continue;
+            }
             if let Err(e) = self.add_file(f.clone(), "auto") {
                 tracing::warn!("{e:#}");
             }
@@ -643,7 +654,7 @@ impl Controller {
                 None => bail!("there is no dub in '{lang}' yet"),
             };
             // One with gaps grows while it is heard, if that is possible here.
-            let here = self.state.making.as_ref().is_some_and(|m| m.here && m.language == *lang && m.problem.is_none());
+            let here = self.state.making.as_ref().is_some_and(|m| m.here && !m.captions && m.language == *lang && m.problem.is_none());
             if dub.ready.is_some() && self.can_dub() && !here {
                 self.make_dub(lang, false)?;
             }
@@ -667,6 +678,7 @@ impl Controller {
             self.set_original(1.0);
             self.state.dub_ready.clear();
             (self.state.dub_from, self.state.dub_spoken) = (None, None);
+            self.nobody_watches();
             // Nobody listens to it any more. One of the whole film goes on.
             if self.state.making.as_ref().is_some_and(|m| m.here && !m.whole) {
                 self.stop_dub();
@@ -847,7 +859,16 @@ impl Controller {
         }
         if let Some(i) = self.item.as_mut().filter(|_| self.settled) {
             (i.position, i.duration, i.speed) = (self.state.position, self.state.duration, self.state.speed);
-            self.library.save_item(i)?;
+            // Added subtitles are counted as they will be when the film is opened again: those
+            // that grew while they were made have been taken out and in.
+            let mut kept = i.clone();
+            let of_added = |t: &&Track| t.kind == TrackKind::Subtitle && t.file.as_ref().is_some_and(|f| i.added.iter().any(|a| a.subtitle && a.file == *f));
+            if let Some(t) = self.state.tracks.iter().filter(of_added).find(|t| Some(t.id) == i.subtitle) {
+                let own = self.state.tracks.iter().filter(|t| t.kind == TrackKind::Subtitle && !of_added(t)).map(|t| t.id).max().unwrap_or(0);
+                let place = i.added.iter().filter(|a| a.subtitle).position(|a| Some(&a.file) == t.file.as_ref()).unwrap_or(0);
+                kept.subtitle = Some(own + 1 + place as i64);
+            }
+            self.library.save_item(&kept)?;
         }
         if self.queue.current().is_some() {
             self.library.save_session(&Session { queue: self.queue.clone(), mode: self.state.mode, output: self.state.output.clone() })?;
@@ -950,6 +971,7 @@ impl Controller {
                 let sound = wanted.unwrap_or_else(|| first_sound(item.sound.as_deref(), &dubs, &whole, &self.settings.player.dub_language));
                 self.read_script(stored.into_iter().next().map(|d| Arc::new(d.dub)));
                 self.add_files_again()?;
+                self.list_made();
                 // A dub replaces reading: subtitles appear only when the user asks for them.
                 if matches!(sound, Sound::Dub(_)) && self.item.as_ref().is_some_and(|i| i.subtitle.is_none()) {
                     self.mpv.set("sid", json!("no"))?;
@@ -1208,6 +1230,7 @@ fn track(t: &Value) -> Option<Track> {
         codec: text("codec"),
         channels: text("demux-channels"),
         external: t["external"].as_bool().unwrap_or(false),
+        file: text("external-filename"),
         selected: t["selected"].as_bool().unwrap_or(false),
     })
 }

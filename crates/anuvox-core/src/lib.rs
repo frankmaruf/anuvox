@@ -3,6 +3,7 @@
 
 pub mod backup;
 pub mod cache;
+pub mod captions;
 pub mod chat;
 pub mod config;
 pub mod dubber;

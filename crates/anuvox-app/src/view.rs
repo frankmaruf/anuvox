@@ -115,7 +115,7 @@ fn choice(t: &Track, number: usize) -> Choice {
         (None, Some(title)) => (title, None),
         (None, None) => (format!("Track {number}"), None),
     };
-    let from = t.external.then(|| "From a file".to_string());
+    let from = (t.external && t.title.as_deref() != Some("Made by Anuvox")).then(|| "From a file".to_string());
     let note = [title, channels, t.codec.as_deref().map(codec), from].into_iter().flatten().filter(|s| !s.is_empty());
     Choice { id: t.id as i32, name, note: note.collect::<Vec<_>>().join(", "), on: t.selected, voice: false }
 }
@@ -140,7 +140,7 @@ pub fn sounds(s: &State) -> Vec<Choice> {
 
 fn dub_note(s: &State, code: &String) -> String {
     match &s.making {
-        Some(m) if m.here && m.language == *code && m.problem.is_none() => format!("Being made, {:.0} % so far", m.done * 100.0),
+        Some(m) if m.here && !m.captions && m.language == *code && m.problem.is_none() => format!("Being made, {:.0} % so far", m.done * 100.0),
         _ if s.dubs_in_line.contains(code) => "Comes after the one being made".into(),
         _ if s.partial_dubs.contains(code) => "Prepared in parts".into(),
         _ if s.dubs.contains(code) => "Prepared".into(),
@@ -162,6 +162,23 @@ pub fn to_prepare(s: &State) -> Vec<Choice> {
     let whole = |code: &String| s.dubs.contains(code) && !s.partial_dubs.contains(code);
     let row = |(c, l): (Choice, &anuvox_core::lang::Lang)| Choice { on: whole(&l.code.to_string()), ..c };
     languages(s).into_iter().zip(TARGETS.iter().rev()).map(row).collect()
+}
+
+/// The languages Anuvox can make subtitles in. Marked is what is shown.
+pub fn to_caption(s: &State) -> Vec<Choice> {
+    let row = |(i, l): (usize, &anuvox_core::lang::Lang)| {
+        let made = s.made_subtitles.iter().find(|m| m.language == l.code);
+        let note = match (&s.making, made) {
+            (Some(m), _) if m.captions && m.here && m.language == l.code && m.problem.is_none() => format!("Being made, {:.0} % so far", m.done * 100.0),
+            _ if s.subtitles_in_line.iter().any(|c| c == l.code) => "Come after what is being made".into(),
+            (_, Some(m)) if m.whole => "Made".into(),
+            (_, Some(_)) => "Made in parts. Choose them to go on".into(),
+            _ => "Not made yet".into(),
+        };
+        let shown = |t: &Track| t.kind == TrackKind::Subtitle && t.selected && t.file.is_some() && t.file.as_deref() == made.and_then(|m| m.file.to_str());
+        Choice { id: i as i32, name: l.name.into(), note, on: s.tracks.iter().any(shown), voice: false }
+    };
+    TARGETS.iter().rev().enumerate().map(row).collect()
 }
 
 /// A quality for people: "720p", "Best", "Sound only".
@@ -228,6 +245,7 @@ pub fn dub_button(s: &State, preferred: &str) -> Option<Sound> {
 /// `reading`: the words come from subtitles.
 pub fn making(m: &Making, left: Option<f64>, reading: bool) -> String {
     let name = language(&m.language).unwrap_or(&m.language);
+    let name = if m.captions { format!("{name} subtitles") } else { name.to_string() };
     let film = if m.here { String::new() } else { format!(" for {}", m.title) };
     if let Some(why) = &m.problem {
         let mut why = why.chars();
@@ -419,7 +437,7 @@ mod tests {
     use super::*;
 
     fn track(kind: TrackKind, id: i64, language: Option<&str>, selected: bool) -> Track {
-        Track { kind, id, title: None, language: language.map(Into::into), codec: None, channels: None, external: false, selected }
+        Track { kind, id, title: None, language: language.map(Into::into), codec: None, channels: None, external: false, file: None, selected }
     }
 
     fn playing() -> State {
@@ -492,13 +510,17 @@ mod tests {
 
     #[test]
     fn says_how_far_a_dub_is() {
-        let m = Making { title: "Film".into(), here: true, language: "bn".into(), whole: true, step: Some(Step::Speaking), done: 0.431, problem: None };
+        let m = Making { title: "Film".into(), here: true, language: "bn".into(), captions: false, whole: true, step: Some(Step::Speaking), done: 0.431, problem: None };
         let s = State { dubs: vec!["bn".into(), "hi".into(), "en".into()], partial_dubs: vec!["bn".into(), "hi".into()], making: Some(m.clone()), ..playing() };
         assert_eq!(languages(&s).iter().map(|c| c.note.as_str()).collect::<Vec<_>>(), ["Being made, 43 % so far", "Prepared in parts", "Prepared"]);
         assert_eq!(to_prepare(&s).iter().map(|c| c.on).collect::<Vec<_>>(), [false, false, true], "every language can be prepared, not only the user's own");
         let waiting = State { dubs_in_line: vec!["hi".into()], ..s.clone() };
         assert_eq!(to_prepare(&waiting)[1].note, "Comes after the one being made");
         assert_eq!(making(&m, Some(200.0), false), "Bengali, the whole film: 43 %, about 4 minutes left");
+        assert_eq!(making(&Making { captions: true, ..m.clone() }, None, false), "Bengali subtitles, the whole film: 43 %");
+        let subs = State { making: Some(Making { captions: true, ..m.clone() }), subtitles_in_line: vec!["hi".into()], ..playing() };
+        assert_eq!(to_caption(&subs).iter().map(|c| c.note.as_str()).collect::<Vec<_>>(), ["Being made, 43 % so far", "Come after what is being made", "Not made yet"]);
+        assert_eq!(languages(&subs)[0].note, "Not made yet", "subtitles are no dub");
         assert_eq!(making(&Making { here: false, problem: Some("no way".into()), ..m.clone() }, None, false), "Bengali for Film stopped. No way");
         assert!(making(&Making { whole: false, step: None, ..m.clone() }, None, false).contains("listening"));
         assert!(making(&Making { whole: false, step: None, ..m }, None, true).contains("reading the subtitles"));

@@ -6,6 +6,7 @@ use crate::control::{Making, Mode, Sound, Status, TrackKind, Version};
 use anuvox_core::{
     cache::StoredDub,
     dubber::{Dubber, News, Wish},
+    library::Added,
     pieces::Want,
     prepare::{Dub, Origin},
 };
@@ -13,7 +14,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::json;
 use std::{
     collections::VecDeque,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -69,6 +70,12 @@ struct Chosen {
     /// has a voice: it goes on as it was made, whatever was asked for since.
     source: Option<String>,
     voices: bool,
+}
+
+/// A wish for people: "the Hindi dub", "the English subtitles".
+fn what(w: &Wish) -> String {
+    let name = anuvox_core::lang::name(&w.target).unwrap_or(&w.target);
+    format!("the {name} {}", if w.captions { "subtitles" } else { "dub" })
 }
 
 /// Voice and source of a dub, for people.
@@ -138,15 +145,16 @@ impl Controller {
     /// Begins to make a dub of the open film, or goes on with it.
     pub(super) fn make_dub(&mut self, language: &str, whole: bool) -> Result<()> {
         let item = self.item.as_ref().context("nothing is open")?;
-        let maker = self.dubbing.maker.as_mut().context("dubs cannot be made here")?;
+        if !self.can_dub() {
+            bail!("dubs cannot be made here");
+        }
         if self.state.site.as_ref().is_some_and(|s| s.live) {
             bail!("live streams cannot be dubbed yet");
         }
         anuvox_core::lang::target(language)?;
         self.dubbing.again += u32::from(self.state.making.as_ref().is_some_and(|m| m.problem.is_some()));
         let want = Want { position: self.state.position, jumps: 0, whole };
-        // mpv counts the tracks of the file itself from one, and those from other files after them.
-        let heard = self.state.tracks.iter().find(|t| t.kind == TrackKind::Audio && t.selected && !t.external).map_or(0, |t| t.id as usize - 1);
+        let heard = self.heard_track();
         // A chosen version is gone on with as it was made, or not at all.
         let chosen = self.dubbing.chosen.as_ref().filter(|c| c.key == item.key && c.target == language);
         let origin = match chosen {
@@ -171,37 +179,134 @@ impl Controller {
             version,
             source,
             voices,
+            captions: false,
             want,
         };
-        let same_dub = |w: &Wish| w.key == wish.key && w.target == wish.target;
-        self.dubbing.later.retain(|(w, _)| !same_dub(w));
+        self.begin(wish)
+    }
+
+    /// The track of the film's own file that is listened to, counted from zero.
+    fn heard_track(&self) -> usize {
+        // mpv counts the tracks of the file itself from one, and those from other files after them.
+        self.state.tracks.iter().find(|t| t.kind == TrackKind::Audio && t.selected && !t.external).map_or(0, |t| t.id as usize - 1)
+    }
+
+    /// Gives this to the maker, or puts it in line.
+    fn begin(&mut self, wish: Wish) -> Result<()> {
+        let whole = wish.want.whole;
+        let same = |w: &Wish| w.key == wish.key && w.target == wish.target && w.captions == wish.captions;
+        self.dubbing.later.retain(|(w, _)| !same(w));
         // Another language of the same film waits its turn: nothing half made is thrown aside.
         let busy = self.state.making.as_ref().is_some_and(|m| m.problem.is_none());
-        if let Some(now) = self.dubbing.wish.as_ref().filter(|w| whole && busy && w.want.whole && w.key == wish.key && !same_dub(w)) {
-            let name = |code: &str| anuvox_core::lang::name(code).unwrap_or("the dub").to_string();
-            let said = format!("{} is prepared after {}", name(language), name(&now.target));
+        if let Some(now) = self.dubbing.wish.as_ref().filter(|w| whole && busy && w.want.whole && w.key == wish.key && !same(w)) {
+            let said = if now.captions || wish.captions {
+                format!("{} {} after {}", what(&wish), if wish.captions { "come" } else { "comes" }, what(now))
+            } else {
+                let name = |code: &str| anuvox_core::lang::name(code).unwrap_or("the dub").to_string();
+                format!("{} is prepared after {}", name(&wish.target), name(&now.target))
+            };
             self.dubbing.later.push_back((wish, self.state.title.clone()));
             self.show_line();
             self.notice(said);
             return Ok(());
         }
+        let maker = self.dubbing.maker.as_mut().context("dubs cannot be made here")?;
         maker.wish(Some(wish.clone()));
-        if let Some(other) = self.dubbing.wish.take_if(|w| w.want.whole && !same_dub(w)) {
+        // What is made for watching comes back only after subtitles: of two dubs one is heard.
+        if let Some(other) = self.dubbing.wish.take_if(|w| (w.want.whole || wish.captions && w.key == wish.key) && !same(w)) {
             self.dubbing.later.push_front((other, std::mem::take(&mut self.dubbing.title)));
         }
         self.dubbing.title.clone_from(&self.state.title);
         self.dubbing.moved = false;
-        let done = self.state.making.take().filter(|m| m.language == language && self.dubbing.wish.as_ref().is_some_and(|w| w.same(&wish))).map_or(0.0, |m| m.done);
-        self.state.making = Some(Making { title: self.state.title.clone(), here: true, language: language.into(), whole, step: None, done, problem: None });
+        let done = self.state.making.take().filter(|_| self.dubbing.wish.as_ref().is_some_and(|w| w.same(&wish))).map_or(0.0, |m| m.done);
+        self.state.making =
+            Some(Making { title: self.state.title.clone(), here: true, language: wish.target.clone(), captions: wish.captions, whole, step: None, done, problem: None });
         self.dubbing.wish = Some(wish);
         self.show_line();
+        Ok(())
+    }
+
+    /// Makes subtitles for the open film and shows them, or shows those that are there.
+    pub(super) fn make_subtitles(&mut self, language: &str) -> Result<()> {
+        let item = self.item.as_ref().context("nothing is open")?;
+        let (key, film) = (item.key.clone(), PathBuf::from(&item.source));
+        anuvox_core::lang::target(language)?;
+        if let Some(m) = self.state.made_subtitles.iter().find(|m| m.language == language).cloned() {
+            self.show_made(&m.file, true)?;
+            if m.whole {
+                return Ok(());
+            }
+        }
+        if !self.can_dub() {
+            bail!("subtitles cannot be made here");
+        }
+        if self.state.site.as_ref().is_some_and(|s| s.live) {
+            bail!("live streams cannot have subtitles made yet");
+        }
+        self.dubbing.again += u32::from(self.state.making.as_ref().is_some_and(|m| m.problem.is_some()));
+        self.begin(Wish {
+            film,
+            track: self.heard_track(),
+            target: language.into(),
+            again: self.dubbing.again,
+            origin: Origin::Best,
+            version: None,
+            source: self.dubbing.spoken.as_ref().filter(|(k, _)| *k == key).map(|s| s.1.clone()),
+            voices: None,
+            captions: true,
+            want: Want { position: self.state.position, jumps: 0, whole: true },
+            key,
+        })
+    }
+
+    /// Reads again which subtitles were made for the open film.
+    pub(super) fn list_made(&mut self) {
+        let track = self.heard_track();
+        self.state.made_subtitles = self.item.as_ref().map_or(vec![], |i| anuvox_core::captions::made(&self.cache, &i.key, track));
+    }
+
+    /// Takes the subtitles in this file into the film, or what is new in them. `choose` shows
+    /// them; otherwise that stays as it is.
+    fn show_made(&mut self, file: &Path, choose: bool) -> Result<()> {
+        let name = file.to_string_lossy().into_owned();
+        let tracks = self.mpv.get("track-list")?;
+        let known = tracks.as_array().into_iter().flatten().find(|t| t["type"] == "sub" && t["external-filename"] == name.as_str());
+        let shown = known.is_some_and(|t| t["selected"] == true);
+        let first = known.is_none();
+        if let Some(id) = known.and_then(|t| t["id"].as_i64()) {
+            // mpv reads a file once. Out and in again it keeps its place among the tracks.
+            self.mpv.command(&["sub-remove", &id.to_string()])?;
+        }
+        self.add_file(Added { subtitle: true, file: name }, if choose || shown || first { "select" } else { "auto" })
+    }
+
+    /// Deletes the subtitles made for the open film; those being made are stopped.
+    pub(super) fn delete_made(&mut self) -> Result<()> {
+        let key = self.item.as_ref().context("nothing is open")?.key.clone();
+        self.dubbing.later.retain(|(w, _)| !(w.captions && w.key == key));
+        if self.dubbing.wish.as_ref().is_some_and(|w| w.captions && w.key == key) {
+            self.next_in_line();
+        }
+        let tracks = self.mpv.get("track-list")?;
+        for m in std::mem::take(&mut self.state.made_subtitles) {
+            let name = m.file.to_string_lossy().into_owned();
+            for t in tracks.as_array().into_iter().flatten().filter(|t| t["type"] == "sub" && t["external-filename"] == name.as_str()) {
+                self.mpv.command(&["sub-remove", &t["id"].to_string()])?;
+            }
+            self.item.iter_mut().for_each(|i| i.added.retain(|a| a.file != name));
+            std::fs::remove_file(&m.file).with_context(|| format!("cannot delete {name}"))?;
+        }
+        self.show_line();
+        self.list_made();
+        self.changed = true;
         Ok(())
     }
 
     /// Which languages of the open film wait to be prepared.
     fn show_line(&mut self) {
         let here = self.item.as_ref().map(|i| i.key.as_str());
-        self.state.dubs_in_line = self.dubbing.later.iter().filter(|(w, _)| Some(w.key.as_str()) == here).map(|(w, _)| w.target.clone()).collect();
+        let waiting = |captions| self.dubbing.later.iter().map(|l| &l.0).filter(|w| Some(w.key.as_str()) == here && w.captions == captions).map(|w| w.target.clone()).collect();
+        (self.state.dubs_in_line, self.state.subtitles_in_line) = (waiting(false), waiting(true));
     }
 
     /// Nothing is made any more, except what had to step aside for this.
@@ -213,7 +318,8 @@ impl Controller {
         maker.wish(later.as_ref().map(|l| l.0.clone()));
         if let Some((wish, title)) = later {
             let here = self.item.as_ref().is_some_and(|i| i.key == wish.key);
-            self.state.making = Some(Making { title: title.clone(), here, language: wish.target.clone(), whole: true, step: None, done: 0.0, problem: None });
+            self.state.making =
+                Some(Making { title: title.clone(), here, language: wish.target.clone(), captions: wish.captions, whole: wish.want.whole, step: None, done: 0.0, problem: None });
             (self.dubbing.wish, self.dubbing.title) = (Some(wish), title);
         }
         self.show_line();
@@ -241,7 +347,7 @@ impl Controller {
         self.dubbing.spoken = Some((key, code.into()));
         // By listening, as the newest version was made.
         self.dubbing.chosen = None;
-        let making = self.state.making.as_ref().filter(|m| m.here).map(|m| (m.language.clone(), m.whole));
+        let making = self.state.making.as_ref().filter(|m| m.here && !m.captions).map(|m| (m.language.clone(), m.whole));
         let heard = if let Sound::Dub(l) = &self.state.sound { Some((l.clone(), false)) } else { None };
         match making.or(heard) {
             Some((language, whole)) => self.make_dub(&language, whole),
@@ -251,8 +357,9 @@ impl Controller {
 
     /// The dub being made, if it stopped with a problem, asked for again: that counts as new.
     pub(super) fn dub_again(&mut self) -> Result<()> {
-        match self.state.making.as_ref().filter(|m| m.here && m.problem.is_some()).map(|m| (m.language.clone(), m.whole)) {
-            Some((language, whole)) => self.make_dub(&language, whole),
+        match self.state.making.as_ref().filter(|m| m.here && m.problem.is_some()).map(|m| (m.language.clone(), m.whole, m.captions)) {
+            Some((language, _, true)) => self.make_subtitles(&language),
+            Some((language, whole, false)) => self.make_dub(&language, whole),
             None => Ok(()),
         }
     }
@@ -262,7 +369,7 @@ impl Controller {
         let key = self.item.as_ref().context("nothing is open")?.key.clone();
         self.dubbing.voices = Some((key, each));
         self.dubbing.chosen = None;
-        let making = self.state.making.as_ref().filter(|m| m.here).map(|m| (m.language.clone(), m.whole));
+        let making = self.state.making.as_ref().filter(|m| m.here && !m.captions).map(|m| (m.language.clone(), m.whole));
         let heard = if let Sound::Dub(l) = &self.state.sound { Some((l.clone(), false)) } else { None };
         match making.or(heard) {
             Some((language, whole)) => self.make_dub(&language, whole),
@@ -275,7 +382,7 @@ impl Controller {
         let key = self.item.as_ref().context("nothing is open")?.key.clone();
         self.dubbing.origin = Some((key.clone(), if subtitles { Origin::Subtitles(None) } else { Origin::Speech }));
         self.dubbing.chosen = None; // a new version is made
-        let making = self.state.making.as_ref().filter(|m| m.here).map(|m| (m.language.clone(), m.whole));
+        let making = self.state.making.as_ref().filter(|m| m.here && !m.captions).map(|m| (m.language.clone(), m.whole));
         let heard = if let Sound::Dub(l) = &self.state.sound { Some((l.clone(), false)) } else { None };
         match making.or(heard) {
             Some((language, whole)) => self.make_dub(&language, whole),
@@ -297,9 +404,15 @@ impl Controller {
         self.dubbing.impatient = true;
     }
 
+    /// A dub for watching that waits is of no more use.
+    pub(super) fn nobody_watches(&mut self) {
+        self.dubbing.later.retain(|(w, _)| w.want.whole);
+    }
+
     /// The open film is left. A dub for watching it is of no more use; one of the whole film
     /// is made to its end.
     pub(super) fn leave_dub(&mut self) {
+        self.nobody_watches();
         if self.dubbing.wish.as_ref().is_some_and(|w| !w.want.whole) {
             self.next_in_line();
         } else if let Some(m) = &mut self.state.making {
@@ -309,6 +422,8 @@ impl Controller {
         (self.state.waiting_for_dub, self.state.dub_from, self.state.dub_spoken) = (false, None, None);
         self.state.dub_ready.clear();
         self.state.dubs_in_line.clear();
+        self.state.subtitles_in_line.clear();
+        self.state.made_subtitles.clear();
         self.read_script(None);
     }
 
@@ -341,16 +456,16 @@ impl Controller {
 
     fn take_news(&mut self, news: News) {
         // News about work that was called off may still be on its way.
-        let wanted = |key: &str, target: &str| self.dubbing.wish.as_ref().is_some_and(|w| w.key == key && w.target == target);
+        let wanted = |key: &str, target: &str, captions: bool| self.dubbing.wish.as_ref().is_some_and(|w| w.key == key && w.target == target && w.captions == captions);
         match news {
-            News::Grown { key, dub, step, done } if wanted(&key, &dub.target) => {
+            News::Grown { key, dub, step, done } if wanted(&key, &dub.target, false) => {
                 if let Some(m) = &mut self.state.making {
                     (m.step, m.problem, m.done) = (Some(step), None, done);
                 }
                 self.take_dub(&key, dub);
                 self.changed = true;
             }
-            News::Finished { key, dub } if wanted(&key, &dub.target) => {
+            News::Finished { key, dub } if wanted(&key, &dub.target, false) => {
                 let name = anuvox_core::lang::name(&dub.target).unwrap_or(&dub.target);
                 let ready = format!("The {name} dub of {} is ready", self.dubbing.title);
                 if self.dubbing.wish.as_ref().is_some_and(|w| w.want.whole) {
@@ -363,7 +478,7 @@ impl Controller {
                 }
                 self.changed = true;
             }
-            News::Failed { key, target, reason, again_in } if wanted(&key, &target) && again_in.is_none() && self.read_in_vain(&key) => {
+            News::Failed { key, target, captions: false, reason, again_in } if wanted(&key, &target, false) && again_in.is_none() && self.read_in_vain(&key) => {
                 // The subtitles that were asked for cannot be used: the dub goes on as it was made.
                 self.dubbing.origin = None;
                 let mut why = reason.chars();
@@ -374,7 +489,25 @@ impl Controller {
                 }
                 self.changed = true;
             }
-            News::Failed { key, target, reason, again_in } if wanted(&key, &target) => {
+            News::Captions { key, target, file, step, done, whole } if wanted(&key, &target, true) => {
+                if let Some(m) = &mut self.state.making {
+                    (m.step, m.problem, m.done) = (Some(step), None, done);
+                }
+                if self.item.as_ref().is_some_and(|i| i.key == key) {
+                    if let Err(e) = self.show_made(&file, false) {
+                        tracing::warn!("the subtitles cannot be shown: {e:#}");
+                    }
+                    self.list_made();
+                }
+                if whole {
+                    let name = anuvox_core::lang::name(&target).unwrap_or(&target);
+                    let ready = format!("The {name} subtitles of {} are ready", self.dubbing.title);
+                    self.next_in_line();
+                    self.notice(ready);
+                }
+                self.changed = true;
+            }
+            News::Failed { key, target, captions, reason, again_in } if wanted(&key, &target, captions) => {
                 let when = match again_in.map(|t| t.as_secs().div_ceil(60)) {
                     None => String::new(),
                     Some(1) => ". Trying again in a minute".into(),
@@ -383,7 +516,7 @@ impl Controller {
                 if let Some(m) = &mut self.state.making {
                     m.problem = Some(reason.clone());
                 }
-                self.notice(format!("The dub stopped: {reason}{when}"));
+                self.notice(format!("The {} stopped: {reason}{when}", if captions { "subtitles" } else { "dub" }));
             }
             _ => {}
         }
@@ -441,7 +574,7 @@ impl Controller {
         let d = self.cache.dubs(&key)?.into_iter().find(|d| d.id == id).context("this film has no dub with that number")?.dub;
         let origin = d.subtitles.as_ref().map_or(Origin::Speech, |s| Origin::Subtitles(Some(s.pick.clone())));
         // What is being made for watching belongs to another version; a whole film goes on.
-        if self.state.making.as_ref().is_some_and(|m| m.here && !m.whole && m.language == d.target) {
+        if self.state.making.as_ref().is_some_and(|m| m.here && !m.captions && !m.whole && m.language == d.target) {
             self.next_in_line();
         }
         // Made by listening: in the language named then, or found by listening.
@@ -459,7 +592,7 @@ impl Controller {
             bail!("the version that is heard cannot be deleted");
         }
         // What is made goes on with a chosen version, or with the one the settings name.
-        let made_now = self.dubbing.wish.as_ref().is_some_and(|w| w.key == key && w.version.as_ref().is_none_or(|v| *v == d.made_with));
+        let made_now = self.dubbing.wish.as_ref().is_some_and(|w| w.key == key && !w.captions && w.version.as_ref().is_none_or(|v| *v == d.made_with));
         if d.ready.is_some() && made_now && self.state.making.as_ref().is_some_and(|m| m.here && m.language == d.target) {
             bail!("this version may be the one that is being made. Stop that first");
         }
@@ -531,7 +664,7 @@ impl Controller {
     fn wait_for_dub(&mut self) {
         let s = &self.state;
         let Some(dub) = &self.dubbing.playing else { return };
-        let coming = s.making.as_ref().is_some_and(|m| m.here && m.problem.is_none() && s.sound == Sound::Dub(m.language.clone()));
+        let coming = s.making.as_ref().is_some_and(|m| m.here && !m.captions && m.problem.is_none() && s.sound == Sound::Dub(m.language.clone()));
         let wanted = self.settings.dub.wait && !self.dubbing.impatient && s.mode != Mode::Original && (s.speed - 1.0).abs() < 1e-3;
         let until = dub.ready_until(s.position).unwrap_or(s.position);
         let to_the_end = until >= s.duration - 0.5 || s.position >= s.duration - 0.5;

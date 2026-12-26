@@ -4,6 +4,7 @@
 use anuvox_core::{
     Line,
     cache::{Cache, key},
+    captions,
     config::{DubConfig, PlayerConfig},
     dubber::{Dubber, News, Wish},
     engine::Audio,
@@ -77,6 +78,7 @@ scenarios! {
     never_stands_still_without_need
     a_dub_goes_with_its_film
     prepares_one_language_after_the_other
+    makes_subtitles_and_shows_them
     subtitles_that_came_by_themselves_go_with_the_original
     repeats_a_part_of_one_film_only
     the_sleep_timer_pauses_and_stops
@@ -859,7 +861,13 @@ fn a_dub_is_made_from_subtitles_or_by_listening(connect: Connect) {
     c.apply(C::DubFrom { subtitles: true });
     let wish = maker.last().unwrap();
     assert_eq!(wish.origin, Origin::Subtitles(None));
-    maker.say(News::Failed { key: wish.key.clone(), target: "bn".into(), reason: "its subtitles cannot be used (they belong to another cut of the film)".into(), again_in: None });
+    maker.say(News::Failed {
+        key: wish.key.clone(),
+        target: "bn".into(),
+        captions: false,
+        reason: "its subtitles cannot be used (they belong to another cut of the film)".into(),
+        again_in: None,
+    });
     until(&mut c, 2.0, "it goes on by listening", |s| s.notice.as_ref().is_some_and(|n| n.1.starts_with("Its subtitles cannot be used") && n.1.ends_with("listened to instead")));
     let (wish, making) = (maker.last().unwrap(), c.state().making.clone().unwrap());
     assert!(wish.origin == Origin::Best && making.problem.is_none() && making.here, "{wish:?} {making:?}");
@@ -969,7 +977,7 @@ fn never_stands_still_without_need(connect: Connect) {
     held(&mut c);
     let key = maker.last().unwrap().key;
     let again_in = Some(Duration::from_secs(900));
-    maker.say(News::Failed { key, target: "bn".into(), reason: "Claude: limit".into(), again_in });
+    maker.say(News::Failed { key, target: "bn".into(), captions: false, reason: "Claude: limit".into(), again_in });
     runs(&mut c, "a problem does not stop the film");
     assert!(notice(c.state()).contains("limit. Trying again in 15 minutes"), "{}", notice(c.state()));
     assert_eq!(c.state().making.as_ref().unwrap().problem.as_deref(), Some("Claude: limit"));
@@ -977,7 +985,7 @@ fn never_stands_still_without_need(connect: Connect) {
     c.apply(dub());
     assert_eq!(maker.last().unwrap().again, 1);
     // So does a key entered after a failure; without a problem it changes nothing.
-    maker.say(News::Failed { key: maker.last().unwrap().key, target: "bn".into(), reason: "S has no key yet".into(), again_in: Some(Duration::from_secs(60)) });
+    maker.say(News::Failed { key: maker.last().unwrap().key, target: "bn".into(), captions: false, reason: "S has no key yet".into(), again_in: Some(Duration::from_secs(60)) });
     runs(&mut c, "the key is missing");
     c.apply(C::DubAgain);
     assert_eq!(maker.last().unwrap().again, 2);
@@ -1049,6 +1057,56 @@ fn prepares_one_language_after_the_other(connect: Connect) {
     maker.say(News::Finished { key: wish.key, dub: Arc::new(p.lines("bn", &[2.0], None)) });
     until(&mut c, 2.0, "the next language", |s| s.making.as_ref().is_some_and(|m| m.language == "hi" && m.here) && s.dubs_in_line.is_empty());
     assert_eq!(made(&maker).as_deref(), Some("hi"));
+    close(c);
+}
+
+fn makes_subtitles_and_shows_them(connect: Connect) {
+    let p = Place::new(connect);
+    let film = p.film("film.mkv", 40.0, &["jpn"]);
+    let (mut c, maker) = (p.player(), Maker::default());
+    c.use_dubber(Box::new(maker.clone()));
+    open(&mut c, &[&film]);
+    c.apply(C::Sound { to: Sound::Dub("hi".into()) });
+    c.apply(C::MakeSubtitles { to: "bn".into() });
+    let wish = maker.last().unwrap();
+    assert!(wish.captions && wish.target == "bn" && c.state().making.as_ref().is_some_and(|m| m.captions && m.here));
+    // The dub that is watched comes back afterwards; other languages wait.
+    c.apply(C::MakeSubtitles { to: "en".into() });
+    assert_eq!((c.state().subtitles_in_line.clone(), c.state().dubs_in_line.clone()), (vec!["en".to_string()], vec!["hi".to_string()]));
+    let cache = p.cache();
+    let file = captions::file(&cache, &wish.key, 0, "bn");
+    let line = |id: u32| Line { id, start: f64::from(id), end: f64::from(id) + 0.9, text: format!("line {id}"), speaker: None };
+    let grow = |lines: u32, whole: bool| {
+        let made = captions::Captions { lines: (1..=lines).map(line).collect(), step: Step::Translating, done: if whole { 1.0 } else { 0.5 }, whole };
+        captions::save(&cache, &file, &made).unwrap();
+        maker.say(News::Captions { key: wish.key.clone(), target: "bn".into(), file: file.clone(), step: made.step, done: made.done, whole });
+    };
+    grow(3, false);
+    let shown =
+        |s: &State| s.tracks.iter().any(|t| t.kind == TrackKind::Subtitle && t.selected && t.language.as_deref() == Some("bn") && t.title.as_deref() == Some("Made by Anuvox"));
+    until(&mut c, 3.0, "they are listed and shown", shown);
+    // Switched off by hand they stay off while they grow.
+    c.apply(C::Subtitle { track: 0 });
+    until(&mut c, 3.0, "off", |s| s.selected(TrackKind::Subtitle) == 0);
+    grow(6, false);
+    until(&mut c, 3.0, "the new ones are taken in", |s| s.made_subtitles.len() == 1);
+    run(&mut c, 0.3);
+    assert_eq!((c.state().selected(TrackKind::Subtitle), c.state().tracks.iter().filter(|t| t.kind == TrackKind::Subtitle).count()), (0, 1), "once, and off");
+    c.apply(C::MakeSubtitles { to: "bn".into() });
+    until(&mut c, 3.0, "shown again", shown);
+    grow(9, true);
+    until(&mut c, 3.0, "the next job", |s| s.made_subtitles.iter().any(|m| m.whole) && s.making.as_ref().is_some_and(|m| m.language != "bn"));
+    until(&mut c, 3.0, "still shown", shown);
+    assert_eq!(notice(c.state()), "The Bengali subtitles of film are ready");
+    assert!(maker.last().is_some_and(|w| w.target == "hi" && !w.captions && !w.want.whole), "the dub goes on");
+    close(c);
+    // They come back with the film, and go when they are deleted.
+    let mut c = p.player();
+    open(&mut c, &[&film]);
+    until(&mut c, 3.0, "shown the next time", shown);
+    c.apply(C::DeleteMadeSubtitles);
+    until(&mut c, 3.0, "gone", |s| s.made_subtitles.is_empty() && !s.tracks.iter().any(|t| t.kind == TrackKind::Subtitle));
+    assert!(!file.exists());
     close(c);
 }
 

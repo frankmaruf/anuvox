@@ -38,6 +38,7 @@ fn main() -> anyhow::Result<()> {
         version: None,
         source: None,
         voices: None,
+        captions: false,
         want: Want { position: start, ..Want::default() },
     };
     let began = Instant::now();
@@ -66,6 +67,7 @@ fn main() -> anyhow::Result<()> {
                     println!("{:6.1} s: all done", began.elapsed().as_secs_f64());
                     until = f64::INFINITY;
                 }
+                News::Captions { .. } => {}
                 News::Failed { reason, .. } => anyhow::bail!(reason),
             }
         }

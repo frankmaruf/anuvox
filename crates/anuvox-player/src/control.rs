@@ -104,7 +104,14 @@ pub enum Command {
     PrepareDub {
         to: String,
     },
-    /// Stops making a dub. What is finished stays.
+    /// Makes subtitles for the open film by listening to it, in a language Anuvox dubs into, and
+    /// shows them as they come. Those that are there already are only shown (FR-SUB).
+    MakeSubtitles {
+        to: String,
+    },
+    /// Deletes the subtitles Anuvox has made for the open film.
+    DeleteMadeSubtitles,
+    /// Stops making a dub or subtitles. What is finished stays.
     StopDub,
     /// A dub that stopped with a problem is tried again at once, for example after a key was
     /// entered, which changes nothing the studio watches. Nothing else is done.
@@ -285,6 +292,9 @@ pub struct Track {
     /// For example "5.1".
     pub channels: Option<String>,
     pub external: bool,
+    /// Where it comes from, when it is no part of the film's own file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
     pub selected: bool,
 }
 
@@ -344,6 +354,9 @@ pub struct Making {
     /// It is the open film.
     pub here: bool,
     pub language: String,
+    /// Subtitles, not a dub.
+    #[serde(default)]
+    pub captions: bool,
     /// All of it, not only what is being watched.
     pub whole: bool,
     pub step: Option<Step>,
@@ -416,6 +429,12 @@ pub struct State {
     /// Languages of the open film that are prepared after the one that is being made.
     #[serde(default)]
     pub dubs_in_line: Vec<String>,
+    /// Languages of its subtitles that are made later.
+    #[serde(default)]
+    pub subtitles_in_line: Vec<String>,
+    /// The subtitles Anuvox has made for the open film.
+    #[serde(default)]
+    pub made_subtitles: Vec<anuvox_core::captions::Made>,
     /// The film stands still until the next words are dubbed. It still counts as playing.
     pub waiting_for_dub: bool,
     /// Subtitles the dub that is heard was made from, for people: "the English subtitles".
@@ -482,6 +501,8 @@ impl Default for State {
             can_dub: false,
             making: None,
             dubs_in_line: vec![],
+            subtitles_in_line: vec![],
+            made_subtitles: vec![],
             waiting_for_dub: false,
             dub_from: None,
             dub_spoken: None,

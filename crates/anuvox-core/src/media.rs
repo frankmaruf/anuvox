@@ -270,6 +270,62 @@ impl Media {
         self.path.with_extension("anuvox.mkv")
     }
 
+    /// Writes a copy with these subtitle files as more tracks. Nothing is encoded again, and the
+    /// original file is only ever read. `stop` ends it early; nothing is left behind then.
+    pub fn write_subtitled(&self, out: &Path, files: &[(PathBuf, Lang)], stop: &AtomicBool) -> Result<()> {
+        if files.is_empty() {
+            bail!("there are no whole subtitles to put into it");
+        }
+        let dir = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let tmp = tempfile::Builder::new().prefix(".anuvox-").suffix(".mkv").tempfile_in(dir).with_context(|| format!("cannot write to {}", dir.display()))?;
+        let mut errors = tempfile::tempfile()?;
+        let mut c = crate::start::program("ffmpeg");
+        c.args(["-nostdin", "-v", "error", "-y", "-i"]).arg(input(&self.path));
+        for (file, _) in files {
+            c.args(["-f", "srt", "-i"]).arg(input(file));
+        }
+        c.args(["-map", "0:v?", "-map", "0:a?", "-map", "0:s?"]);
+        for n in 1..=files.len() {
+            c.args(["-map".to_string(), format!("{n}:s")]);
+        }
+        c.args(["-map", "0:t?", "-c", "copy"]);
+        for (i, _) in self.subtitles.iter().enumerate().filter(|(_, t)| t.codec == "mov_text") {
+            c.args([format!("-c:s:{i}"), "srt".into()]); // Matroska has no mov_text
+        }
+        for (i, (_, lang)) in files.iter().enumerate() {
+            let n = self.subtitles.len() + i;
+            c.args([format!("-metadata:s:s:{n}"), format!("language={}", lang.iso3)]);
+            c.args([format!("-metadata:s:s:{n}"), format!("title={} (made by Anuvox)", lang.name)]);
+        }
+        let mut child = c
+            .args(["-f", "matroska"])
+            .arg(tmp.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(errors.try_clone()?)
+            .spawn()
+            .context("cannot start ffmpeg. Is it installed?")?;
+        let status = loop {
+            if stop.load(Relaxed) {
+                child.kill().ok();
+                child.wait().ok();
+                bail!("stopped");
+            }
+            match child.try_wait()? {
+                Some(s) => break s,
+                None => std::thread::sleep(std::time::Duration::from_millis(50)),
+            }
+        };
+        if !status.success() {
+            let mut text = String::new();
+            errors.seek(SeekFrom::Start(0))?;
+            errors.read_to_string(&mut text).ok();
+            bail!("writing the copy failed: {}", text.trim());
+        }
+        tmp.persist(out)?;
+        Ok(())
+    }
+
     /// Writes a copy with the mixed dub as an additional audio track. Every existing track
     /// is copied without re-encoding, and the original file is only ever read.
     ///
@@ -412,6 +468,29 @@ mod tests {
         media.write_dubbed(&out, crate::lang::target("en").unwrap(), Mixer::new(vec![], 0.15), &AtomicBool::new(false)).unwrap();
         let (original, added) = (first_sound(&out, 0), first_sound(&out, 1));
         assert!((original - added).abs() < 0.02 && (original - 1.5).abs() < 0.02, "original {original}, added {added}");
+    }
+
+    #[test]
+    fn a_copy_holds_made_subtitles_and_the_film_stays_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path().join("film.mp4");
+        run(Command::new("ffmpeg")
+            .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=s=64x64:r=10:d=4", "-f", "lavfi", "-i", "sine=f=400:d=4", "-c:v", "mpeg4", "-c:a", "aac"])
+            .arg(input(&film)))
+        .unwrap();
+        let before = std::fs::read(&film).unwrap();
+        let media = Media::open(&film).unwrap();
+        let line = crate::Line { id: 1, start: 1.0, end: 2.0, text: "হ্যাঁ".into(), speaker: None };
+        let files: Vec<_> = ["bn", "en"].map(|l| (dir.path().join(format!("a.{l}.srt")), crate::lang::target(l).unwrap())).into();
+        files.iter().for_each(|(f, _)| std::fs::write(f, crate::srt::write(std::slice::from_ref(&line))).unwrap());
+        let out = media.dubbed_path();
+        media.write_subtitled(&out, &files, &AtomicBool::new(false)).unwrap();
+        let copy = Media::open(&out).unwrap();
+        assert_eq!(copy.subtitles.iter().map(|s| s.language.clone().unwrap_or_default()).collect::<Vec<_>>(), ["ben", "eng"]);
+        assert_eq!((copy.audio_tracks, std::fs::read(&film).unwrap() == before), (1, true));
+        assert!(media.write_subtitled(&dir.path().join("b.mkv"), &files, &AtomicBool::new(true)).is_err());
+        assert!(media.write_subtitled(&dir.path().join("b.mkv"), &[], &AtomicBool::new(false)).is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 4, "nothing half written is left");
     }
 
     #[test]

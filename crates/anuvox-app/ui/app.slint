@@ -321,7 +321,22 @@ export component App inherits Window {
             Gap { }
             if Player.subtitles.length > 0: Stepper { name: "Later or earlier"; typed: true; value: Player.subtitle-delay; step(n) => { Player.step("subtitle-delay", n); } written(t) => { Player.write-delay("subtitle-delay", t); } }
             if Player.subtitles.length > 0: Stepper { name: "Size"; value: Player.subtitle-size; step(n) => { Player.step("subtitle-size", n); } }
-            HorizontalLayout { padding-left: 10px; padding-right: 10px; Option { name: "Add a subtitle file"; icon: Icons.folder; chosen => { root.menu = ""; Player.browse("subtitle"); } } }
+            VerticalLayout { padding-left: 10px; padding-right: 10px; spacing: 2px;
+                if Player.can-dub || Player.made-subtitles > 0: Option { name: "Make subtitles"; note: Player.making && Player.making-captions ? Player.making-text : "Heard and translated by AI, in English, Hindi or Bengali"; icon: Icons.subtitles; chosen => { root.menu = "captions"; }
+                    Icon { x: parent.width - 34px; y: (parent.height - self.height) / 2; size: 18px; d: "M9.5 6 L15.5 12 L9.5 18"; tint: Theme.text2; } }
+                Option { name: "Add a subtitle file"; icon: Icons.folder; chosen => { root.menu = ""; Player.browse("subtitle"); } } }
+        }
+        if root.menu == "captions": Menu {
+            title: "Make subtitles in";
+            blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
+            most: parent.menu-bottom - 12px; x: parent.under(118px, self.width); y: parent.menu-bottom - self.height;
+            Options { rows: Player.to-caption; chosen(id) => { root.menu = "subtitles"; Player.make-subtitles(id); } }
+            if Player.made-subtitles > 0 || (Player.making && Player.making-captions): Gap { }
+            VerticalLayout { padding-left: 10px; padding-right: 10px; spacing: 2px;
+                if Player.can-save-subtitles: Option { name: "Save a copy with these subtitles"; note: "Inside the file, for every player. The film stays"; icon: "M12 4 v10.5 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 h14"; chosen => { root.menu = ""; Player.save-subtitled(); } }
+                if Player.making && Player.making-captions: Option { name: "Stop"; note: "What is made stays"; icon: Icons.close; chosen => { Player.act("stop_dub"); } }
+                if Player.made-subtitles > 0: Option { name: "Delete those of this film"; note: "To have them made anew, or not at all"; icon: Icons.close; chosen => { root.menu = "subtitles"; Player.act("delete-subtitles"); } }
+            }
         }
         if root.menu == "speed": Menu {
             title: "Speed"; width: 220px;

@@ -546,6 +546,20 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             let said = app.global::<Player>().get_notice();
             said.strip_prefix("Saved ").is_some_and(|p| p.ends_with(".anuvox.mkv") && std::path::Path::new(p).exists())
         })),
+        ("subtitles-to-make", 700, Box::new(|app| app.set_menu("captions".into())), Box::new(|app| app.get_menu() == "captions" && app.global::<Player>().get_to_caption().row_count() == 3)),
+        ("subtitles-made", 25000, Box::new(|app| app.global::<Player>().invoke_make_subtitles(0)), Box::new(move |app| {
+            let listed = app.global::<Player>().get_subtitles().iter().any(|r| r.on && r.name == "Bengali" && r.note.starts_with("Made by Anuvox"));
+            listed && state().making.is_none() && state().made_subtitles.iter().any(|m| m.whole)
+        })),
+        ("subtitles-listed", 700, Box::new(|app| app.set_menu("subtitles".into())), Box::new(|app| app.get_menu() == "subtitles")),
+        ("subtitles-copy-saved", 6000, Box::new(|app| {
+            app.set_menu("captions".into());
+            app.global::<Player>().invoke_save_subtitled();
+        }), Box::new(|app| {
+            let said = app.global::<Player>().get_notice();
+            said.strip_prefix("Saved ").is_some_and(|p| p.ends_with(".mkv") && std::path::Path::new(p).exists())
+        })),
+        ("subtitles-deleted", 1000, Box::new(|app| app.global::<Player>().invoke_act("delete-subtitles".into())), Box::new(move |_| state().made_subtitles.is_empty())),
         ("dub-off", 500, Box::new(|app| {
             point(app, 640.0, 300.0);
             app.window().dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });

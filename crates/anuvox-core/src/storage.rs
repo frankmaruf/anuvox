@@ -59,7 +59,7 @@ impl Kept {
 
 /// Where the subtitles are that Anuvox has made.
 pub fn made_subtitles(dirs: &Dirs) -> PathBuf {
-    dirs.data.join("made-subtitles")
+    dirs.data.join(crate::captions::FOLDER)
 }
 
 /// How much there is of a kind.

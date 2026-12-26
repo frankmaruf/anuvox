@@ -34,7 +34,7 @@ const VERSION: &str = "pieces-1";
 const NUMBERS: u32 = 1000;
 /// How much is made ahead of the film. Less, and talkative scenes catch up with the voice.
 const AHEAD: f64 = 300.0;
-const LINES_PER_BATCH: usize = 40;
+pub(crate) const LINES_PER_BATCH: usize = 40;
 /// Recognition runs this many windows at a time, so that the voice can come in between.
 const WINDOWS_PER_RUN: usize = 4;
 /// A jump makes the voice turn to the new place when that needs words within this time.
@@ -162,8 +162,8 @@ impl Sound {
 #[derive(Clone, Debug)]
 pub(crate) struct Heard {
     start: f64,
-    end: f64,
-    transcript: String,
+    pub end: f64,
+    pub transcript: String,
     pub lines: Vec<Line>,
 }
 
@@ -443,7 +443,7 @@ impl<'a> Ear<'a> {
     }
 
     /// The piece that holds this time.
-    async fn at(&self, t: f64) -> Result<usize> {
+    pub async fn at(&self, t: f64) -> Result<usize> {
         let near = ((t / PIECE) as usize).min(self.count() - 1);
         if t < self.border(near).await? {
             return Ok(near - 1);
@@ -647,6 +647,28 @@ impl Voice<'_> {
     fn id(&self) -> String {
         self.get().id()
     }
+}
+
+/// Asks for a translation, a few times if it goes wrong, and keeps the names it has settled on.
+pub(crate) async fn ask(translator: &mut dyn Translator, cache: &Cache, media: &str, target: &str, batch: &[TranslateItem], patient: bool) -> Result<Vec<(u32, String)>> {
+    let mut wait = Duration::from_millis(500);
+    for left in (0..if patient { 3 } else { 1 }).rev() {
+        match translator.translate(batch).await {
+            Ok(rows) => {
+                let terms = translator.terms();
+                if !terms.is_empty() {
+                    cache.keep(&format!("terms {media} {target}"), &terms)?;
+                }
+                return Ok(rows);
+            }
+            // Used up or hopeless: asking again at once changes nothing.
+            Err(e) if left == 0 || e.is::<crate::engine::UsedUp>() || e.is::<crate::engine::Hopeless>() => return Err(e),
+            Err(e) => tracing::warn!("translation failed, trying again: {e:#}"),
+        }
+        tokio::time::sleep(wait).await;
+        wait *= 6;
+    }
+    bail!("no answer")
 }
 
 /// A dub on its way. Its three stages run side by side, each with a piece of its own.
@@ -984,25 +1006,7 @@ impl Work<'_> {
     }
 
     async fn ask(&self, batch: &[TranslateItem], patient: bool) -> Result<Vec<(u32, String)>> {
-        let mut translator = self.translator.lock().await;
-        let mut wait = Duration::from_millis(500);
-        for left in (0..if patient { 3 } else { 1 }).rev() {
-            match translator.translate(batch).await {
-                Ok(rows) => {
-                    let terms = translator.terms();
-                    if !terms.is_empty() {
-                        self.cache.keep(&format!("terms {} {}", self.ear.media.id, self.target.code), &terms)?;
-                    }
-                    return Ok(rows);
-                }
-                // Used up or hopeless: asking again at once changes nothing.
-                Err(e) if left == 0 || e.is::<crate::engine::UsedUp>() || e.is::<crate::engine::Hopeless>() => return Err(e),
-                Err(e) => tracing::warn!("translation failed, trying again: {e:#}"),
-            }
-            tokio::time::sleep(wait).await;
-            wait *= 6;
-        }
-        bail!("no answer")
+        ask(&mut **self.translator.lock().await, self.cache, &self.ear.media.id, self.target.code, batch, patient).await
     }
 
     /// Stores what was asked for, and nothing else that came with it.
@@ -2014,5 +2018,66 @@ mod tests {
         let mut words = Words::default();
         assert_eq!(f.whole(&mut words, &Voice::default()).await.unwrap(), old);
         assert_eq!(words.calls, 0);
+    }
+
+    /// Subtitles for the film, and how often and how far they were told.
+    async fn captions(f: &Film, target: &str, asr: &Beeps, words: Result<&mut dyn Translator>, position: f64) -> Result<Vec<crate::captions::Captions>> {
+        let want = watch::channel(Want { position, whole: true, ..Want::default() }).1;
+        let mut told = Vec::new();
+        let mut tell = |c: &crate::captions::Captions| {
+            told.push(c.clone());
+            Ok(())
+        };
+        crate::captions::make(&f.media, &f.cache, (asr, words), lang::target(target).unwrap(), None, want, &mut tell).await?;
+        Ok(told)
+    }
+
+    #[tokio::test]
+    async fn subtitles_are_made_from_where_the_film_is_and_share_their_words_with_dubs() {
+        let f = film(400.0, &SPEECH);
+        let (mut words, asr) = (Words::default(), Beeps::default());
+        let told = captions(&f, "bn", &asr, Ok(&mut words), 200.0).await.unwrap();
+        assert!(told[0].lines[0].start > 100.0 && !told[0].whole, "it begins where the film is: {:?}", told[0].lines[0]);
+        let all = told.last().unwrap();
+        assert!(all.whole && all.done == 1.0);
+        assert_eq!(all.lines.iter().map(|l| l.text.clone()).collect::<Vec<_>>(), (0..SPEECH.len()).map(|i| format!("bn {i}")).collect::<Vec<_>>());
+        assert!(all.lines.iter().zip(&f.beeps).all(|(l, b)| (l.start - b).abs() < 0.02 && l.end >= l.start + 0.99));
+        // Again, and a dub of the same film: nothing is heard or asked twice.
+        let (calls, heard) = (words.calls, asr.heard.load(SeqCst));
+        captions(&f, "bn", &asr, Ok(&mut words), 0.0).await.unwrap();
+        assert_eq!((words.calls, asr.heard.load(SeqCst)), (calls, heard));
+        f.whole(&mut words, &Voice::default()).await.unwrap();
+        assert_eq!(words.calls, calls);
+        // Kept as a file, and found again.
+        let file = crate::captions::file(&f.cache, &f.media.id, 0, "bn");
+        crate::captions::save(&f.cache, &file, &told[0]).unwrap();
+        assert_eq!(crate::captions::made(&f.cache, &f.media.id, 0).iter().map(|m| (m.language.as_str(), m.whole)).collect::<Vec<_>>(), [("bn", false)]);
+        crate::captions::save(&f.cache, &file, all).unwrap();
+        assert!(crate::captions::made(&f.cache, &f.media.id, 0)[0].whole && crate::captions::made(&f.cache, &f.media.id, 1).is_empty());
+        assert_eq!(crate::srt::read(&std::fs::read_to_string(file).unwrap()).len(), SPEECH.len());
+    }
+
+    #[tokio::test]
+    async fn subtitles_in_the_spoken_language_need_no_translator() {
+        let f = film(100.0, &[5.0, 70.0]);
+        f.cache.keep(&format!("spoken {}/0", f.media.id), &"en").unwrap();
+        let told = captions(&f, "en", &Beeps::default(), Err(anyhow::anyhow!("no account")), 0.0).await.unwrap();
+        assert_eq!(told.last().unwrap().lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["beep 0", "beep 1"]);
+        let e = captions(&f, "hi", &Beeps::default(), Err(anyhow::anyhow!("no account")), 0.0).await.unwrap_err();
+        assert!(e.to_string().contains("no account"), "{e:#}");
+        let silent = film(70.0, &[]);
+        assert!(captions(&silent, "en", &Beeps::default(), Err(anyhow::anyhow!("no account")), 0.0).await.unwrap_err().is::<Hopeless>());
+    }
+
+    #[tokio::test]
+    async fn subtitles_go_by_the_words_a_dub_has_read() {
+        let f = film(400.0, &SPEECH);
+        f.subtitles("film.en.srt", &SPEECH, Sync::SAME);
+        let (mut words, asr) = (Words::default(), Beeps::default());
+        f.from(Origin::Subtitles(None), "bn", &asr, &mut words).await.unwrap();
+        let (calls, heard) = (words.calls, asr.heard.load(SeqCst));
+        let told = captions(&f, "bn", &asr, Ok(&mut words), 0.0).await.unwrap();
+        assert_eq!((words.calls, asr.heard.load(SeqCst)), (calls, heard), "a dub made from subtitles gives its words");
+        assert_eq!(told.last().unwrap().lines[0].text, "said 0");
     }
 }

@@ -27,14 +27,16 @@ pub struct Wish {
     pub source: Option<String>,
     /// A voice for each speaker, or one for everybody, as the user asked for this film.
     pub voices: Option<bool>,
+    /// Subtitles are wanted, not a dub.
+    pub captions: bool,
     pub want: Want,
 }
 
 impl Wish {
     /// Whether this is the same work, if perhaps at another place of the film.
     pub fn same(&self, other: &Wish) -> bool {
-        (&self.key, self.track, &self.target, self.again, &self.origin, &self.version, &self.source, self.voices)
-            == (&other.key, other.track, &other.target, other.again, &other.origin, &other.version, &other.source, other.voices)
+        (&self.key, self.track, &self.target, self.again, &self.origin, &self.version, &self.source, self.voices, self.captions)
+            == (&other.key, other.track, &other.target, other.again, &other.origin, &other.version, &other.source, other.voices, other.captions)
     }
 }
 
@@ -50,8 +52,10 @@ pub enum News {
     },
     /// The whole film is dubbed.
     Finished { key: String, dub: Arc<Dub> },
+    /// Subtitles, as far as they go, are in this file; and `whole` says that nothing is missing.
+    Captions { key: String, target: String, file: PathBuf, step: Step, done: f64, whole: bool },
     /// It stopped. It tries again by itself after this time, or never if that cannot help.
-    Failed { key: String, target: String, reason: String, again_in: Option<Duration> },
+    Failed { key: String, target: String, captions: bool, reason: String, again_in: Option<Duration> },
 }
 
 pub trait Dubber: Send {
