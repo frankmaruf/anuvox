@@ -129,6 +129,13 @@ export global Player {
     callback prepare-dub(int);
     callback make-subtitles(int);
     callback save-subtitled();
+    // The window over all others, and the small player.
+    in property <bool> on-top;
+    in property <duration> hide-after: 3s;
+    in property <bool> start-fullscreen;
+    in property <bool> fullscreen;
+    callback toggle-on-top();
+    callback mini(bool);
     callback save-copy();
     // A dub that stopped with a problem is tried again at once (a key was entered).
     callback dub-again();

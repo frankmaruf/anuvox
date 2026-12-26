@@ -69,6 +69,14 @@ The owner asked for Linux and Windows releases on GitHub. `tools/package-windows
 
 Decided for the owner: the zip is a player only. Not in it: the dubbing engines (none has run on Windows; OmniVoice has no Windows build here, and ending Claude Code cleanly relies on Unix), yt-dlp, an installer. Not tried: a real PC, sound, clicks. The licence is GNU GPL, version 3 or later, since 0.1.7 (decided for the owner, who wants Anuvox public and free of charge): it goes with mpv's GPL and Slint's free terms. `tools/third-party.py` collects the licences of the libraries for both packages.
 
+## What the owner asked for on 2026-12-26 (built 2026-12-27)
+
+- "Prepare the whole film" offered only the language that was heard or preferred, and a second language replaced the first without a word. Now it lists all three, and they are made one after the other.
+- Making subtitles, clearing storage, resetting settings, the pin and the small player, and the settings for picture, sound and subtitles: see FR-ASR-009, FR-CACHE-002, FR-PLAY-061, 031, 028 and 029.
+- KDE's window manager was asked on a hidden screen whether the window is kept on top and where the small player stands; `tools/hidden-screen.sh` now passes on that screen's own bus (`ANUVOX_KWIN_BUS`), so that a test never moves windows on the owner's desktop.
+- Even loudness is a compressor, not mpv's usual normalizer: that one looks seconds ahead and would hold the sound back.
+- Not tried: the pin on X11 and Windows, how the made subtitles read in Bengali and Hindi with the real engines (the tests use stand-ins), and the look of a real evening of use.
+
 ## Not done yet
 
 - A translation model good enough for Bengali and Hindi on this computer: Qwen3.5 4B is weak there (above); Gemma 4 E4B is untried until its download ends (it is larger, 4.6 GB). Lowering the server's temperature, which now is its own default, might make runs alike; not tried.
@@ -76,7 +84,7 @@ Decided for the owner: the zip is a player only. Not in it: the dubbing engines 
 - Local only is checked before every batch of every translator, but no test switches it on in the middle of a dub through a provider elsewhere (the stand-in services are all on this computer); a dub restarts within a second of the change anyway, and is then refused where the engines are made (tested).
 - The cost meter has seen only the stand-in's counts; Claude Code's plan is not metered (it reports a price at list rates that its plan does not charge).
 - The installed package and a double click in Dolphin: the owner's step (it needs the password too).
-- The "S" items of section 5.0, in an order of Anuvox's choosing, as the owner left it. Built: clear speech (FR-PLAY-053), recent items (FR-SRC-005), and on 2026-12-22 pictures over the seek bar (FR-PLAY-026), repeating a part (027), media keys and the desktop's "now playing" (032), the sleep timer (034). Next in line: private session (057), settings import in the window (037), picture adjustments (028).
+- The "S" items of section 5.0, in an order of Anuvox's choosing, as the owner left it. Built: clear speech (FR-PLAY-053), recent items (FR-SRC-005), and on 2026-12-22 pictures over the seek bar (FR-PLAY-026), repeating a part (027), media keys and the desktop's "now playing" (032), the sleep timer (034). Next in line: private session (057), settings import in the window (037).
 - A restore is done from the command line with Anuvox closed; the window only backs up.
 - The models folder cannot be moved to another disk from the settings yet (section 8.4 asks for it).
 - Anuvox's own programs in the package name no folder of this computer (built with the paths remapped). In the two that come with it but were built elsewhere, `anuvox-speakers` and OmniVoice with its ggml, `tools/package-deb.sh` replaces it, and it stops if any is left.

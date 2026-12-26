@@ -1,5 +1,5 @@
 //! What Anuvox keeps on this computer: how much of what, where it is, and how to be rid of it,
-//! each kind by itself (FR-CACHE-003). Settings, keys, models and programs are not touched here,
+//! each kind by itself (FR-CACHE-002). Settings, keys, models and programs are not touched here,
 //! and never a film.
 
 use crate::{

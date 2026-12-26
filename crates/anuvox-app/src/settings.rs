@@ -6,7 +6,7 @@ use crate::{
     view,
 };
 use anuvox_core::{
-    config::{Config, Dirs, DubConfig, Level, PlayerConfig, Provider, Quality, THIS_COMPUTER, Wheel},
+    config::{Config, Corner, Dirs, DubConfig, Level, MiniSize, PictureFormat, PlayerConfig, Provider, Quality, THIS_COMPUTER, Wheel},
     lang::TARGETS,
     models::{self, Entry, Role},
     storage::{Amount, Kept},
@@ -32,10 +32,36 @@ const OWN: [&[&[&str]]; 11] = [
         &["player", "progress_line"],
         &["player", "pause_in_settings"],
         &["player", "time_left"],
+        &["player", "skip"],
+        &["player", "hide_after"],
+        &["player", "start_fullscreen"],
+        &["player", "on_top"],
+        &["player", "mini_size"],
+        &["player", "mini_corner"],
     ],
-    &[&["player", "hardware_decoding"], &["player", "screenshots"]],
-    &[&["player", "audio_languages"]],
-    &[&["player", "subtitle_languages"], &["player", "subtitle_size"], &["player", "subtitle_position"], &["player", "subtitle_box"]],
+    &[
+        &["player", "hardware_decoding"],
+        &["player", "screenshots"],
+        &["player", "brightness"],
+        &["player", "contrast"],
+        &["player", "saturation"],
+        &["player", "gamma"],
+        &["player", "fill"],
+        &["player", "deinterlace"],
+        &["player", "screenshot_format"],
+    ],
+    &[&["player", "audio_languages"], &["player", "bass"], &["player", "treble"], &["player", "even_loudness"]],
+    &[
+        &["player", "subtitle_languages"],
+        &["player", "subtitle_size"],
+        &["player", "subtitle_position"],
+        &["player", "subtitle_box"],
+        &["player", "subtitle_color"],
+        &["player", "subtitle_font"],
+        &["player", "subtitle_outline"],
+        &["player", "subtitle_bold"],
+        &["player", "subtitle_own_look"],
+    ],
     &[
         &["player", "dub_language"],
         &["dub"],
@@ -66,7 +92,7 @@ pub fn changed(c: &Config, section: usize) -> Vec<Vec<String>> {
 pub fn size(bytes: u64) -> String {
     match bytes {
         0 => "nothing".into(),
-        b if b < 1_000_000 => "less than 1 MB".into(),
+        b if b < 1_000_000 => "Less than 1 MB".into(),
         b => models::gigabytes(b),
     }
 }
@@ -240,6 +266,47 @@ const VOICES: [(&str, &str); 4] = [
 
 const WHEEL: [(Wheel, &str, &str); 3] = [(Wheel::Volume, "volume", "Volume"), (Wheel::Seek, "seek", "Jump"), (Wheel::Nothing, "nothing", "Nothing")];
 
+const FORMATS: [(PictureFormat, &str, &str); 3] = [(PictureFormat::Png, "png", "PNG"), (PictureFormat::Jpg, "jpg", "JPEG"), (PictureFormat::Webp, "webp", "WebP")];
+
+const COLORS: [(&str, &str); 5] = [("#FFFFFF", "White"), ("#FFE45C", "Yellow"), ("#C8C8C8", "Grey"), ("#9BE8FF", "Light blue"), ("#B8F5A0", "Light green")];
+
+const FONTS: [(&str, &str); 3] = [("sans-serif", "Plain"), ("serif", "Serif"), ("monospace", "Even width")];
+
+/// The numbers for the picture and the sound, with their names, words and range.
+const TUNING: [(&str, &str, &str, usize); 6] = [
+    ("brightness", "Brightness", "For films that are too dark or too bright", 1),
+    ("contrast", "Contrast", "The distance between dark and bright", 1),
+    ("saturation", "Colour", "Down to black and white", 1),
+    ("gamma", "Shadows", "Brighter shows more in dark scenes, and leaves the bright parts", 1),
+    ("bass", "Bass", "Of the film's own sound, not of the dub", 2),
+    ("treble", "Treble", "Of the film's own sound, not of the dub", 2),
+];
+
+fn tuning(p: &PlayerConfig, id: &str) -> f64 {
+    match id {
+        "brightness" => p.brightness,
+        "contrast" => p.contrast,
+        "saturation" => p.saturation,
+        "gamma" => p.gamma,
+        "bass" => p.bass,
+        _ => p.treble,
+    }
+}
+
+/// "+10", "0", "-5".
+fn signed(x: f64) -> String {
+    if x == 0.0 { "0".into() } else { format!("{x:+.0}") }
+}
+
+const MINI_SIZES: [(MiniSize, &str, &str); 3] = [(MiniSize::Small, "small", "Small"), (MiniSize::Medium, "medium", "Medium"), (MiniSize::Large, "large", "Large")];
+
+const CORNERS: [(Corner, &str, &str); 4] = [
+    (Corner::TopLeft, "top-left", "Top left"),
+    (Corner::TopRight, "top-right", "Top right"),
+    (Corner::BottomLeft, "bottom-left", "Bottom left"),
+    (Corner::BottomRight, "bottom-right", "Bottom right"),
+];
+
 const QUALITY: [(Quality, &str, &str); 5] =
     [(Quality::Best, "best", "Best"), (Quality::P1080, "1080", "1080p"), (Quality::P720, "720", "720p"), (Quality::P480, "480", "480p"), (Quality::Sound, "sound", "Sound only")];
 
@@ -278,6 +345,15 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
         Kind::Switch(p.progress_line),
     );
     add(section, "pause_in_settings", "Pause while the settings are open", "Otherwise the film plays on behind them".into(), Kind::Switch(p.pause_in_settings));
+    add(section, "skip", "Jump of the arrow keys", "Left and right, and the wheel where it jumps".into(), Kind::Step(format!("{:.0} s", p.skip)));
+    add(section, "hide_after", "Hide the buttons after", "When the mouse rests over a film".into(), Kind::Step(format!("{:.0} s", p.hide_after)));
+    add(section, "start_fullscreen", "Open films in full screen", "Otherwise they open in the window".into(), Kind::Switch(p.start_fullscreen));
+    add(section, "on_top", "Keep the window on top", "Over all other windows, also while you work in them. The pin over the film does the same".into(), Kind::Switch(p.on_top));
+    let at = MINI_SIZES.iter().position(|s| s.0 == p.mini_size).unwrap_or(0);
+    let note = "Only the picture, in a corner and always on top. In the film's menu, or by its key";
+    add(section, "mini_size", "Small player", note.into(), Kind::Pick(MINI_SIZES.map(|s| s.2.to_string()).into(), at));
+    let at = CORNERS.iter().position(|s| s.0 == p.mini_corner).unwrap_or(0);
+    add(section, "mini_corner", "Its corner of the screen", "It can be dragged elsewhere".into(), Kind::Pick(CORNERS.map(|s| s.2.to_string()).into(), at));
 
     section += 1;
     add(
@@ -288,6 +364,14 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
         Kind::Switch(p.hardware_decoding),
     );
     add(section, "screenshots", "Folder for saved pictures", about.pictures.display().to_string(), Kind::Button("Change".into()));
+    let at = FORMATS.iter().position(|f| f.0 == p.screenshot_format).unwrap_or(0);
+    let note = "PNG keeps every detail, JPEG and WebP are smaller";
+    add(section, "screenshot_format", "Saved pictures are", note.into(), Kind::Pick(FORMATS.map(|f| f.2.to_string()).into(), at));
+    for (id, name, note, _) in TUNING.iter().filter(|t| t.3 == section) {
+        add(section, id, name, note.to_string(), Kind::Step(signed(tuning(p, id))));
+    }
+    add(section, "fill", "Fill the window", "No black bars; the edges of the picture are cut off instead".into(), Kind::Switch(p.fill));
+    add(section, "deinterlace", "Smooth old recordings", "For fine lines at moving edges, as television and tapes have them".into(), Kind::Switch(p.deinterlace));
 
     section += 1;
     add(
@@ -297,6 +381,11 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
         "For films with several sound tracks. The first one found is taken".into(),
         Kind::Languages(p.audio_languages.clone()),
     );
+    for (id, name, note, _) in TUNING.iter().filter(|t| t.3 == section) {
+        add(section, id, name, note.to_string(), Kind::Step(format!("{} dB", signed(tuning(p, id)))));
+    }
+    let note = "Whispers louder, explosions calmer: for late evenings and small speakers";
+    add(section, "even_loudness", "Even loudness", note.into(), Kind::Switch(p.even_loudness));
 
     section += 1;
     add(
@@ -310,6 +399,14 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
     let place = if p.subtitle_position >= 100.0 { "At the bottom".into() } else { format!("{:.0} % higher", 100.0 - p.subtitle_position) };
     add(section, "subtitle_position", "Height", "Higher leaves room for controls, or for a picture that ends early".into(), Kind::Step(place));
     add(section, "subtitle_box", "Dark box behind the words", "Easier to read over bright films".into(), Kind::Switch(p.subtitle_box));
+    let at = COLORS.iter().position(|x| x.0.eq_ignore_ascii_case(&p.subtitle_color)).unwrap_or(COLORS.len());
+    add(section, "subtitle_color", "Colour", "Of the letters".into(), Kind::Pick(COLORS.map(|x| x.1.to_string()).into(), at));
+    let at = FONTS.iter().position(|x| x.0 == p.subtitle_font).unwrap_or(FONTS.len());
+    add(section, "subtitle_font", "Letters", "Bengali and Hindi take the fitting font by themselves".into(), Kind::Pick(FONTS.map(|x| x.1.to_string()).into(), at));
+    add(section, "subtitle_outline", "Dark edge", "Around the letters".into(), Kind::Step(format!("{:.0} %", p.subtitle_outline * 100.0)));
+    add(section, "subtitle_bold", "Bold letters", "Thicker, for reading from afar".into(), Kind::Switch(p.subtitle_bold));
+    let note = "Also for subtitles that bring a look of their own. Signs and songs may lose their place";
+    add(section, "subtitle_own_look", "This look for all subtitles", note.into(), Kind::Switch(p.subtitle_own_look));
 
     section += 1;
     let voice = |code: &str| c.voices.get(code).map(|v| voice(&v.voice)).unwrap_or_default();
@@ -684,6 +781,38 @@ pub fn edit(c: &Config, id: &str, input: Input) -> Vec<Edit> {
         ("time_left", Input::On(on)) => switch(on, usual.0.time_left),
         ("progress_line", Input::On(on)) => switch(on, usual.0.progress_line),
         ("pause_in_settings", Input::On(on)) => switch(on, usual.0.pause_in_settings),
+        ("start_fullscreen", Input::On(on)) => switch(on, usual.0.start_fullscreen),
+        ("fill", Input::On(on)) => switch(on, usual.0.fill),
+        ("deinterlace", Input::On(on)) => switch(on, usual.0.deinterlace),
+        ("even_loudness", Input::On(on)) => switch(on, usual.0.even_loudness),
+        ("subtitle_bold", Input::On(on)) => switch(on, usual.0.subtitle_bold),
+        ("subtitle_own_look", Input::On(on)) => switch(on, usual.0.subtitle_own_look),
+        ("screenshot_format", Input::Pick(n)) => FORMATS.get(n).map(|f| put("player", f.1.into(), f.0 == usual.0.screenshot_format)).unwrap_or_default(),
+        ("subtitle_color", Input::Pick(n)) => COLORS.get(n).map(|x| put("player", x.0.into(), n == 0)).unwrap_or_default(),
+        ("subtitle_font", Input::Pick(n)) => FONTS.get(n).map(|x| put("player", x.0.into(), n == 0)).unwrap_or_default(),
+        ("subtitle_outline", Input::Step(n)) => {
+            let x = step(p.subtitle_outline, n, 0.25, (0.0, 3.0), 1.0);
+            put("player", x.into(), x == 1.0)
+        }
+        ("skip", Input::Step(n)) => {
+            let x = step(p.skip, n, if p.skip + f64::from(n) > 10.0 { 5.0 } else { 1.0 }, (1.0, 60.0), 5.0);
+            put("player", x.into(), x == 5.0)
+        }
+        ("hide_after", Input::Step(n)) => {
+            let x = step(p.hide_after, n, 1.0, (1.0, 15.0), 3.0);
+            put("player", x.into(), x == 3.0)
+        }
+        ("brightness" | "contrast" | "saturation" | "gamma", Input::Step(n)) => {
+            let x = step(tuning(p, id), n, 5.0, (-100.0, 100.0), 0.0);
+            put("player", x.into(), x == 0.0)
+        }
+        ("bass" | "treble", Input::Step(n)) => {
+            let x = step(tuning(p, id), n, 2.0, (-12.0, 12.0), 0.0);
+            put("player", x.into(), x == 0.0)
+        }
+        ("on_top", Input::On(on)) => switch(on, usual.0.on_top),
+        ("mini_size", Input::Pick(n)) => MINI_SIZES.get(n).map(|s| put("player", s.1.into(), s.0 == usual.0.mini_size)).unwrap_or_default(),
+        ("mini_corner", Input::Pick(n)) => CORNERS.get(n).map(|s| put("player", s.1.into(), s.0 == usual.0.mini_corner)).unwrap_or_default(),
         ("wheel", Input::Pick(n)) => WHEEL.get(n).map(|w| put("player", w.1.into(), w.0 == usual.0.wheel)).unwrap_or_default(),
         ("online_quality", Input::Pick(n)) => QUALITY.get(n).map(|q| put("player", q.1.into(), q.0 == usual.0.online_quality)).unwrap_or_default(),
         ("dub_language", Input::Pick(n)) => {
@@ -777,7 +906,7 @@ mod tests {
         for s in list {
             let inputs = match &s.kind {
                 Kind::Switch(on) => [Input::On(!on), Input::On(*on)],
-                Kind::Pick(_, at) => [Input::Pick(at + 1), Input::Pick(*at)],
+                Kind::Pick(all, at) => [Input::Pick((at + 1) % all.len()), Input::Pick(*at)],
                 Kind::Cards(..) => [Input::Pick(0), Input::Pick(0)],
                 Kind::Step(_) => [Input::Step(1), Input::Step(0)],
                 Kind::Level(x) => [Input::Level(x + 0.2), Input::Level(*x)],

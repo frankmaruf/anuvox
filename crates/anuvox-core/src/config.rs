@@ -321,11 +321,99 @@ pub struct PlayerConfig {
     pub progress_line: bool,
     /// The film waits while the settings are open.
     pub pause_in_settings: bool,
+    /// Seconds the arrow keys and the wheel jump.
+    pub skip: f64,
+    /// Seconds until the controls go away.
+    pub hide_after: f64,
+    /// A film that is opened fills the screen.
+    pub start_fullscreen: bool,
+    /// The picture, each from -100 to 100; 0 leaves it as it is.
+    pub brightness: f64,
+    pub contrast: f64,
+    pub saturation: f64,
+    pub gamma: f64,
+    /// Black bars are filled by cutting off the picture's edges.
+    pub fill: bool,
+    /// Lines of old television recordings are smoothed.
+    pub deinterlace: bool,
+    /// Of saved pictures: "png", "jpg" or "webp".
+    pub screenshot_format: PictureFormat,
+    /// The film's sound, in dB from -12 to 12.
+    pub bass: f64,
+    pub treble: f64,
+    /// Quiet scenes louder, loud ones calmer.
+    pub even_loudness: bool,
+    /// As "#RRGGBB".
+    pub subtitle_color: String,
+    /// A family of the system's fonts; "sans-serif" is the usual one.
+    pub subtitle_font: String,
+    /// Thickness of the dark edge around the letters; 1.0 is normal.
+    pub subtitle_outline: f64,
+    pub subtitle_bold: bool,
+    /// The look above also counts for subtitles that bring their own.
+    pub subtitle_own_look: bool,
+    /// The window stays over all others.
+    pub on_top: bool,
+    /// The small player: how large it is, and where it goes.
+    pub mini_size: MiniSize,
+    pub mini_corner: Corner,
     /// For videos from sites, from the next one on.
     pub online_quality: Quality,
     /// Any further mpv options by name, used from the next start.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub mpv: BTreeMap<String, String>,
+}
+
+/// How pictures of a film are saved.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PictureFormat {
+    #[default]
+    Png,
+    Jpg,
+    Webp,
+}
+
+impl PictureFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            PictureFormat::Png => "png",
+            PictureFormat::Jpg => "jpg",
+            PictureFormat::Webp => "webp",
+        }
+    }
+}
+
+/// How wide the small player is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MiniSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl MiniSize {
+    /// Width on the screen, before the desktop's scaling.
+    pub fn width(self) -> f32 {
+        match self {
+            MiniSize::Small => 320.0,
+            MiniSize::Medium => 480.0,
+            MiniSize::Large => 640.0,
+        }
+    }
+}
+
+/// A corner of the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Corner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    #[default]
+    BottomRight,
 }
 
 impl PlayerConfig {
@@ -358,6 +446,27 @@ impl Default for PlayerConfig {
             time_left: false,
             progress_line: true,
             pause_in_settings: false,
+            skip: 5.0,
+            hide_after: 3.0,
+            start_fullscreen: false,
+            brightness: 0.0,
+            contrast: 0.0,
+            saturation: 0.0,
+            gamma: 0.0,
+            fill: false,
+            deinterlace: false,
+            screenshot_format: PictureFormat::default(),
+            bass: 0.0,
+            treble: 0.0,
+            even_loudness: false,
+            subtitle_color: "#FFFFFF".into(),
+            subtitle_font: "sans-serif".into(),
+            subtitle_outline: 1.0,
+            subtitle_bold: false,
+            subtitle_own_look: false,
+            on_top: false,
+            mini_size: MiniSize::default(),
+            mini_corner: Corner::default(),
             online_quality: Quality::default(),
             mpv: BTreeMap::new(),
         }

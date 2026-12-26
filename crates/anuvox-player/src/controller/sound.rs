@@ -22,7 +22,20 @@ pan=stereo|FL=0.5*FL+FC|FR=0.5*FR+FC,highpass=f=80,bass=g=-8:f=180,equalizer=f=2
 const BOOST: &str = "@anuvox-boost:volume=precision=float:volume=";
 /// Keeps the loudest moments just under full scale, after clear speech and the booster.
 const LIMIT: &str = "@anuvox-limit:alimiter=limit=0.89:level=disabled";
-const LABELS: [&str; 3] = ["@anuvox-speech", "@anuvox-boost", "@anuvox-limit"];
+const LABELS: [&str; 5] = ["@anuvox-speech", "@anuvox-tone", "@anuvox-even", "@anuvox-boost", "@anuvox-limit"];
+
+/// Above -24 dB four times calmer, and all of it 9 dB louder. It looks back only, so it holds
+/// nothing up.
+const EVEN: &str = "@anuvox-even:lavfi=[acompressor=threshold=0.063:ratio=4:attack=20:release=500:makeup=2.8]";
+
+/// The tone of the film's sound, from the settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tone {
+    /// dB, from -12 to 12.
+    pub bass: f64,
+    pub treble: f64,
+    pub even: bool,
+}
 
 /// How long the filters hold the sound back, made good by playing it that much earlier:
 /// dialoguenhance 1536 samples (32 to 35 ms), the limiter 5 ms.
@@ -47,14 +60,22 @@ pub fn booster_gain(percent: f64) -> f32 {
 pub(super) struct Shape {
     speech: bool,
     boost: bool,
+    tone: Tone,
     moved: Option<Instant>,
 }
 
 /// The filters for a shape, in order, with the booster's gain.
-pub fn filters(speech: bool, booster: f64) -> Vec<String> {
+pub fn filters(speech: bool, booster: f64, tone: Tone) -> Vec<String> {
     let mut f = Vec::new();
     if speech {
         f.push(SPEECH.to_string());
+    }
+    if tone.bass != 0.0 || tone.treble != 0.0 {
+        let (bass, treble) = (tone.bass.clamp(-12.0, 12.0), tone.treble.clamp(-12.0, 12.0));
+        f.push(format!("@anuvox-tone:lavfi=[bass=g={bass}:f=110,treble=g={treble}:f=6000]"));
+    }
+    if tone.even {
+        f.push(EVEN.to_string());
     }
     if booster > 100.5 {
         f.push(format!("{BOOST}{:.2}dB", booster_db(booster)));
@@ -84,12 +105,14 @@ impl Controller {
     /// the running filter at once, so that dragging it never interrupts the sound.
     pub(super) fn shape_sound(&mut self) -> Result<()> {
         let o = &self.output;
-        let want = Shape { speech: o.clear_speech, boost: o.booster > 100.5, moved: None };
-        if (want.speech, want.boost) != (self.shaped.speech, self.shaped.boost) {
+        let p = &self.settings.player;
+        let tone = Tone { bass: p.bass, treble: p.treble, even: p.even_loudness };
+        let want = Shape { speech: o.clear_speech, boost: o.booster > 100.5, tone, moved: None };
+        if (want.speech, want.boost, want.tone) != (self.shaped.speech, self.shaped.boost, self.shaped.tone) {
             for label in LABELS {
                 self.mpv.command(&["af", "remove", label]).ok(); // not there: nothing to remove
             }
-            for f in filters(want.speech, self.output.booster) {
+            for f in filters(want.speech, self.output.booster, tone) {
                 self.mpv.command(&["af", "add", &f])?;
             }
             self.shaped = want;
@@ -140,8 +163,8 @@ impl Controller {
     fn mpv_audio_delay(&self, own: f64) -> f64 {
         let held = match self.shaped {
             Shape { speech: true, .. } => SPEECH_DELAY + LIMIT_DELAY,
-            Shape { boost: true, .. } => LIMIT_DELAY,
-            _ => 0.0,
+            Shape { boost: false, tone, .. } if tone == Tone::default() => 0.0,
+            _ => LIMIT_DELAY,
         };
         own + self.output.delay - held
     }
@@ -182,11 +205,11 @@ mod tests {
         make(&loud, "sine=f=440:d=2,volume=15dB,pan=stereo|c0=c0|c1=c0");
         let (_, rms, _) = levels(&quiet);
         // Quiet sound grows by the booster's gain.
-        through_mpv(&quiet, &filters(false, 200.0), &out);
+        through_mpv(&quiet, &filters(false, 200.0, Tone::default()), &out);
         let (_, boosted, flat) = levels(&out);
         assert!((boosted - rms - booster_db(200.0)).abs() < 0.5 && flat < 1.0, "{rms} -> {boosted}, flat {flat}");
         // Loud sound at 400 % stays under full scale, without flat tops.
-        through_mpv(&loud, &filters(false, 400.0), &out);
+        through_mpv(&loud, &filters(false, 400.0, Tone::default()), &out);
         let (peak, _, flat) = levels(&out);
         assert!(peak < -0.9 && flat < 1.0, "peak {peak}, flat {flat}");
         // mpv alone, as Anuvox once boosted, clips.
@@ -194,6 +217,30 @@ mod tests {
         c.args(["--no-config", "--really-quiet", "--vo=null", "--ao=pcm", "--volume-max=200", "--volume=200"]).arg(format!("--ao-pcm-file={}", out.display()));
         assert!(c.arg(&loud).status().unwrap().success());
         assert!(levels(&out).2 > 10.0, "mpv's own boost clips");
+    }
+
+    #[test]
+    fn the_tone_changes_what_it_says_and_loudness_comes_closer() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |n: &str| dir.path().join(n);
+        let sine = |name: &str, f: u32, db: i32| {
+            make(&at(name), &format!("sine=f={f}:d=3,volume={}dB,pan=stereo|c0=c0|c1=c0", db + 18));
+            at(name)
+        };
+        let gain = |file: &Path, tone: Tone| {
+            through_mpv(file, &filters(false, 100.0, tone), &at("out.wav"));
+            levels(&at("out.wav")).1 - levels(file).1
+        };
+        let (low, high) = (sine("low.wav", 50, -30), sine("high.wav", 12_000, -30));
+        let bass = Tone { bass: 6.0, ..Tone::default() };
+        assert!((gain(&low, bass) - 6.0).abs() < 1.5 && gain(&high, bass).abs() < 0.5);
+        let dull = Tone { treble: -6.0, ..Tone::default() };
+        assert!((gain(&high, dull) + 6.0).abs() < 1.5 && gain(&low, dull).abs() < 0.5);
+        let even = Tone { even: true, ..Tone::default() };
+        let (quiet, loud) = (sine("quiet.wav", 1000, -45), sine("loud.wav", 1000, -8));
+        let (up, down) = (gain(&quiet, even), gain(&loud, even));
+        assert!(up > 7.0 && up - down > 8.0, "quiet {up} dB, loud {down} dB");
+        assert!(filters(false, 100.0, Tone::default()).is_empty(), "nothing asked for, nothing done");
     }
 
     #[test]
@@ -232,7 +279,7 @@ mod tests {
             };
             through_mpv(&file, &[], &out);
             let (voice, bass) = (band(&out, "bandpass=f=2500:w=200"), band(&out, "lowpass=f=100"));
-            through_mpv(&file, &filters(true, 100.0), &out);
+            through_mpv(&file, &filters(true, 100.0, Tone::default()), &out);
             let (voice2, bass2) = (band(&out, "bandpass=f=2500:w=200"), band(&out, "lowpass=f=100"));
             let (peak, _, flat) = levels(&out);
             assert!(voice2 - bass2 > voice - bass + 6.0, "{name}: voice over bass {:.1} dB, then {:.1} dB", voice - bass, voice2 - bass2);
@@ -245,8 +292,8 @@ mod tests {
         assert_eq!(booster_db(100.0), 0.0);
         assert!((booster_db(200.0) - 9.03).abs() < 0.01 && (booster_db(400.0) - 18.06).abs() < 0.01);
         assert_eq!(booster_db(900.0), booster_db(400.0));
-        assert!(filters(false, 100.0).is_empty(), "nothing touches the sound unless asked");
-        assert_eq!(filters(false, 200.0), [format!("{BOOST}9.03dB"), LIMIT.to_string()]);
-        assert_eq!(filters(true, 100.0), [SPEECH.to_string(), LIMIT.to_string()]);
+        assert!(filters(false, 100.0, Tone::default()).is_empty(), "nothing touches the sound unless asked");
+        assert_eq!(filters(false, 200.0, Tone::default()), [format!("{BOOST}9.03dB"), LIMIT.to_string()]);
+        assert_eq!(filters(true, 100.0, Tone::default()), [SPEECH.to_string(), LIMIT.to_string()]);
     }
 }

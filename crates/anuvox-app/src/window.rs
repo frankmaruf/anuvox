@@ -10,7 +10,7 @@ use crate::{
     keys,
     page::Page,
     picture::{Handle, Picture},
-    preview, recent, script,
+    pin, preview, recent, script,
     settings::Input,
     view,
 };
@@ -174,9 +174,14 @@ fn take_in(app: &App, s: State) {
     let old = SHOWN.with_borrow_mut(|shown| std::mem::replace(&mut shown.state, s.clone()));
     let p = app.global::<Player>();
     let open = s.status != Status::Idle;
+    if s.fullscreen && app.get_mini() {
+        app.set_mini(false); // the whole screen is asked for instead
+        keep_on_top(app);
+    }
     if app.window().is_fullscreen() != s.fullscreen {
         app.window().set_fullscreen(s.fullscreen);
     }
+    p.set_fullscreen(s.fullscreen);
     p.set_open(open);
     p.set_playing(s.status == Status::Playing);
     p.set_waiting(s.buffering || s.status == Status::Loading);
@@ -514,6 +519,46 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
         None => weak.upgrade().into_iter().for_each(|app| tell(&app, "Write a number of milliseconds, such as -250")),
     });
     let settings = page.clone();
+    p.on_toggle_on_top(move || {
+        let on = !settings.config().player.on_top;
+        settings.input("on_top", Input::On(on));
+    });
+    let (weak, settings, send, before) = (app.as_weak(), page.clone(), to_player.clone(), Cell::new((1280.0, 720.0)));
+    p.on_mini(move |on| {
+        let Some(app) = weak.upgrade() else { return };
+        if on == app.get_mini() || on && state().status == Status::Idle {
+            return;
+        }
+        let w = app.window();
+        let place = if on {
+            let c = settings.config().player.clone();
+            if w.is_fullscreen() {
+                send(Command::ToggleFullscreen);
+                w.set_fullscreen(false);
+                SHOWN.with_borrow_mut(|s| s.state.fullscreen = false);
+            } else if !w.is_maximized() {
+                let size = w.size().to_logical(w.scale_factor());
+                before.set((size.width, size.height));
+            }
+            w.set_maximized(false);
+            app.invoke_close_all();
+            let (width, height) = mini_size(c.mini_size.width(), &state().picture);
+            pin::Place { width, height, corner: Some(c.mini_corner) }
+        } else {
+            let (width, height) = before.get();
+            pin::Place { width, height, corner: None }
+        };
+        app.set_mini(on);
+        let weak = app.as_weak();
+        // The frame goes first, or the desktop would count it in.
+        Timer::single_shot(Duration::from_millis(60), move || {
+            let Some(app) = weak.upgrade() else { return };
+            app.window().set_size(slint::LogicalSize::new(place.width, place.height));
+            let on_top = app.get_mini() || app.global::<Player>().get_on_top();
+            pin::set(&app, on_top, Some(place), |_, _| ());
+        });
+    });
+    let settings = page.clone();
     p.on_toggle_time_left(move || {
         let on = !settings.config().player.time_left;
         settings.input("time_left", Input::On(on));
@@ -546,7 +591,7 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
             let by = f64::from(steps) * 5.0;
             match settings.config().player.wheel {
                 Wheel::Volume => send(Command::VolumeBy { by }),
-                Wheel::Seek => send(Command::Skip { by, rough: false }),
+                Wheel::Seek => send(Command::Skip { by: f64::from(steps) * settings.config().player.skip.clamp(1.0, 600.0), rough: false }),
                 Wheel::Nothing => {}
             }
         }
@@ -687,6 +732,11 @@ pub fn connect(app: &App, mpv: Handle, dirs: &Dirs, page: &Rc<Page>, send: &Send
         match settings.action(&text, ctrl, alt, shift) {
             Some(keys::Action::Window(what)) => what.into(),
             // A failed send means the player is ending.
+            // The usual jump is as long as the settings say.
+            Some(keys::Action::Player(Command::Skip { by, rough })) if by.abs() == 5.0 => {
+                let by = by.signum() * settings.config().player.skip.clamp(1.0, 600.0);
+                to_player.send(Command::Skip { by, rough }).map_or("", |()| "done").into()
+            }
             Some(keys::Action::Player(c)) => to_player.send(c).map_or("", |()| "done").into(),
             None => "".into(),
         }
@@ -716,6 +766,11 @@ pub fn connect(app: &App, mpv: Handle, dirs: &Dirs, page: &Rc<Page>, send: &Send
                 RenderingState::RenderingSetup => match set_up(&app, mpv, api) {
                     Ok(p) => {
                         picture = Some(p);
+                        // Only now is there a window for the desktop to know.
+                        if app.global::<Player>().get_on_top() {
+                            let weak = app.as_weak();
+                            Timer::single_shot(Duration::from_millis(500), move || weak.upgrade().iter().for_each(keep_on_top));
+                        }
                         signals.can_draw.send(()).ok();
                     }
                     Err(e) => {
@@ -725,7 +780,9 @@ pub fn connect(app: &App, mpv: Handle, dirs: &Dirs, page: &Rc<Page>, send: &Send
                 },
                 RenderingState::BeforeRendering => {
                     let Some(p) = &mut picture else { return };
-                    size.look(app.window());
+                    if !app.get_mini() {
+                        size.look(app.window());
+                    }
                     let scale = app.window().scale_factor();
                     let pixels = |length: f32| (length * scale).round() as u32;
                     match p.draw(pixels(app.get_stage_width()), pixels(app.get_stage_height()), app.get_glass()) {
@@ -770,6 +827,28 @@ fn set_up(app: &App, mpv: Handle, api: &GraphicsAPI<'_>) -> Result<Picture> {
     Picture::new(mpv, get_proc_address, wayland(app), Box::new(redraw))
 }
 
+/// Puts the window over all others, or no more, as the settings and the small player want it.
+pub fn keep_on_top(app: &App) {
+    let on = app.global::<Player>().get_on_top();
+    // Failing is only worth a word when somebody has asked for it.
+    pin::set(app, on || app.get_mini(), None, move |app, why| {
+        if on {
+            tell(app, &why);
+        }
+    });
+}
+
+/// The size of the small player for a picture: as wide as chosen, but not higher than that.
+fn mini_size(width: f32, p: &anuvox_player::control::Picture) -> (f32, f32) {
+    let shape = if p.width > 0 && p.height > 0 { p.height as f32 / p.width as f32 } else { 9.0 / 16.0 };
+    let (w, h) = if shape > 1.0 { (width / shape, width) } else { (width, width * shape) };
+    (w.max(160.0).round(), h.max(120.0).round())
+}
+
+pub fn on_wayland(app: &App) -> bool {
+    wayland(app).is_some()
+}
+
 /// The connection to the desktop, where that is Wayland.
 fn wayland(app: &App) -> Option<*mut std::ffi::c_void> {
     let window = app.window().window_handle();
@@ -791,6 +870,15 @@ mod tests {
             fill(&model, new.clone(), set);
             assert_eq!(model.iter().collect::<Vec<_>>(), new);
         }
+    }
+
+    #[test]
+    fn the_small_player_has_the_shape_of_the_picture() {
+        let picture = |width, height| anuvox_player::control::Picture { width, height, ..Default::default() };
+        assert_eq!(mini_size(480.0, &picture(1920, 1080)), (480.0, 270.0));
+        assert_eq!(mini_size(480.0, &picture(1080, 1920)), (270.0, 480.0));
+        assert_eq!(mini_size(480.0, &picture(0, 0)), (480.0, 270.0), "sound alone");
+        assert_eq!(mini_size(320.0, &picture(2390, 600)), (320.0, 120.0));
     }
 
     #[test]

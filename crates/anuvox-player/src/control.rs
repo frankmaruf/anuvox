@@ -105,7 +105,7 @@ pub enum Command {
         to: String,
     },
     /// Makes subtitles for the open film by listening to it, in a language Anuvox dubs into, and
-    /// shows them as they come. Those that are there already are only shown (FR-SUB).
+    /// shows them as they come. Those that are there already are only shown (FR-ASR-009).
     MakeSubtitles {
         to: String,
     },

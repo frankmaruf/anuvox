@@ -19,8 +19,8 @@ fn actions() -> Vec<(&'static str, Action, &'static [&'static str])> {
     let skip = |by| P(Command::Skip { by, rough: false });
     vec![
         ("Play or pause", P(Command::TogglePause), &["SPACE", "p"]),
-        ("5 seconds back", skip(-5.0), &["LEFT"]),
-        ("5 seconds forward", skip(5.0), &["RIGHT"]),
+        ("Back, 5 seconds or as set", skip(-5.0), &["LEFT"]),
+        ("Forward, 5 seconds or as set", skip(5.0), &["RIGHT"]),
         ("1 second back", skip(-1.0), &["Shift+LEFT"]),
         ("1 second forward", skip(1.0), &["Shift+RIGHT"]),
         ("1 minute back", skip(-60.0), &["Ctrl+LEFT"]),
@@ -49,6 +49,8 @@ fn actions() -> Vec<(&'static str, Action, &'static [&'static str])> {
         ("Slower", P(Command::SpeedBy { by: -0.1 }), &["["]),
         ("Normal speed", P(Command::Speed { to: 1.0 }), &[]),
         ("Full screen", P(Command::ToggleFullscreen), &["f", "F11"]),
+        ("Keep the window on top", W("on_top"), &["Ctrl+p"]),
+        ("Small player", W("mini"), &["Ctrl+m"]),
         ("Save the picture with subtitles", P(Command::Screenshot { subtitles: true }), &[]),
         ("Save the picture without subtitles", P(Command::Screenshot { subtitles: false }), &[]),
         ("Copy the picture", P(Command::CopyPicture { subtitles: true }), &["Ctrl+c"]),

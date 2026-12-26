@@ -41,9 +41,11 @@ anuvox models download qwen3.5-4b        # a model for translating on this compu
 anuvox backup anuvox.tar                 # everything in one file (not the keys); `anuvox restore anuvox.tar`
 ```
 
-In the window, the button with the wave dubs the film while you watch. The film waits a moment for the voice, about half a minute the first time. A right click on it offers the other languages and preparing the whole film. The first time, a short guide asks for your language. Every speaker gets a voice of their own (man, woman or child) when `anuvox-speakers` is installed (tools/speakers). The dub menu also corrects the language the film was heard as, and lists the versions of a dub to choose or delete. Dub sound is kept within 5 GB; the dubs heard longest ago give theirs up first, and their words stay.
+In the window, the button with the wave dubs the film while you watch. The film waits a moment for the voice, about half a minute the first time. A right click on it offers the other languages and preparing the whole film. Several languages can be asked for; they are made one after the other. The first time, a short guide asks for your language. Every speaker gets a voice of their own (man, woman or child) when `anuvox-speakers` is installed (tools/speakers). The dub menu also corrects the language the film was heard as, and lists the versions of a dub to choose or delete. Dub sound is kept within 5 GB; the dubs heard longest ago give theirs up first, and their words stay.
 
 A film with subtitles, inside it or beside it (`film.en.srt`), is dubbed from them when they fit it: faster, nothing is misheard, and English subtitles need no translation for an English dub. Settings, Dubbing turns this off; the dub menu switches for one film.
+
+**Make subtitles** (the subtitle menu) writes subtitles by listening: in English, Hindi or Bengali, translated the same way as a dub. They begin where the film is, appear as they come, stand in the subtitle menu as "Made by Anuvox", and are there again the next time. The words are shared with dubs, so a film that is dubbed already gets them for nothing, and subtitles in the spoken language need no translator. The same menu saves a copy of the film with them inside, for other players.
 
 Addresses work like files: paste one (Ctrl+V) to play it, choose its quality under More, Quality, and dub it with the same button; `anuvox prepare ADDRESS --to bn` prepares one ahead. The site's subtitles are used where they fit. When a site refuses one format of a video, Anuvox takes another. Settings, Advanced, "Keep yt-dlp current" fetches yt-dlp from its makers and keeps it so. See [M4-progress.md](M4-progress.md).
 
@@ -61,6 +63,10 @@ While the buttons are hidden, a thin line at the very top shows how much of the 
 
 Pointing at the seek bar shows a small picture of that place, for films on this computer. Under More (or a right click): **Repeat a part** marks its start, then its end, and the third click lets it go, for a line to hear again; **Sleep timer** pauses the film after some minutes, or stops when it ends, with the next one in the queue waiting.
 
+**On top:** the pin at the top right (Ctrl+P) keeps the window over all others. **Small player** (More, or Ctrl+M) leaves only the picture, without a frame, in a corner and always on top; drag it anywhere, Escape or a double click brings the whole window back. Its size and corner are in Settings, Playback. This works on Windows, on X11 and on KDE under Wayland; other Wayland desktops let only the user do it, from the window's own menu.
+
+**Settings** also hold the picture (brightness, contrast, colour, shadows, no black bars), the film's bass, treble and even loudness, the look of subtitles, and the jump of the arrow keys. **Settings, Storage** shows what Anuvox keeps, how much and where (the sound of dubs, made subtitles, words, cache, conversations), and clears each by itself or all at once. Films, models, settings and keys are not touched by that. Every section can be reset, or all settings together; the old ones can be brought back.
+
 The keyboard's and headset's media keys control Anuvox, and the desktop's media controls show what plays (Linux, through MPRIS).
 
 ## Keys
@@ -72,8 +78,9 @@ All of mpv's usual keys work (space, arrows, `f`, `m`, `9` and `0`, `[` and `]`,
 | `>` `<` | Next and previous in the queue |
 | `#` | Next audio track, then the dubs |
 | `D` | Dub, dub with the original clearly audible, original |
-| `s` `S` | Screenshot with and without subtitles, into `Pictures/Anuvox` |
+| `s` `S` | Screenshot with and without subtitles, into `Pictures/Anuvox` (folder and format: Settings, Picture) |
 | Backspace | Normal speed |
+| Ctrl+P, Ctrl+M | Keep the window on top; the small player |
 | `l` | Repeat a part: its start, its end, off |
 
 All keys can be changed in the window under Settings, Shortcuts. In the settings file any key can send any command, also with details the window does not offer. All commands are in [control.rs](crates/anuvox-player/src/control.rs):
@@ -84,7 +91,7 @@ All keys can be changed in the window under Settings, Shortcuts. In the settings
 "b" = { do = "sound", to = { dub = "bn" } }
 "o" = { do = "output_delay", to = -0.1 }
 "m" = "none"                 # this key does nothing
-"TAB" = { window = "queue" }  # only in Anuvox's window: queue, chapters, transcript, dub, facts, browse, settings
+"TAB" = { window = "queue" }  # only in Anuvox's window: queue, chapters, transcript, dub, facts, browse, settings, on_top, mini
 ```
 
 ## Needs

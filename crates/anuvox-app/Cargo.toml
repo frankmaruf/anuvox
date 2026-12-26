@@ -38,6 +38,7 @@ tracing-subscriber.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["event", "pipe"] }
 smithay-clipboard = "0.7"
+tempfile.workspace = true
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
 zbus.workspace = true

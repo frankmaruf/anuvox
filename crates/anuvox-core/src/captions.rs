@@ -1,4 +1,4 @@
-//! Subtitles made by Anuvox (FR-SUB): what is said in a film, heard and translated as for a dub,
+//! Subtitles made by Anuvox (FR-ASR-009): what is said in a film, heard and translated as for a dub,
 //! but written down instead of spoken. Everything heard and translated is kept where dubs keep
 //! it, so what is known already costs nothing.
 

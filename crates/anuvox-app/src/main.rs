@@ -20,6 +20,7 @@ mod now_playing;
 mod one;
 mod page;
 mod picture;
+mod pin;
 mod preview;
 mod recent;
 mod script;

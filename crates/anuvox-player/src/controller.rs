@@ -215,6 +215,7 @@ impl Controller {
             self.use_sound(self.state.sound.clone())?; // the clips are laid out anew
         }
         self.use_levels();
+        self.shape_sound()?;
         self.changed = true;
         Ok(())
     }
@@ -823,7 +824,8 @@ impl Controller {
         let t = self.state.position as u64;
         let name: String = self.state.title.chars().map(|c| if c.is_alphanumeric() || " -_.()".contains(c) { c } else { '_' }).take(80).collect();
         let stem = format!("{name} {:02}-{:02}-{:02}", t / 3600, t / 60 % 60, t % 60);
-        let file = |n: u32| folder.join(if n == 0 { format!("{stem}.png") } else { format!("{stem} ({n}).png") });
+        let kind = self.settings.player.screenshot_format.extension();
+        let file = |n: u32| folder.join(if n == 0 { format!("{stem}.{kind}") } else { format!("{stem} ({n}).{kind}") });
         let path: PathBuf = (0..).map(file).find(|p| !p.exists()).context("no free file name")?;
         self.mpv.command(&["screenshot-to-file", &path.to_string_lossy(), if subtitles { "subtitles" } else { "video" }])?;
         self.notice(format!("Saved {}", path.display()));
@@ -1196,6 +1198,32 @@ fn tell_mpv(mpv: &mut dyn Transport, new: &PlayerConfig, old: Option<&PlayerConf
             mpv.set(property, value)?;
         }
     }
+    // How things look. An mpv that does not know one of these plays the film all the same.
+    let looks = |p: &PlayerConfig| {
+        let range = |x: f64| json!(x.clamp(-100.0, 100.0));
+        [
+            ("brightness", range(p.brightness)),
+            ("contrast", range(p.contrast)),
+            ("saturation", range(p.saturation)),
+            ("gamma", range(p.gamma)),
+            ("panscan", json!(if p.fill { 1.0 } else { 0.0 })),
+            ("deinterlace", json!(if p.deinterlace { "auto" } else { "no" })),
+            ("sub-color", json!(p.subtitle_color)),
+            ("sub-font", json!(p.subtitle_font)),
+            ("sub-outline-size", json!(1.65 * p.subtitle_outline.clamp(0.0, 5.0))),
+            ("sub-bold", json!(p.subtitle_bold)),
+            ("sub-ass-override", json!(if p.subtitle_own_look { "force" } else { "scale" })),
+        ]
+    };
+    // At first only what the user has changed: the rest is as mpv, or an option for it, has it.
+    let known = looks(old.unwrap_or(&PlayerConfig::default()));
+    for ((property, value), (_, before)) in looks(new).into_iter().zip(known) {
+        if value != before
+            && let Err(e) = mpv.set(property, value)
+        {
+            tracing::warn!("{property}: {e:#}");
+        }
+    }
     let quality = new.online_quality;
     if old.map_or(quality != Quality::default(), |o| o.online_quality != quality)
         && let Err(e) = mpv.set("ytdl-format", json!(quality.formats()))
@@ -1245,5 +1273,43 @@ fn first_sound(remembered: Option<&str>, dubs: &[String], whole: &[String], pref
         Some(l) if has(dubs, l) => Sound::Dub(l.into()),
         _ if has(whole, preferred) => Sound::Dub(preferred.into()),
         _ => whole.first().cloned().map_or(Sound::Original, Sound::Dub),
+    }
+}
+
+#[cfg(all(test, feature = "libmpv"))]
+mod looks {
+    use super::*;
+
+    #[test]
+    fn mpv_takes_every_look_and_gives_it_back() {
+        let (mut mpv, _) = crate::inside::MpvInside::start_with(&[("vo", "null"), ("ao", "null")], &[]).unwrap();
+        let usual = PlayerConfig::default();
+        let changed = PlayerConfig {
+            brightness: 30.0,
+            contrast: -10.0,
+            saturation: -100.0,
+            gamma: 5.0,
+            fill: true,
+            deinterlace: true,
+            subtitle_color: "#FFE45C".into(),
+            subtitle_font: "serif".into(),
+            subtitle_outline: 2.0,
+            subtitle_bold: true,
+            subtitle_own_look: true,
+            ..usual.clone()
+        };
+        let names = ["brightness", "contrast", "saturation", "gamma", "panscan", "deinterlace", "sub-color", "sub-font", "sub-outline-size", "sub-bold", "sub-ass-override"];
+        let mut now = || names.map(|n| mpv.get(n).unwrap());
+        let before = now();
+        tell_mpv(&mut mpv, &usual, None).unwrap();
+        assert_eq!(names.map(|n| mpv.get(n).unwrap()), before, "nothing chosen, nothing changed");
+        tell_mpv(&mut mpv, &changed, Some(&usual)).unwrap();
+        let after = names.map(|n| mpv.get(n).unwrap());
+        for ((name, a), b) in names.iter().zip(&before).zip(&after) {
+            assert_ne!(a, b, "{name} did not change");
+        }
+        assert_eq!((after[0].as_f64(), after[5].as_str(), after[10].as_str()), (Some(30.0), Some("auto"), Some("force")));
+        tell_mpv(&mut mpv, &usual, Some(&changed)).unwrap();
+        assert_eq!(names.map(|n| mpv.get(n).unwrap()), before, "and all the way back");
     }
 }

@@ -204,6 +204,19 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             let p = app.global::<Player>();
             state().part.is_some_and(|p| p.to.is_some_and(|to| to > p.from)) && p.get_part_to() > p.get_part_from() && p.get_part_name() == "Stop repeating"
         })),
+        ("on-top", 700, Box::new(|app| {
+            app.set_menu("".into());
+            click(app, app.get_stage_width() - 272.0, 50.0);
+        }), Box::new(|app| app.global::<Player>().get_on_top() && file().contains("on_top = true"))),
+        ("on-top-no-more", 700, Box::new(|app| app.global::<Player>().invoke_toggle_on_top()), Box::new(|app| !app.global::<Player>().get_on_top() && !file().contains("on_top"))),
+        ("mini", 1200, Box::new(|app| app.global::<Player>().invoke_mini(true)), Box::new(|app| {
+            let size = app.window().size().to_logical(app.window().scale_factor());
+            app.get_mini() && (size.width - 480.0).abs() < 3.0 && size.height < 400.0
+        })),
+        ("mini-left", 1200, Box::new(|app| key(app, &SharedString::from(Key::Escape))), Box::new(|app| {
+            let size = app.window().size().to_logical(app.window().scale_factor());
+            !app.get_mini() && (size.width - 1280.0).abs() < 3.0 && (size.height - 720.0).abs() < 3.0
+        })),
         ("sleep-row", 500, Box::new(|app| click(app, app.get_stage_width() - 52.0, 50.0)), menu("more")),
         ("sleep-menu", 500, Box::new(|app| app.set_menu("sleep".into())), Box::new(|app| app.get_menu() == "sleep" && app.global::<Player>().get_sleeps().row_count() == 8)),
         ("sleep-chosen", 700, Box::new(|app| {
@@ -396,7 +409,7 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         ("settings-cache-cleared", 1500, Box::new(|app| app.global::<Settings>().invoke_pick("store:cache".into(), 1)), Box::new(|app| app.global::<Player>().get_notice().starts_with("Cleared: "))),
         ("settings-search", 600, Box::new(|app| {
             click(app, 140.0, 46.0);
-            "wheel".chars().for_each(|c| key(app, &c.to_string()));
+            "wheel over".chars().for_each(|c| key(app, &c.to_string()));
         }), Box::new(|app| app.global::<Settings>().get_rows().iter().map(|r| r.heading.to_string()).collect::<Vec<_>>() == ["Playback"])),
         ("settings-search-left", 400, special(Key::Escape), Box::new(|app| app.get_settings() && app.global::<Settings>().get_search().is_empty())),
         ("settings-narrow", 900, Box::new(|app| { app.global::<Settings>().invoke_show(0); app.window().set_size(LogicalSize::new(620.0, 420.0)) }), Box::new(|app| app.get_settings())),

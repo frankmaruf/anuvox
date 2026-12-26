@@ -139,10 +139,10 @@ Priority: **M** = must have for version 1, **S** = should have, **L** = later.
 | FR-PLAY-025 | All formats and codecs the installed mpv/ffmpeg supports play, including 4K and 8K, HDR (with tone mapping on normal screens), AV1, HEVC, VP9 and lossless audio. Anuvox adds no format limits of its own. | M |
 | FR-PLAY-026 | Seek bar hover preview thumbnails. **Built 2026-12-22** for files, not for films from the internet: a picture of the nearest key frame, made by ffmpeg when it is pointed at and kept in memory only. | S |
 | FR-PLAY-027 | A-B loop, and loop the current file. **Built 2026-12-22:** "Repeat a part" under More and on `l`, marked on the seek bar, gone with the film. Repeating the whole file is the queue's Repeat. | S |
-| FR-PLAY-028 | Video adjustments: aspect ratio, zoom and pan, rotate, flip, deinterlace, brightness, contrast, saturation, gamma. | S |
-| FR-PLAY-029 | Audio tools: loudness normalization ("night mode" that evens out quiet speech and loud action), equalizer with presets. | S |
+| FR-PLAY-028 | Video adjustments: aspect ratio, zoom and pan, rotate, flip, deinterlace, brightness, contrast, saturation, gamma. **Built 2026-12-27:** brightness, contrast, colour, shadows, no black bars and old recordings, in Settings, Picture. | S |
+| FR-PLAY-029 | Audio tools: loudness normalization ("night mode" that evens out quiet speech and loud action), equalizer with presets. **Built 2026-12-27:** even loudness, bass and treble (Settings, Sound), for the film's sound only. **Decided for the owner:** two tone controls instead of an equalizer with presets. | S |
 | FR-PLAY-030 | **Advanced escape hatch.** A settings page for raw mpv options, and support for the user's own mpv configuration, scripts and shaders (for example upscaling shaders). This is the main future-proofing measure: any mpv capability stays reachable even without an Anuvox button. | S |
-| FR-PLAY-031 | Mini player: a small always-on-top window (picture-in-picture) for watching while working. | S |
+| FR-PLAY-031 | Mini player: a small always-on-top window (picture-in-picture) for watching while working. **Built 2026-12-27, asked by the owner,** with a pin that keeps the normal window on top. Under Wayland only KDE lets a program do that (through a script for its window manager); elsewhere the user is told how. | S |
 | FR-PLAY-032 | System media integration: media keys, and the desktop's "now playing" controls (MPRIS on Linux, System Media Transport Controls on Windows, Now Playing on macOS). **Built for Linux 2026-12-22** (MPRIS); Windows and macOS with their builds. | S |
 | FR-PLAY-033 | A second subtitle track shown at the same time (for language learning). | S |
 | FR-PLAY-034 | Sleep timer, and "when playback ends: do nothing / close / suspend". **Built 2026-12-22:** pauses after 15 to 120 minutes, or stops when the film ends. **Decided for the owner:** it does not suspend the computer; paused, Anuvox no longer keeps the screen on, and the desktop's own power settings do the rest. | S |
@@ -162,6 +162,7 @@ Priority: **M** = must have for version 1, **S** = should have, **L** = later.
 | FR-PLAY-048 | **Memory per audio output:** delay, volume and device settings are remembered for each output, so a Bluetooth headset and the speakers each stay in sync. | M |
 | FR-PLAY-049 | The queue, positions, tracks and window are saved all the time and restored after closing or a crash. | M |
 | FR-PLAY-059 | **Line at the top** (asked by the owner 2026-12-22): while the controls are hidden, a thin line at the very top of the film shows how much is played and how much is left. A switch in Settings, Playback; on by default. Built 2026-12-22. | M |
+| FR-PLAY-061 | Every section of the settings can be reset, and all together with a way back (asked by the owner 2026-12-26). Accounts, providers and keys stay. **Built 2026-12-27.** | M |
 | FR-PLAY-060 | The film plays on while the settings are open (the owner reported the pause 2026-12-22). A switch in Settings, Playback brings the pause back; off by default. Built 2026-12-22. | M |
 | FR-PLAY-050 | Skip intro, recap and credits: from chapters, or marked once and then recognized in every episode of the series. | S |
 | FR-PLAY-051 | Skip or speed through silence, for lectures, talks and podcasts. | S |
@@ -204,6 +205,7 @@ Priority: **M** = must have for version 1, **S** = should have, **L** = later.
 | FR-ASR-006 | Handle a change of language inside one media item (re-detect when recognition confidence drops). | L |
 | FR-ASR-007 | Tell speakers apart (speaker A, speaker B), with a guess of male or female and age group. Needed for FR-DUB-008. The data format holds a speaker per line since M1. | M |
 | FR-ASR-008 | Subtitles used as source are checked against the detected speech and shifted or stretched when they are out of sync. **Built in M3 (2026-12-18):** subtitles in the dub's language come first and are spoken as written, then the spoken language, then English; those that fit nowhere, or belong to another cut, are refused and the film is listened to (M3-progress.md). | M |
+| FR-ASR-009 | **Make subtitles** (asked by the owner 2026-12-26): written subtitles for a film in English, Hindi or Bengali, by listening and translating, listed among its subtitles as they come. **Built 2026-12-27.** **Decided for the owner:** they lie in Anuvox's own folder, since a film file is never changed; a copy of the film with them inside can be saved. They share transcripts and translations with dubs. When a dub is being watched, subtitles go first and the dub goes on afterwards. | M |
 
 ### 5.3 Translation
 
@@ -253,7 +255,7 @@ Priority: **M** = must have for version 1, **S** = should have, **L** = later.
 | ID | Requirement | Pri |
 | --- | --- | --- |
 | FR-CACHE-001 | Cache transcript, translation and dub audio per media item, so that a second viewing or a seek backwards costs nothing and starts instantly. The cache key covers the media identity and every setting that changes the result (engines, models, target language, voice). | M |
-| FR-CACHE-002 | A cache size limit in settings (default 5 GB), with least-recently-used eviction and a "clear cache" button. | M |
+| FR-CACHE-002 | A cache size limit in settings (default 5 GB), with least-recently-used eviction and a "clear cache" button. **Extended 2026-12-27, asked by the owner:** Settings, Storage shows every kind of thing that is kept, its size and folder, and clears each alone or all. Never touched by it: films, models, programs, settings, keys. The open film's dub stays. | M |
 | FR-CACHE-003 | "Prepare in advance": process a whole file or URL in the background or from the command line (`anuvox prepare <path-or-url> --to bn`) so it can be watched later with no waiting, with progress and an estimated time remaining. A notification is shown when it finishes. This makes slower but better local engines practical, and it is the mode that feeds FR-DUB-010. | M |
 
 ## 6. Processing pipeline

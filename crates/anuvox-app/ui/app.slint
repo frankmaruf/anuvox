@@ -53,15 +53,21 @@ export component App inherits Window {
     title: name;
     preferred-width: 1280px;
     preferred-height: 720px;
-    min-width: 560px;
-    min-height: 320px;
+    // The small player: the picture alone, without a frame.
+    in-out property <bool> mini;
+    no-frame: root.mini;
+    changed mini => { root.wake(); }
+    resize-border-width: root.mini ? 6px : 0px;
+    min-width: root.mini ? 160px : 560px;
+    min-height: root.mini ? 90px : 320px;
     background: Theme.canvas;
     default-font-family: Theme.font;
     forward-focus: keys;
 
     // Keys belong to the film as soon as there is one, also after typing its name.
     property <bool> watching: Player.open;
-    changed watching => { keys.focus(); root.menu = ""; root.wake(); if (!root.watching) { root.side = ""; } }
+    changed watching => { keys.focus(); root.menu = ""; root.wake(); if (!root.watching) { root.side = ""; Player.mini(false); }
+        else if (Player.start-fullscreen && !Player.fullscreen) { Player.act("toggle_fullscreen"); } }
 
     property <int> given-back: Focus.given-back;
     changed given-back => { keys.focus(); }
@@ -95,10 +101,11 @@ export component App inherits Window {
         if (root.menu != "more") { more.at-x = root.stage-width - 24px; more.at-y = 84px; }
         root.menu = "chapters";
     }
+    public function close-all() { root.menu = ""; root.side = ""; root.figures = false; Hint.text = ""; if (root.settings) { root.close-settings(); } }
     function wake() { root.awake = true; rest.restart(); }
     // Letters pressed while no film is open are the start of a name.
     public function type(text: string) { start.type(text); }
-    rest := Timer { interval: 3s; running: root.awake && root.menu == ""; triggered => { if (!island.hovered && !island.busy) { root.awake = false; } } }
+    rest := Timer { interval: Player.hide-after; running: root.awake && root.menu == ""; triggered => { if (!island.hovered && !island.busy) { root.awake = false; } } }
 
     keys := FocusScope {
         key-pressed(e) => {
@@ -115,8 +122,13 @@ export component App inherits Window {
                 if (root.menu != "") { root.menu = ""; } else { root.side = ""; keys.focus(); }
                 return accept;
             }
+            if (root.mini && e.text == Key.Escape) { Player.mini(false); return accept; }
             if (e.modifiers.control && e.text == "v") { start.paste(); self.focus(); return accept; }
             root.does = Keys.pressed(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift);
+            if (root.does == "mini") { Player.mini(!root.mini); return accept; }
+            if (root.does == "on_top") { Player.toggle-on-top(); return accept; }
+            // Panels and menus need the whole window.
+            if (root.mini && root.does != "" && root.does != "done") { Player.mini(false); }
             if (root.does == "browse") { Player.browse("open"); }
             if (root.does == "settings") { root.open-settings(); }
             if (root.does == "facts" && Player.open) { root.figures = !root.figures; }
@@ -149,14 +161,14 @@ export component App inherits Window {
                 else if (once.running) { once.running = false; }
                 else { once.running = true; }
             }
-            double-clicked => { Player.act("toggle_fullscreen"); }
+            double-clicked => { if (root.mini) { Player.mini(false); } else { Player.act("toggle_fullscreen"); } }
             pointer-event(e) => {
                 // Also sent when the film moves under a resting pointer.
                 if (e.kind == PointerEventKind.move && (self.mouse-x != self.last-x || self.mouse-y != self.last-y)) {
                     self.last-x = self.mouse-x; self.last-y = self.mouse-y;
                     root.wake();
                 }
-                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { more.at-x = self.mouse-x; more.at-y = self.mouse-y; root.menu = "more"; }
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right && !root.mini) { more.at-x = self.mouse-x; more.at-y = self.mouse-y; root.menu = "more"; }
                 if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { self.down-x = self.mouse-x; self.down-y = self.mouse-y; self.dragged = false; }
                 // Held and moved more than a little: the picture carries the window along.
                 if (e.kind == PointerEventKind.move && self.pressed && !self.dragged && (abs(self.mouse-x - self.down-x) > 8px || abs(self.mouse-y - self.down-y) > 8px)) {
@@ -171,7 +183,7 @@ export component App inherits Window {
         // How far the film is, while the controls are away. A dark edge keeps it readable over a bright scene.
         line := Rectangle {
             visible: Player.progress-line && !Player.live && self.opacity > 0;
-            opacity: 1 - controls.opacity;
+            opacity: root.mini ? 1 : 1 - controls.opacity;
             y: 0; height: 4px; background: rgba(0, 0, 0, 0.45);
             Rectangle { y: 0; height: 3px; background: Theme.faint; }
             Rectangle { x: 0; y: 0; height: 3px; width: parent.width * Player.progress; background: Theme.accent; }
@@ -180,21 +192,22 @@ export component App inherits Window {
         // Everything that floats over the film and goes away together.
         controls := Rectangle {
             opacity: root.awake || root.menu != "" ? 1 : 0;
-            visible: self.opacity > 0;
+            visible: self.opacity > 0 && !root.mini;
             animate opacity { duration: Theme.quick; easing: ease-out; }
             Glass {
-                x: 24px; y: 24px; width: min(name-label.preferred-width + 48px, root.stage-width - 392px); height: 52px; border-radius: 26px;
+                x: 24px; y: 24px; width: min(name-label.preferred-width + 48px, root.stage-width - 436px); height: 52px; border-radius: 26px;
                 blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
                 name-label := Label { x: 24px; width: parent.width - 48px; height: 100%; text: Player.title; font-weight: 500; overflow: elide; }
             }
             Glass {
-                x: parent.width - self.width - 24px; y: 24px; width: 5 * 44px + 12px; height: 52px; border-radius: 26px;
+                x: parent.width - self.width - 24px; y: 24px; width: 6 * 44px + 12px; height: 52px; border-radius: 26px;
                 blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
-                Tap { x: 8px; y: 6px; icon: Icons.transcript; label: "What is said"; on: root.side == "transcript"; tapped => { root.side = root.side == "transcript" ? "" : "transcript"; } }
-                Tap { x: 52px; y: 6px; icon: "M4 5.5 h16 v10.5 h-9 l-4.5 3.5 v-3.5 h-2.5 Z M8 9.5 h8 M8 12.5 h5"; label: "Ask about the film"; on: root.side == "assistant"; tapped => { root.side = root.side == "assistant" ? "" : "assistant"; } }
-                Tap { x: 96px; y: 6px; icon: Icons.queue; label: "Queue"; on: root.side == "queue"; tapped => { root.side = root.side == "queue" ? "" : "queue"; } }
-                Tap { x: 140px; y: 6px; icon: Icons.settings; label: "Settings"; tapped => { root.open-settings(); } }
-                Tap { x: 184px; y: 6px; solid: true; icon: "M4 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0 M10.5 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0 M17 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0"; label: "More"; on: root.menu == "more"; tapped => { more.at-x = root.stage-width - 24px; more.at-y = 84px; root.menu = root.menu == "more" ? "" : "more"; } }
+                Tap { x: 8px; y: 6px; icon: Icons.pin; label: Player.on-top ? "No longer on top" : "Keep on top"; on: Player.on-top; tapped => { Player.toggle-on-top(); } }
+                Tap { x: 52px; y: 6px; icon: Icons.transcript; label: "What is said"; on: root.side == "transcript"; tapped => { root.side = root.side == "transcript" ? "" : "transcript"; } }
+                Tap { x: 96px; y: 6px; icon: "M4 5.5 h16 v10.5 h-9 l-4.5 3.5 v-3.5 h-2.5 Z M8 9.5 h8 M8 12.5 h5"; label: "Ask about the film"; on: root.side == "assistant"; tapped => { root.side = root.side == "assistant" ? "" : "assistant"; } }
+                Tap { x: 140px; y: 6px; icon: Icons.queue; label: "Queue"; on: root.side == "queue"; tapped => { root.side = root.side == "queue" ? "" : "queue"; } }
+                Tap { x: 184px; y: 6px; icon: Icons.settings; label: "Settings"; tapped => { root.open-settings(); } }
+                Tap { x: 228px; y: 6px; solid: true; icon: "M4 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0 M10.5 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0 M17 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0"; label: "More"; on: root.menu == "more"; tapped => { more.at-x = root.stage-width - 24px; more.at-y = 84px; root.menu = root.menu == "more" ? "" : "more"; } }
             }
             if Hint.text != "": Glass {
                 x: (parent.width - self.width) / 2; y: island.y - 44px; width: hint-label.preferred-width + 28px; height: 32px; border-radius: 16px;
@@ -218,6 +231,18 @@ export component App inherits Window {
                 blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
                 menu <=> root.menu;
             }
+        }
+        // The small player's own few buttons.
+        if root.mini: Rectangle {
+            opacity: root.awake ? 1 : 0;
+            visible: self.opacity > 0;
+            animate opacity { duration: Theme.quick; easing: ease-out; }
+            Rectangle { background: rgba(0, 0, 0, 0.4); }
+            Tap { x: parent.width - 46px; y: 6px; icon: Icons.fullscreen; label: "Back to the whole window"; tapped => { Player.mini(false); } }
+            Tap { x: 6px; y: 6px; icon: Icons.close; label: "Close the film"; tapped => { Player.act("close"); } }
+            Tap { x: parent.width / 2 - 70px; y: (parent.height - self.height) / 2; icon: Icons.back; label: "10 seconds back"; tapped => { Player.act("back"); } }
+            Tap { x: parent.width / 2 - 20px; y: (parent.height - self.height) / 2; solid: true; icon: Player.playing ? Icons.pause : Icons.play; label: Player.playing ? "Pause" : "Play"; tapped => { Player.act("toggle_pause"); } }
+            Tap { x: parent.width / 2 + 30px; y: (parent.height - self.height) / 2; icon: Icons.forward; label: "10 seconds forward"; tapped => { Player.act("forward"); } }
         }
         // A click beside an open menu closes it and does nothing else.
         if root.menu != "": TouchArea {
@@ -322,7 +347,7 @@ export component App inherits Window {
             if Player.subtitles.length > 0: Stepper { name: "Later or earlier"; typed: true; value: Player.subtitle-delay; step(n) => { Player.step("subtitle-delay", n); } written(t) => { Player.write-delay("subtitle-delay", t); } }
             if Player.subtitles.length > 0: Stepper { name: "Size"; value: Player.subtitle-size; step(n) => { Player.step("subtitle-size", n); } }
             VerticalLayout { padding-left: 10px; padding-right: 10px; spacing: 2px;
-                if Player.can-dub || Player.made-subtitles > 0: Option { name: "Make subtitles"; note: Player.making && Player.making-captions ? Player.making-text : "Heard and translated by AI, in English, Hindi or Bengali"; icon: Icons.subtitles; chosen => { root.menu = "captions"; }
+                if Player.can-dub || Player.made-subtitles > 0: Option { name: "Make subtitles"; note: Player.making && Player.making-captions ? Player.making-text : "By AI: English, Hindi, Bengali"; icon: Icons.subtitles; chosen => { root.menu = "captions"; }
                     Icon { x: parent.width - 34px; y: (parent.height - self.height) / 2; size: 18px; d: "M9.5 6 L15.5 12 L9.5 18"; tint: Theme.text2; } }
                 Option { name: "Add a subtitle file"; icon: Icons.folder; chosen => { root.menu = ""; Player.browse("subtitle"); } } }
         }
@@ -364,6 +389,7 @@ export component App inherits Window {
                 Option { name: "Sleep timer"; note: Player.sleep-text; on: Player.sleep-text != ""; icon: Icons.moon; chosen => { root.menu = "sleep"; } }
                 if Player.link && Player.qualities.length > 1: Option { name: "Quality"; note: Player.quality-text; icon: "M4 6.5 h16 v11 h-16 Z M8 10 v4 M8 12 h2.5 M10.5 10 v4 M14 10 h1.8 a2 2 0 0 1 0 4 h-1.8 Z"; chosen => { root.menu = "quality"; } }
                 Option { name: "Full screen"; icon: Icons.fullscreen; chosen => { root.menu = ""; Player.act("toggle_fullscreen"); } }
+                Option { name: "Small player"; note: "In a corner, over all windows"; icon: "M4 5.5 h16 v13 h-16 Z M12 12 h5.5 v4 h-5.5 Z"; chosen => { root.menu = ""; Player.mini(true); } }
                 Option { name: "Picture facts"; icon: "M5 19 v-7 M12 19 V5 M19 19 v-10"; on: root.figures; chosen => { root.menu = ""; root.figures = !root.figures; } }
                 Option { name: "Close the film"; icon: Icons.close; chosen => { root.menu = ""; root.side = ""; Player.act("close"); } }
             }

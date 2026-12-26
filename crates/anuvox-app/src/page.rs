@@ -118,6 +118,12 @@ fn show_choices(app: &App, c: &Config) {
     p.set_show_left(c.player.time_left);
     p.set_progress_line(c.player.progress_line);
     p.set_pause_in_settings(c.player.pause_in_settings);
+    p.set_hide_after((c.player.hide_after.clamp(1.0, 15.0) * 1000.0) as i64);
+    p.set_start_fullscreen(c.player.start_fullscreen);
+    if p.get_on_top() != c.player.on_top {
+        p.set_on_top(c.player.on_top);
+        crate::window::keep_on_top(app);
+    }
 }
 
 impl Page {
