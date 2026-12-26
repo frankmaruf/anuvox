@@ -58,6 +58,7 @@ scenarios! {
     obeys_keys_and_reports_mistakes
     restores_the_queue
     takes_pictures
+    saves_pictures_in_the_chosen_format
     leaving_a_dub_gives_the_original_back
     uses_chapters_and_edits_the_queue
     brings_added_files_back
@@ -400,6 +401,24 @@ fn restores_the_queue(connect: Connect) {
     open(&mut c, &[&a]);
     close(c);
     assert!(!p.player().restore().unwrap(), "nothing is written down when the history is off");
+}
+
+fn saves_pictures_in_the_chosen_format(connect: Connect) {
+    use anuvox_core::config::PictureFormat;
+    let mut p = Place::new(connect);
+    p.config.screenshots = p.path("shots");
+    let film = p.film("film.mkv", 30.0, &["eng"]);
+    for (format, name, begins) in [(PictureFormat::Jpg, "film 00-00-00.jpg", &b"\xff\xd8\xff"[..]), (PictureFormat::Webp, "film 00-00-00.webp", b"RIFF")] {
+        p.config.screenshot_format = format;
+        let mut c = p.player();
+        open(&mut c, &[&film]);
+        c.apply(C::Pause);
+        c.apply(C::Screenshot { subtitles: false });
+        assert!(notice(c.state()).starts_with("Saved "), "{}", notice(c.state()));
+        let file = std::fs::read(p.path("shots").join(name)).unwrap();
+        assert!(file.starts_with(begins) && (begins != b"RIFF" || &file[8..12] == b"WEBP"), "{name}");
+        close(c);
+    }
 }
 
 fn takes_pictures(connect: Connect) {

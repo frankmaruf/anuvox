@@ -75,7 +75,8 @@ Decided for the owner: the zip is a player only. Not in it: the dubbing engines 
 - Making subtitles, clearing storage, resetting settings, the pin and the small player, and the settings for picture, sound and subtitles: see FR-ASR-009, FR-CACHE-002, FR-PLAY-061, 031, 028 and 029.
 - KDE's window manager was asked on a hidden screen whether the window is kept on top and where the small player stands; `tools/hidden-screen.sh` now passes on that screen's own bus (`ANUVOX_KWIN_BUS`), so that a test never moves windows on the owner's desktop.
 - Even loudness is a compressor, not mpv's usual normalizer: that one looks seconds ahead and would hold the sound back.
-- Not tried: the pin on X11 and Windows, how the made subtitles read in Bengali and Hindi with the real engines (the tests use stand-ins), and the look of a real evening of use.
+- Subtitles with the real recognizer (`examples/subtitles.rs` under `tools/with-real-engines.sh`): three English sentences of a computer voice came out word for word and in time, 9 s for half a minute of film. Translated ones were tried only with the stand-in translator.
+- Not tried: the pin on X11 and Windows (it compiles there), the return from the small player with the owner's own window frames, made subtitles in Bengali and Hindi with a real translator, and films with much noise.
 
 ## Not done yet
 

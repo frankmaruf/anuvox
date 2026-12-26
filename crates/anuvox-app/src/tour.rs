@@ -46,6 +46,11 @@ fn behave(how: &str) {
     }
 }
 
+thread_local! {
+    /// Where the film was before a jump.
+    static BEFORE: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
 fn image_size(file: &str) -> Option<(u32, u32)> {
     png_size(&std::fs::read(file).ok()?)
 }
@@ -407,6 +412,28 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             app.global::<Settings>().get_rows().iter().any(|r| r.id == "store:cache" && r.options.row_data(1).is_some_and(|o| o == "Really clear?"))
         })),
         ("settings-cache-cleared", 1500, Box::new(|app| app.global::<Settings>().invoke_pick("store:cache".into(), 1)), Box::new(|app| app.global::<Player>().get_notice().starts_with("Cleared: "))),
+        // The pages of the picture and the sound, with something changed on them.
+        ("settings-picture-looks", 700, Box::new(|app| {
+            let s = app.global::<Settings>();
+            s.invoke_show(1);
+            s.invoke_step("brightness".into(), 1);
+            s.invoke_step("contrast".into(), -1);
+            s.invoke_pick("screenshot_format".into(), 1);
+        }), Box::new(|_| file().contains("brightness = ") && file().contains("contrast = -") && file().contains("screenshot_format = \"jpg\""))),
+        ("settings-sound-looks", 700, Box::new(|app| {
+            let s = app.global::<Settings>();
+            s.invoke_show(2);
+            s.invoke_step("bass".into(), 1);
+            s.invoke_switch("even_loudness".into(), true);
+        }), Box::new(|_| file().contains("bass = ") && file().contains("even_loudness = true"))),
+        ("settings-looks-back", 700, Box::new(|app| {
+            let s = app.global::<Settings>();
+            s.invoke_step("brightness".into(), -1);
+            s.invoke_step("contrast".into(), 1);
+            s.invoke_pick("screenshot_format".into(), 0);
+            s.invoke_step("bass".into(), -1);
+            s.invoke_switch("even_loudness".into(), false);
+        }), Box::new(|_| ["brightness", "contrast", "screenshot_format", "bass", "even_loudness"].iter().all(|k| !file().contains(k)))),
         ("settings-search", 600, Box::new(|app| {
             click(app, 140.0, 46.0);
             "wheel over".chars().for_each(|c| key(app, &c.to_string()));
@@ -421,6 +448,23 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         ("calm", 4500, Box::new(move |app| { app.set_dropping("".into()); point(app, 640.0, 300.0) }), Box::new(|app| !app.get_glass() && app.get_line_shown())),
         ("no-line", 600, Box::new(|app| app.global::<Settings>().invoke_switch("progress_line".into(), false)), Box::new(|app| !app.get_line_shown() && file().contains("progress_line = false"))),
         ("line-again", 600, Box::new(|app| app.global::<Settings>().invoke_switch("progress_line".into(), true)), Box::new(|app| app.get_line_shown() && !file().contains("progress_line"))),
+        // The buttons go sooner, and the arrow keys jump further, when the settings say so.
+        ("hides-sooner", 2300, Box::new(|app| {
+            app.global::<Settings>().invoke_step("hide_after".into(), -2);
+            point(app, 640.0, 320.0);
+        }), Box::new(|app| file().contains("hide_after = 1.0") && !app.get_glass())),
+        ("jumps-further", 900, Box::new(move |app| {
+            let s = app.global::<Settings>();
+            s.invoke_step("hide_after".into(), 2);
+            (0..3).for_each(|_| s.invoke_step("skip".into(), 1));
+            BEFORE.set(state().position);
+            key(app, &SharedString::from(Key::LeftArrow));
+        }), Box::new(move |_| {
+            let back = BEFORE.get() - state().position;
+            let skip = file().lines().find_map(|l| l.strip_prefix("skip = ")?.parse::<f64>().ok()).unwrap_or(0.0);
+            skip > 5.0 && !file().contains("hide_after") && (back - skip).abs() < 2.0
+        })),
+        ("jumps-as-usual", 600, Box::new(|app| (0..3).for_each(|_| app.global::<Settings>().invoke_step("skip".into(), -1))), Box::new(|_| !file().lines().any(|l| l.starts_with("skip = ")))),
         // Dubbing, with the stand-ins of tools/window-tour.sh. The film has no English dub yet.
         ("dub-controls", 400, Box::new(|app| point(app, 660.0, 330.0)), Box::new(|app| app.get_glass())),
         ("dub-menu", 600, Box::new(|app| {
