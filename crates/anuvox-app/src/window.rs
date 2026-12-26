@@ -234,6 +234,7 @@ fn take_in(app: &App, s: State) {
     p.set_readable_subtitles(s.readable_subtitles());
     p.set_problem(s.making.as_ref().and_then(|m| m.problem.clone()).unwrap_or_default().into());
     fill(&p.get_languages(), choices(view::languages(&s)), |m| p.set_languages(m));
+    fill(&p.get_to_prepare(), choices(view::to_prepare(&s)), |m| p.set_to_prepare(m));
     fill(&p.get_versions(), choices(view::versions(&s)), |m| p.set_versions(m));
     p.set_dub_each_voice(s.dub_each_voice);
     p.set_dub_spoken(s.dub_spoken.as_deref().and_then(anuvox_core::lang::name).unwrap_or_default().into());
@@ -439,10 +440,11 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
         Some((code, _)) => send(Command::Spoken { language: code.into() }),
         None => send(Command::Spoken { language: String::new() }),
     });
-    let (send, settings, weak) = (to_player.clone(), page.clone(), app.as_weak());
-    p.on_prepare_dub(move || match view::to_prepare(&state(), &settings.config().player.dub_language) {
-        Some(to) => send(Command::PrepareDub { to }),
-        None => weak.upgrade().into_iter().for_each(|app| tell(&app, "Choose a language first")),
+    let send = to_player.clone();
+    p.on_prepare_dub(move |n| {
+        if let Some(l) = TARGETS.iter().rev().nth(n as usize) {
+            send(Command::PrepareDub { to: l.code.into() });
+        }
     });
     let send = to_player.clone();
     p.on_dub_again(move || send(Command::DubAgain));

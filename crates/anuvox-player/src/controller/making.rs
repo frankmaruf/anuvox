@@ -12,6 +12,7 @@ use anuvox_core::{
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 use std::{
+    collections::VecDeque,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -32,8 +33,9 @@ pub(super) struct Dubbing {
     wish: Option<Wish>,
     /// The title of the film that is being dubbed; it need not be the open one.
     title: String,
-    /// A whole film that stepped aside for one that is being watched, with its title.
-    later: Option<(Wish, String)>,
+    /// Whole films that wait, each with its title: one that stepped aside for what is being
+    /// watched, or another language asked for while the first is being made.
+    later: VecDeque<(Wish, String)>,
     /// The dub that is heard, as far as it goes.
     pub playing: Option<Arc<Dub>>,
     reader: Option<ScriptReader>,
@@ -93,7 +95,7 @@ impl Default for Dubbing {
             maker: None,
             wish: None,
             title: String::new(),
-            later: None,
+            later: VecDeque::new(),
             playing: None,
             reader: None,
             held: false,
@@ -171,16 +173,35 @@ impl Controller {
             voices,
             want,
         };
+        let same_dub = |w: &Wish| w.key == wish.key && w.target == wish.target;
+        self.dubbing.later.retain(|(w, _)| !same_dub(w));
+        // Another language of the same film waits its turn: nothing half made is thrown aside.
+        let busy = self.state.making.as_ref().is_some_and(|m| m.problem.is_none());
+        if let Some(now) = self.dubbing.wish.as_ref().filter(|w| whole && busy && w.want.whole && w.key == wish.key && !same_dub(w)) {
+            let name = |code: &str| anuvox_core::lang::name(code).unwrap_or("the dub").to_string();
+            let said = format!("{} is prepared after {}", name(language), name(&now.target));
+            self.dubbing.later.push_back((wish, self.state.title.clone()));
+            self.show_line();
+            self.notice(said);
+            return Ok(());
+        }
         maker.wish(Some(wish.clone()));
-        if let Some(other) = self.dubbing.wish.take_if(|w| w.want.whole && w.key != wish.key) {
-            self.dubbing.later = Some((other, std::mem::take(&mut self.dubbing.title)));
+        if let Some(other) = self.dubbing.wish.take_if(|w| w.want.whole && !same_dub(w)) {
+            self.dubbing.later.push_front((other, std::mem::take(&mut self.dubbing.title)));
         }
         self.dubbing.title.clone_from(&self.state.title);
         self.dubbing.moved = false;
         let done = self.state.making.take().filter(|m| m.language == language && self.dubbing.wish.as_ref().is_some_and(|w| w.same(&wish))).map_or(0.0, |m| m.done);
         self.state.making = Some(Making { title: self.state.title.clone(), here: true, language: language.into(), whole, step: None, done, problem: None });
         self.dubbing.wish = Some(wish);
+        self.show_line();
         Ok(())
+    }
+
+    /// Which languages of the open film wait to be prepared.
+    fn show_line(&mut self) {
+        let here = self.item.as_ref().map(|i| i.key.as_str());
+        self.state.dubs_in_line = self.dubbing.later.iter().filter(|(w, _)| Some(w.key.as_str()) == here).map(|(w, _)| w.target.clone()).collect();
     }
 
     /// Nothing is made any more, except what had to step aside for this.
@@ -188,13 +209,14 @@ impl Controller {
         self.state.making = None;
         self.dubbing.wish = None;
         let Some(maker) = &mut self.dubbing.maker else { return };
-        let later = self.dubbing.later.take();
+        let later = self.dubbing.later.pop_front();
         maker.wish(later.as_ref().map(|l| l.0.clone()));
         if let Some((wish, title)) = later {
             let here = self.item.as_ref().is_some_and(|i| i.key == wish.key);
             self.state.making = Some(Making { title: title.clone(), here, language: wish.target.clone(), whole: true, step: None, done: 0.0, problem: None });
             (self.dubbing.wish, self.dubbing.title) = (Some(wish), title);
         }
+        self.show_line();
     }
 
     /// A film was opened. It may be the one that is being dubbed.
@@ -202,6 +224,7 @@ impl Controller {
         if let (Some(m), Some(w), Some(i)) = (&mut self.state.making, &self.dubbing.wish, &self.item) {
             m.here = w.key == i.key;
         }
+        self.show_line();
     }
 
     /// The film speaks another language than was heard: listening begins anew in it.
@@ -285,6 +308,7 @@ impl Controller {
         (self.dubbing.playing, self.dubbing.held, self.dubbing.impatient, self.dubbing.moved) = (None, false, false, false);
         (self.state.waiting_for_dub, self.state.dub_from, self.state.dub_spoken) = (false, None, None);
         self.state.dub_ready.clear();
+        self.state.dubs_in_line.clear();
         self.read_script(None);
     }
 

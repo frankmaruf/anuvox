@@ -413,6 +413,9 @@ pub struct State {
     /// New dubs can be made here.
     pub can_dub: bool,
     pub making: Option<Making>,
+    /// Languages of the open film that are prepared after the one that is being made.
+    #[serde(default)]
+    pub dubs_in_line: Vec<String>,
     /// The film stands still until the next words are dubbed. It still counts as playing.
     pub waiting_for_dub: bool,
     /// Subtitles the dub that is heard was made from, for people: "the English subtitles".
@@ -478,6 +481,7 @@ impl Default for State {
             dub_ready: vec![],
             can_dub: false,
             making: None,
+            dubs_in_line: vec![],
             waiting_for_dub: false,
             dub_from: None,
             dub_spoken: None,

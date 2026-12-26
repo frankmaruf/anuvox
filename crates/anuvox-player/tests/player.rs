@@ -76,6 +76,7 @@ scenarios! {
     chooses_between_versions_of_a_dub
     never_stands_still_without_need
     a_dub_goes_with_its_film
+    prepares_one_language_after_the_other
     subtitles_that_came_by_themselves_go_with_the_original
     repeats_a_part_of_one_film_only
     the_sleep_timer_pauses_and_stops
@@ -1025,6 +1026,30 @@ fn a_dub_goes_with_its_film(connect: Connect) {
     maker.say(News::Finished { key: wish.key, dub: Arc::new(p.lines("bn", &[2.0], None)) });
     until(&mut c, 2.0, "told by its title", |s| s.notice.as_ref().is_some_and(|n| n.1 == "The Bengali dub of 2 is ready") && s.making.is_none());
     assert_eq!((c.state().title.as_str(), maker.last()), ("1", None));
+}
+
+fn prepares_one_language_after_the_other(connect: Connect) {
+    let p = Place::new(connect);
+    let film = p.film("film.mkv", 40.0, &["jpn"]);
+    let (mut c, maker) = (p.player(), Maker::default());
+    c.use_dubber(Box::new(maker.clone()));
+    open(&mut c, &[&film]);
+    ["bn", "hi", "en", "hi"].into_iter().for_each(|l| c.apply(C::PrepareDub { to: l.into() }));
+    let made = |maker: &Maker| maker.last().map(|w| w.target);
+    assert_eq!(made(&maker).as_deref(), Some("bn"), "the first one is not thrown aside");
+    assert_eq!(c.state().dubs_in_line, ["en", "hi"], "each language waits once");
+    assert_eq!(notice(c.state()), "Hindi is prepared after Bengali");
+    // Watching with a dub goes first; the whole films come back afterwards, in their order.
+    c.apply(C::Sound { to: Sound::Dub("en".into()) });
+    assert!(maker.last().is_some_and(|w| w.target == "en" && !w.want.whole));
+    assert_eq!(c.state().dubs_in_line, ["bn", "hi"]);
+    c.apply(C::Sound { to: Sound::Original });
+    let wish = maker.last().unwrap();
+    assert!(wish.target == "bn" && wish.want.whole);
+    maker.say(News::Finished { key: wish.key, dub: Arc::new(p.lines("bn", &[2.0], None)) });
+    until(&mut c, 2.0, "the next language", |s| s.making.as_ref().is_some_and(|m| m.language == "hi" && m.here) && s.dubs_in_line.is_empty());
+    assert_eq!(made(&maker).as_deref(), Some("hi"));
+    close(c);
 }
 
 fn repeats_a_part_of_one_film_only(connect: Connect) {

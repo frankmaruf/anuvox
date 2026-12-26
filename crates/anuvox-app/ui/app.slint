@@ -281,7 +281,8 @@ export component App inherits Window {
                 VerticalLayout { alignment: center; Wave { size: 18px; alive: Player.problem == ""; tint: Player.problem == "" ? Theme.accent : Theme.text2; } }
                 Text { text: Player.making-text; color: Theme.text; font-family: Theme.font; font-size: Theme.small; wrap: word-wrap; horizontal-stretch: 1; } }
             VerticalLayout { padding-left: 10px; padding-right: 10px; spacing: 2px;
-                if Player.can-dub && !Player.whole-dub && !(Player.making && Player.making-here && Player.making-whole): Option { name: "Prepare the whole film"; note: "To watch later without waiting"; icon: "M12 4 v10.5 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 h14"; chosen => { Player.prepare-dub(); } }
+                if Player.can-dub: Option { name: "Prepare the whole film"; note: "In any language, to watch without waiting"; icon: "M12 4 v10.5 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 h14"; chosen => { root.menu = "prepare"; }
+                    Icon { x: parent.width - 34px; y: (parent.height - self.height) / 2; size: 18px; d: "M9.5 6 L15.5 12 L9.5 18"; tint: Theme.text2; } }
                 if Player.whole-dub: Option { name: "Save a copy with this dub"; note: "For other players, beside the film"; icon: "M12 4 v10.5 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 h14"; chosen => { root.menu = ""; Player.save-copy(); } }
                 if Player.can-dub && Player.dub-from != "" && (Player.dubbed || (Player.making && Player.making-here)): Option { name: "Listen to the film instead"; note: "The words come from " + Player.dub-from + " now"; icon: Icons.sound; chosen => { Player.act("from-speech"); } }
                 if Player.can-dub && Player.dub-from == "" && Player.readable-subtitles && (Player.dubbed || (Player.making && Player.making-here)): Option { name: "Read its subtitles instead"; note: "Faster, and nothing is misheard"; icon: Icons.subtitles; chosen => { Player.act("from-subtitles"); } }
@@ -289,6 +290,12 @@ export component App inherits Window {
                 if Player.can-dub && Player.dubbed && Player.dub-each-voice: Option { name: "One voice for everybody"; note: "As another version; this one stays"; icon: Icons.people; chosen => { Player.act("one-voice"); } }
                 if Player.making: Option { name: "Stop"; icon: Icons.close; chosen => { Player.act("stop_dub"); } }
             }
+        }
+        if root.menu == "prepare": Menu {
+            title: "Prepare the whole film in";
+            blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
+            most: parent.menu-bottom - 12px; x: max(12px, island.x); y: parent.menu-bottom - self.height;
+            Options { rows: Player.to-prepare; chosen(id) => { root.menu = "dub"; Player.prepare-dub(id); } }
         }
         if root.menu == "spoken": Menu {
             title: "The film speaks";

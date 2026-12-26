@@ -522,9 +522,12 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         ("dub-whole", 1500, Box::new(|app| {
             app.set_side("".into());
             point(app, 640.0, 300.0);
-            app.global::<Player>().invoke_prepare_dub();
-            app.set_menu("dub".into());
-        }), Box::new(|app| app.global::<Player>().get_making_text().contains("the whole film"))),
+            app.set_menu("prepare".into());
+        }), Box::new(|app| app.get_menu() == "prepare" && app.global::<Player>().get_to_prepare().row_count() == 3)),
+        // The last of the three languages, English, by its row.
+        ("dub-whole-chosen", 1500, Box::new(|app| click(app, 430.0, app.get_stage_height() - 188.0)), Box::new(|app| {
+            app.get_menu() == "dub" && app.global::<Player>().get_making_text().starts_with("English, the whole film")
+        })),
         ("dub-finished", 25000, Box::new(|app| app.set_menu("".into())), Box::new(move |_| state().making.is_none() && state().partial_dubs.is_empty() && state().dubs.iter().any(|d| d == "en"))),
         ("dub-versions", 600, Box::new(|app| app.set_menu("versions".into())), Box::new(move |app| {
             let rows = app.global::<Player>().get_versions();
