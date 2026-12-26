@@ -6,16 +6,74 @@ use crate::{
     view,
 };
 use anuvox_core::{
-    config::{Config, DubConfig, Level, PlayerConfig, Provider, Quality, THIS_COMPUTER, Wheel},
+    config::{Config, Dirs, DubConfig, Level, PlayerConfig, Provider, Quality, THIS_COMPUTER, Wheel},
     lang::TARGETS,
     models::{self, Entry, Role},
+    storage::{Amount, Kept},
 };
 use std::{collections::BTreeMap, path::PathBuf};
 use toml_edit::Value;
 
-pub const SECTIONS: [&str; 10] = ["Playback", "Picture", "Sound", "Subtitles", "Dubbing", "Assistant", "Shortcuts", "Privacy", "Models", "Advanced"];
+pub const SECTIONS: [&str; 11] = ["Playback", "Picture", "Sound", "Subtitles", "Dubbing", "Assistant", "Shortcuts", "Privacy", "Models", "Advanced", "Storage"];
 pub const ASSISTANT: usize = 5;
 pub const MODELS: usize = 8;
+pub const STORAGE: usize = 10;
+
+/// The places in the settings file that belong to each section: what "Reset this section" sets
+/// back. A group named alone is all of it.
+const OWN: [&[&[&str]]; 11] = [
+    &[
+        &["player", "resume"],
+        &["player", "continue_folder"],
+        &["player", "one_window"],
+        &["player", "remember_speed"],
+        &["player", "wheel"],
+        &["player", "online_quality"],
+        &["player", "progress_line"],
+        &["player", "pause_in_settings"],
+        &["player", "time_left"],
+    ],
+    &[&["player", "hardware_decoding"], &["player", "screenshots"]],
+    &[&["player", "audio_languages"]],
+    &[&["player", "subtitle_languages"], &["player", "subtitle_size"], &["player", "subtitle_position"], &["player", "subtitle_box"]],
+    &[
+        &["player", "dub_language"],
+        &["dub"],
+        &["voices"],
+        &["translation", "provider"],
+        &["translation", "provider_model"],
+        &["translation", "price_in"],
+        &["translation", "price_out"],
+        &["translation", "spend_cap"],
+    ],
+    &[&["assistant", "backend"], &["assistant", "model"], &["assistant", "level"], &["assistant", "allowed_dirs"], &["assistant", "guard_transcript"]],
+    &[&["shortcuts"]],
+    &[&["player", "remember"], &["privacy"]],
+    &[&["asr"]],
+    &[&["player", "mpv"], &["online"]],
+    &[],
+];
+
+/// What stands in the settings of a section otherwise than at first.
+pub fn changed(c: &Config, section: usize) -> Vec<Vec<String>> {
+    let as_json = |c: &Config| serde_json::to_value(c).unwrap_or_default();
+    let (now, usual) = (as_json(c), as_json(&Config::default()));
+    let at = |v: &serde_json::Value, place: &[&str]| place.iter().fold(v.clone(), |v, k| v.get(k).cloned().unwrap_or_default());
+    OWN[section].iter().filter(|p| at(&now, p) != at(&usual, p)).map(|p| p.iter().map(|k| k.to_string()).collect()).collect()
+}
+
+/// Bytes for people, also few of them.
+pub fn size(bytes: u64) -> String {
+    match bytes {
+        0 => "nothing".into(),
+        b if b < 1_000_000 => "less than 1 MB".into(),
+        b => models::gigabytes(b),
+    }
+}
+
+fn many(n: usize, one: &str, more: &str) -> String {
+    if n == 1 { format!("1 {one}") } else { format!("{n} {more}") }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -98,6 +156,12 @@ pub struct About {
     pub sure: String,
     /// What paid translating has cost in this run of Anuvox, in words.
     pub spent: String,
+    /// What is kept on this computer, as far as it was counted, and all of it together.
+    pub kept: BTreeMap<Kept, Amount>,
+    pub all_bytes: Option<u64>,
+    pub dirs: Option<Dirs>,
+    /// The settings from before the last reset are there.
+    pub undo: bool,
 }
 
 /// Where a model stands.
@@ -453,6 +517,62 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
         Keys stay in the system's keyring and are not in it; models can be downloaded again";
     add(section, "backup", "Back up everything", backup.into(), Kind::Button("Back up".into()));
     add(section, "about", "Anuvox", about.versions.clone(), Kind::Fact);
+
+    section += 1;
+    let used = about.all_bytes.map_or("One moment".into(), |b| format!("{} in all, with the models. Films are never copied or changed", size(b)));
+    add(section, "store", "Room Anuvox uses", used, Kind::Fact);
+    for kind in Kept::ALL {
+        let (name, note) = match kind {
+            Kept::DubSound => (
+                "Sound of dubs",
+                "A dub is played beside the film and is never in the film's file; \"Save a copy with this dub\" in the film's menu puts it into one. \
+                 Cleared, the words stay, and making the sound again costs no translating. The open film's dub stays",
+            ),
+            Kept::Subtitles => ("Subtitles made by Anuvox", "They are in the film's subtitle menu. Cleared, they have to be made again; copies saved beside a film stay"),
+            Kept::Words => (
+                "Words heard and translated",
+                "What dubs and subtitles are made from. Whole dubs stay as they are. Anything new has to be heard and translated again, which your plan or account pays for",
+            ),
+            Kept::Cache => ("Cache", "Pictures of the start screen, sound and subtitles fetched for films from the internet. All of it comes back by itself"),
+            Kept::Conversations => ("Questions and answers", "What was said with the assistant about films. The open film's stays; its own panel can forget it"),
+        };
+        let amount = about.kept.get(&kind).copied();
+        let there = match (amount, kind) {
+            (None, _) => "Counting".to_string(),
+            (Some(a), _) if a == Amount::default() => "Nothing".into(),
+            (Some(a), Kept::DubSound) => format!("{}, {}", size(a.bytes), many(a.count, "dub", "dubs")),
+            (Some(a), Kept::Words) => format!("{}, {}", size(a.bytes), many(a.count, "film", "films")),
+            (Some(a), Kept::Conversations) => format!("{}, {}", size(a.bytes), many(a.count, "film", "films")),
+            (Some(a), _) => format!("{}, {}", size(a.bytes), many(a.count, "file", "files")),
+        };
+        let place = about.dirs.as_ref().map(|d| format!("\n{}", kind.folder(d).display())).unwrap_or_default();
+        let id = format!("store:{}", kind.name());
+        let clear = if about.sure == id { "Really clear?" } else { "Clear" };
+        add(section, &id, name, format!("{there}. {note}{place}"), Kind::Actions(vec!["Open".into(), clear.into()]));
+    }
+    add(section, "forget_here", "History", "Places in films, the queue and the start screen's films, also under Privacy".into(), Kind::Button("Clear".into()));
+    add(section, "store_all", "Clear all of this at once", "Everything above. Settings, keys and models stay, and so do your films".into(), Kind::Button("Clear all".into()));
+    let note = "Every section back to how it was at first, the shortcuts and \"Only on this computer\" too; Claude Code translates and answers again. Your Claude profiles, providers and their keys stay. The old settings are kept until the next reset";
+    add(section, "reset_all", "Reset all settings", note.into(), Kind::Button("Reset all".into()));
+    if about.undo {
+        add(section, "reset_undo", "Bring back the settings from before", "As they were before the last reset of all settings".into(), Kind::Button("Bring back".into()));
+    }
+
+    // Under everything else of its section, and only where there is something to reset. The keys
+    // have a button of their own, and which model is used is chosen among the models.
+    for (n, name) in SECTIONS.iter().enumerate().filter(|(n, s)| **s != "Shortcuts" && *n != MODELS) {
+        if !changed(c, n).is_empty() {
+            let row = Setting {
+                id: format!("reset:{n}"),
+                section: n,
+                name: "Reset this section".into(),
+                note: format!("Everything under {name} back to how it was at first"),
+                kind: Kind::Button("Reset".into()),
+            };
+            let at = list.iter().rposition(|s| s.section == n).map_or(list.len(), |i| i + 1);
+            list.insert(at, row);
+        }
+    }
     list
 }
 
@@ -667,6 +787,9 @@ mod tests {
                 Kind::Button(_) | Kind::Fact | Kind::Keys(_) | Kind::Profiles(..) | Kind::Secret(_) | Kind::Folders(_) | Kind::Actions(_) => continue,
             };
             let [there, back] = inputs;
+            for (place, _) in edit(&p.config, &s.id, there.clone()) {
+                assert!(OWN[s.section].iter().any(|own| place.iter().zip(own.iter()).all(|(a, b)| a == b)), "{} is not reset with its section", s.id);
+            }
             p.change(&s.id, there);
             assert_ne!(p.kind(&s.id), s.kind, "{} does nothing", s.id);
             p.change(&s.id, back);
@@ -675,6 +798,38 @@ mod tests {
         }
         assert!(tried >= 20, "only {tried} settings tried");
         assert_eq!(p.config.player, PlayerConfig::default());
+    }
+
+    #[test]
+    fn a_section_is_reset_alone_and_only_when_something_differs() {
+        let mut p = Place::new();
+        let rows = |p: &Place| all(&p.config, &Keys::new(&p.config.shortcuts).0, &About::default()).into_iter().map(|s| (s.id, s.section)).collect::<Vec<_>>();
+        assert!(rows(&p).iter().all(|(id, _)| !id.starts_with("reset:")), "nothing is changed yet");
+        p.change("resume", Input::On(false));
+        p.change("subtitle_size", Input::Step(2));
+        p.change("local_only", Input::On(true));
+        assert_eq!((0..SECTIONS.len()).filter(|n| !changed(&p.config, *n).is_empty()).collect::<Vec<_>>(), [0, 3, 7]);
+        let list = rows(&p);
+        let at = list.iter().position(|(id, _)| id == "reset:3").unwrap();
+        assert!(list[at].1 == 3 && list[at + 1].1 == 4, "the last row of its section");
+        for place in changed(&p.config, 3) {
+            let place: Vec<&str> = place.iter().map(String::as_str).collect();
+            p.config = Config::change(&p.dirs, &[(&place, None)]).unwrap();
+        }
+        assert_eq!((p.config.player.subtitle_size, p.config.player.resume, p.config.privacy.local_only), (1.0, false, true));
+    }
+
+    #[test]
+    fn storage_says_how_much_there_is_and_asks_twice() {
+        let p = Place::new();
+        let kept = BTreeMap::from([(Kept::DubSound, Amount { bytes: 1_200_000_000, count: 1 }), (Kept::Cache, Amount::default())]);
+        let about = About { kept, sure: "store:dubs".into(), dirs: Some(p.dirs.clone()), ..Default::default() };
+        let rows = all(&p.config, &Keys::new(&p.config.shortcuts).0, &about);
+        let row = |id: &str| rows.iter().find(|s| s.id == id).unwrap();
+        assert!(row("store:dubs").note.starts_with("1.2 GB, 1 dub. ") && row("store:dubs").note.ends_with("clips"), "{}", row("store:dubs").note);
+        assert_eq!(row("store:dubs").kind, Kind::Actions(vec!["Open".into(), "Really clear?".into()]));
+        assert!(row("store:cache").note.starts_with("Nothing. ") && row("store:words").note.starts_with("Counting. "));
+        assert!(rows.iter().all(|s| s.id != "reset_undo"));
     }
 
     #[test]

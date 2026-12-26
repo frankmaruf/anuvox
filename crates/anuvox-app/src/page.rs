@@ -8,10 +8,11 @@ use crate::{
     window::{fill, prefer, state, tell},
 };
 use anuvox_core::{
-    cache::{self, Cache},
+    cache,
     config::{Config, Dirs, THIS_COMPUTER},
-    lang, media, models,
+    lang, models,
     secrets::{Secrets, masked, provider_key},
+    storage::{self, Amount, Kept, Open},
 };
 use anuvox_player::controller::Settings as ForPlayer;
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
@@ -53,6 +54,9 @@ pub struct Page {
     speaking: RefCell<String>,
     /// Bytes of dub sound, counted when the dubbing settings are shown: the folder can be large.
     dub_bytes: RefCell<Option<u64>>,
+    /// What is kept, and all of it together, counted when the storage settings are shown.
+    kept: RefCell<BTreeMap<Kept, Amount>>,
+    all_bytes: RefCell<Option<u64>>,
     /// Where keys of services are kept, and the end of each as far as it was looked up: the
     /// keyring is asked only when the assistant's settings are shown.
     secrets: Arc<dyn Secrets>,
@@ -133,6 +137,8 @@ impl Page {
             accounts: RefCell::default(),
             speaking: RefCell::default(),
             dub_bytes: RefCell::default(),
+            kept: RefCell::default(),
+            all_bytes: RefCell::default(),
             secrets,
             keys_seen: RefCell::default(),
             coming: RefCell::default(),
@@ -261,6 +267,9 @@ impl Page {
         if section == DUBBING {
             self.look_around();
             self.count_dub_sound();
+        }
+        if section == settings::STORAGE {
+            self.count_kept();
         }
         // Both show the providers with the end of their key: the assistant's and the translator's.
         if section == settings::ASSISTANT || section == DUBBING {
@@ -523,6 +532,10 @@ impl Page {
             free: if section == settings::MODELS { models::free_space(&models::folder(&self.dirs)) } else { None },
             sure: self.sure.borrow().clone(),
             spent: anuvox_llm::spending::session().now().words(),
+            kept: self.kept.borrow().clone(),
+            all_bytes: *self.all_bytes.borrow(),
+            dirs: Some(self.dirs.clone()),
+            undo: Config::before_reset(&self.dirs).is_file(),
         };
         drop(c);
         self.show_guide_account();
@@ -653,6 +666,9 @@ impl Page {
     }
 
     pub fn input(&self, id: &str, input: Input) {
+        if let Some((kind, Input::Pick(n))) = id.strip_prefix("store:").and_then(Kept::from_name).map(|k| (k, &input)) {
+            return self.store_action(kind, id, *n);
+        }
         self.sure.borrow_mut().clear();
         if let ("assistant_address", Input::Text(url)) = (id, &input) {
             let name = self.config.borrow().assistant.backend.clone();
@@ -809,14 +825,34 @@ impl Page {
     fn press(self: &Rc<Self>, id: &str) {
         let first_click = *self.sure.borrow() != id;
         match id {
-            "forget" | "usual_keys" | "clear_dubs" if first_click => {
+            "forget" | "usual_keys" | "clear_dubs" | "forget_here" | "store_all" | "reset_all" if first_click => {
                 *self.sure.borrow_mut() = id.into();
                 return self.refresh();
             }
-            "forget" => {
-                if let Some(app) = self.app.upgrade() {
-                    app.global::<Player>().invoke_forget_history();
-                }
+            section if section.starts_with("reset:") && first_click => {
+                *self.sure.borrow_mut() = id.into();
+                return self.refresh();
+            }
+            section if section.starts_with("reset:") => {
+                let n = section.trim_start_matches("reset:").parse::<usize>().unwrap_or_default();
+                let edits = settings::changed(&self.config.borrow(), n).into_iter().map(|place| (place, None)).collect();
+                self.save(edits);
+                self.say(&format!("{} is as it was at first", settings::SECTIONS[n]));
+            }
+            "reset_all" => {
+                self.take_in(Config::reset(&self.dirs));
+                self.say("All settings are as they were at first. They can be brought back here");
+            }
+            "reset_undo" => {
+                self.take_in(Config::undo_reset(&self.dirs));
+                self.say("The settings from before are back");
+            }
+            "store_all" => {
+                self.forget_played();
+                self.clear_kept(Kept::ALL.to_vec());
+            }
+            "forget" | "forget_here" => {
+                self.forget_played();
                 self.say("Everything played is forgotten");
             }
             "usual_keys" => {
@@ -858,14 +894,71 @@ impl Page {
 
     /// Removes the sound of every dub but the open film's and what is being made.
     fn clear_dubs(&self) {
-        let s = state();
-        let open = s.queue.iter().find(|e| Some(e.id) == s.current).and_then(|e| media::identity(std::path::Path::new(&e.source)).ok());
-        let d = &self.dirs.data;
-        match Cache::open(&d.join("anuvox.db"), &d.join("clips")).and_then(|c| c.trim(0, &open.into_iter().collect::<Vec<_>>(), Duration::from_secs(600))) {
-            Ok(t) => self.say(&format!("The sound of {} dubs is removed, {} MB", t.dubs, t.bytes / 1_000_000)),
-            Err(e) => self.say(&format!("{e:#}")),
+        self.clear_kept(vec![Kept::DubSound]);
+    }
+
+    fn forget_played(&self) {
+        if let Some(app) = self.app.upgrade() {
+            app.global::<Player>().invoke_forget_history();
         }
-        self.count_dub_sound();
+    }
+
+    /// Counts what is kept, beside the window: the folders can be large.
+    fn count_kept(&self) {
+        let (dirs, app) = (self.dirs.clone(), self.app.clone());
+        std::thread::spawn(move || {
+            let kept: BTreeMap<Kept, Amount> = Kept::ALL.into_iter().filter_map(|k| Some((k, storage::amount(&dirs, k).ok()?))).collect();
+            let all = storage::all_bytes(&dirs);
+            later_on_page(&app, move |page| {
+                page.dub_bytes.replace(kept.get(&Kept::DubSound).map(|a| a.bytes));
+                page.kept.replace(kept);
+                page.all_bytes.replace(Some(all));
+                page.refresh();
+            });
+        });
+    }
+
+    /// A button of something that is kept: its folder, or away with it, asked twice.
+    fn store_action(&self, kind: Kept, id: &str, n: usize) {
+        let sure = std::mem::take(&mut *self.sure.borrow_mut()) == id;
+        if n == 0 {
+            let folder = kind.folder(&self.dirs);
+            if let Err(e) = std::fs::create_dir_all(&folder).and_then(|()| open(&folder)) {
+                self.say(&format!("{e}"));
+            }
+        } else if sure {
+            self.clear_kept(vec![kind]);
+        } else {
+            *self.sure.borrow_mut() = id.into();
+        }
+        self.refresh();
+    }
+
+    /// Removes these kinds, beside the window, and says how much room that gave.
+    fn clear_kept(&self, mut kinds: Vec<Kept>) {
+        let s = state();
+        // The words are what a dub is being made from at this moment.
+        let making = s.making.as_ref().is_some_and(|m| m.problem.is_none());
+        let kept_back = making && kinds.contains(&Kept::Words);
+        if kept_back {
+            kinds.retain(|k| *k != Kept::Words);
+        }
+        let (dirs, app, film) = (self.dirs.clone(), self.app.clone(), Open { key: s.key });
+        std::thread::spawn(move || {
+            let results: Vec<_> = kinds.iter().map(|k| storage::clear(&dirs, *k, &film)).collect();
+            later_on_page(&app, move |page| {
+                let freed: u64 = results.iter().flatten().sum();
+                let wrong: Vec<String> = results.iter().filter_map(|r| r.as_ref().err()).map(|e| format!("{e:#}")).collect();
+                let mut said = if results.is_empty() { String::new() } else { format!("Cleared: {}", settings::size(freed)) };
+                if kept_back {
+                    let why = "The words stay while something is being made from them. Stop that first";
+                    said = if said.is_empty() { why.into() } else { format!("{said}. {why}") };
+                }
+                page.say(&if wrong.is_empty() { said } else { wrong.join(". ") });
+                page.count_dub_sound();
+                page.count_kept();
+            });
+        });
     }
 
     fn choose_folder(self: &Rc<Self>) {

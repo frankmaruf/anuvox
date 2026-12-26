@@ -1,6 +1,6 @@
 //! Everything of Anuvox in one file, and back (FR-FUT-003): the settings, the database (history,
-//! transcripts, translations, dubs, conversations) and the sound of the dubs, as a plain tar
-//! file that any computer can open. Models can go along; programs and caches never do. Keys stay
+//! transcripts, translations, dubs, conversations), the subtitles Anuvox made and the sound of
+//! the dubs, as a plain tar file that any computer can open. Models can go along; programs and caches never do. Keys stay
 //! in the system's keyring and are not in it.
 
 use crate::config::{Config, Dirs, SCHEMA};
@@ -69,7 +69,7 @@ fn write(dirs: &Dirs, to: &Path, parts: Parts) -> Result<()> {
         db.execute("VACUUM INTO ?1", [snapshot.to_string_lossy()])?;
         tar.append_path_with_name(&snapshot, "data/anuvox.db")?;
     }
-    for (wanted, folder) in [(parts.dub_sound, "clips"), (parts.models, "models")] {
+    for (wanted, folder) in [(parts.dub_sound, "clips"), (parts.models, "models"), (true, "made-subtitles")] {
         let at = dirs.data.join(folder);
         if wanted && at.is_dir() {
             tar.append_dir_all(format!("data/{folder}"), &at)?;
@@ -105,6 +105,7 @@ pub fn restore(dirs: &Dirs, from: &Path, replace: bool) -> Result<Restored> {
     if manifest.parts.models {
         here.push(dirs.data.join("models"));
     }
+    here.push(dirs.data.join("made-subtitles"));
     here.retain(|p| p.exists());
     let before = if here.is_empty() {
         None
@@ -196,6 +197,8 @@ mod tests {
         std::mem::forget(db);
         std::fs::create_dir_all(d.data.join("clips/ab")).unwrap();
         std::fs::write(d.data.join("clips/ab/line.opus"), "sound").unwrap();
+        std::fs::create_dir_all(d.data.join("made-subtitles")).unwrap();
+        std::fs::write(d.data.join("made-subtitles/film.bn.srt"), "words").unwrap();
         std::fs::create_dir_all(d.data.join("models/llm")).unwrap();
         std::fs::write(d.data.join("models/llm/m.gguf"), "model").unwrap();
         std::fs::create_dir_all(d.data.join("bin")).unwrap();
@@ -216,6 +219,7 @@ mod tests {
         let note: String = rusqlite::Connection::open(new.data.join("anuvox.db")).unwrap().query_row("SELECT text FROM note", [], |r| r.get(0)).unwrap();
         assert_eq!(note, "kept", "what was only in the journal came along");
         assert_eq!(std::fs::read_to_string(new.data.join("clips/ab/line.opus")).unwrap(), "sound");
+        assert!(new.data.join("made-subtitles/film.bn.srt").exists());
         assert!(!new.data.join("models").exists() && !new.data.join("bin").exists());
     }
 

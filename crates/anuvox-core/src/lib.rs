@@ -21,6 +21,7 @@ pub mod secrets;
 pub mod speakers;
 pub mod srt;
 pub mod start;
+pub mod storage;
 pub mod subtitles;
 pub mod timing;
 pub mod wav;

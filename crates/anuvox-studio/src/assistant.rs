@@ -262,7 +262,7 @@ async fn work(dirs: &Dirs, secrets: &dyn Secrets, mut asks: UnboundedReceiver<As
             continue;
         }
         // A Claude Code process works in a folder of the film's own, holding its transcript.
-        let work_dir = dirs.cache.join("assistant").join(&blake3::hash(key.as_bytes()).to_hex()[..16]);
+        let work_dir = anuvox_core::storage::assistant_folder(dirs, &key);
         if current.as_ref().is_none_or(|(m, k, _)| *m != want || (want.backend.is_empty() && *k != key)) {
             current = None; // its programs end first
             match make(dirs, &config, secrets, &want, work_dir) {

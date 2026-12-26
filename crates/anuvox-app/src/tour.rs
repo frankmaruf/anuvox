@@ -385,7 +385,15 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         }), Box::new(|app| app.global::<Settings>().get_section() == 0 && file().contains("deband = \"yes\""))),
         ("settings-escape-after-typing", 700, special(Key::Escape), Box::new(|app| !app.get_settings())),
         ("settings-again", 700, Box::new(move |app| { point(app, 640.0, 300.0); click(app, app.get_stage_width() - 96.0, 50.0) }), Box::new(|app| app.get_settings())),
-        ("settings-advanced", 500, Box::new(|app| click(app, 100.0, 523.0)), Box::new(|app| app.global::<Settings>().get_rows().row_count() == 5)),
+        ("settings-advanced", 500, Box::new(|app| click(app, 100.0, 523.0)), Box::new(|app| app.global::<Settings>().get_rows().row_count() == 6)),
+        ("settings-storage", 1500, Box::new(|app| click(app, 100.0, 569.0)), Box::new(|app| {
+            let rows = app.global::<Settings>().get_rows();
+            rows.iter().any(|r| r.id == "store:dubs" && r.note.contains("clips")) && rows.iter().all(|r| !r.note.contains("Counting"))
+        })),
+        ("settings-cache-asked", 400, Box::new(|app| app.global::<Settings>().invoke_pick("store:cache".into(), 1)), Box::new(|app| {
+            app.global::<Settings>().get_rows().iter().any(|r| r.id == "store:cache" && r.options.row_data(1).is_some_and(|o| o == "Really clear?"))
+        })),
+        ("settings-cache-cleared", 1500, Box::new(|app| app.global::<Settings>().invoke_pick("store:cache".into(), 1)), Box::new(|app| app.global::<Player>().get_notice().starts_with("Cleared: "))),
         ("settings-search", 600, Box::new(|app| {
             click(app, 140.0, 46.0);
             "wheel".chars().for_each(|c| key(app, &c.to_string()));

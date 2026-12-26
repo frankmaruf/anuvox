@@ -656,6 +656,49 @@ impl Config {
         Self::edit(dirs, |file| changes.iter().try_for_each(|(place, value)| set(file.as_table_mut(), place, value.clone())))
     }
 
+    /// Where the settings lie that were there before everything was reset.
+    pub fn before_reset(dirs: &Dirs) -> PathBuf {
+        dirs.config.join("config.toml.before-reset")
+    }
+
+    /// Every setting back to its normal value. What stays: the Claude profiles and which of
+    /// them is used, so that no other plan pays than before, the providers
+    /// (their keys are in the keyring) and voice programs the user has added, for those are no
+    /// choices but things. The old file is kept beside the new one. This also helps with a file
+    /// that has a mistake in it.
+    pub fn reset(dirs: &Dirs) -> Result<Config> {
+        const STAYS: [&str; 4] = ["schema", "claude_profiles", "providers", "voice_engines"];
+        let path = Self::path(dirs);
+        if !path.exists() {
+            return Ok(Config::default());
+        }
+        std::fs::copy(&path, Self::before_reset(dirs)).context("the settings are not reset: the old ones cannot be kept")?;
+        let Ok(known) = Self::load(dirs) else {
+            write(dirs, &format!("schema = {SCHEMA}\n"))?;
+            return Self::load(dirs);
+        };
+        Self::edit(dirs, |file| {
+            let gone: Vec<String> = file.iter().map(|(k, _)| k.to_string()).filter(|k| !STAYS.contains(&k.as_str())).collect();
+            gone.iter().for_each(|k| drop(file.remove(k)));
+            for (group, name) in [("translation", &known.translation.profile), ("assistant", &known.assistant.profile)] {
+                if !name.is_empty() {
+                    set(file.as_table_mut(), &[group, "profile"], Some(name.as_str().into()))?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Brings back the settings from before the last reset.
+    pub fn undo_reset(dirs: &Dirs) -> Result<Config> {
+        let old = Self::before_reset(dirs);
+        let text = std::fs::read_to_string(&old).context("there are no settings from before")?;
+        let config = Self::parse(&text).context("the settings from before have a mistake")?;
+        write(dirs, &text)?;
+        std::fs::remove_file(old)?;
+        Ok(config)
+    }
+
     /// Adds a Claude profile by its folder. The first one is also the one that is used.
     pub fn add_profile(dirs: &Dirs, name: &str, folder: &Path) -> Result<Config> {
         let name = name.trim();
@@ -1089,5 +1132,28 @@ mod tests {
             assert!(!loopback(no), "{no}");
         }
         assert!(loopback("http://evil.com@127.0.0.1/"), "the host is what comes after the @");
+    }
+
+    #[test]
+    fn a_reset_keeps_accounts_and_can_be_undone() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = Dirs { config: dir.path().join("c"), data: dir.path().join("d"), cache: dir.path().join("k") };
+        assert!(Config::reset(&dirs).is_ok() && !Config::path(&dirs).exists(), "nothing to reset");
+        let folder = dir.path().join("work");
+        std::fs::create_dir_all(&folder).unwrap();
+        Config::add_profile(&dirs, "work", &folder).unwrap();
+        Config::add_provider(&dirs, &provider_presets()[0]).unwrap();
+        Config::change(&dirs, &[(&["player", "resume"], Some(false.into())), (&["dub", "duck_level"], Some(0.5.into())), (&["shortcuts", "m"], Some("none".into()))]).unwrap();
+        let before = std::fs::read_to_string(Config::path(&dirs)).unwrap();
+        let c = Config::reset(&dirs).unwrap();
+        assert_eq!((c.player == PlayerConfig::default(), c.dub == DubConfig::default(), c.shortcuts.len()), (true, true, 0));
+        assert_eq!((c.claude_profiles.len(), c.providers.len(), c.translation.profile.as_str()), (1, 1, "work"), "accounts are no choices");
+        assert!(!Config::undo_reset(&dirs).unwrap().player.resume);
+        assert_eq!(std::fs::read_to_string(Config::path(&dirs)).unwrap(), before);
+        assert!(Config::undo_reset(&dirs).is_err(), "only once");
+        // A file with a mistake is made good again, and kept to be looked at.
+        std::fs::write(Config::path(&dirs), "player = 3").unwrap();
+        assert!(Config::reset(&dirs).unwrap().player.resume);
+        assert_eq!(std::fs::read_to_string(Config::before_reset(&dirs)).unwrap(), "player = 3");
     }
 }
