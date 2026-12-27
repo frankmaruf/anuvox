@@ -4,7 +4,7 @@
 use crate::{
     App, Cap, Choice, Guide, Player, Setting, Settings as Global,
     keys::{self, Action, Keys},
-    settings::{self, About, Edit, Held, Input, Kind, ModelAction},
+    settings::{self, About, ENHANCE, Edit, Held, Input, Kind, ModelAction, signed, tuning},
     window::{fill, prefer, state, tell},
 };
 use anuvox_core::{
@@ -120,6 +120,11 @@ fn show_choices(app: &App, c: &Config) {
     p.set_pause_in_settings(c.player.pause_in_settings);
     p.set_hide_after((c.player.hide_after.clamp(1.0, 15.0) * 1000.0) as i64);
     p.set_start_fullscreen(c.player.start_fullscreen);
+    p.set_enhance(ENHANCE.iter().position(|e| e.0 == c.player.enhance).unwrap_or(0) as i32);
+    let tuned = |id| signed(tuning(&c.player, id)).into();
+    p.set_brightness(tuned("brightness"));
+    p.set_contrast(tuned("contrast"));
+    p.set_saturation(tuned("saturation"));
     if p.get_on_top() != c.player.on_top {
         p.set_on_top(c.player.on_top);
         crate::window::keep_on_top(app);

@@ -65,6 +65,8 @@ Pointing at the seek bar shows a small picture of that place, for films on this 
 
 **On top:** the pin at the top right (Ctrl+P) keeps the window over all others. **Small player** (More, or Ctrl+M) leaves only the picture, without a frame, in a corner and always on top; drag it anywhere, Escape or a double click brings the whole window back. Its size and corner are in Settings, Playback. Tried on KDE under Wayland; it is built for X11 and Windows too, but not tried there. Other Wayland desktops let only the user do it, from the window's own menu.
 
+**Enhance the picture:** the wand at the top right, or Ctrl+E. Light enlarges small films more sharply and takes the stripes out of skies and dark scenes; Strong also cleans noise and makes edges crisper. Hold "Hold to compare" in its menu, or the key `b`, to see the film as it is. It happens on the graphics chip while the film plays: the file is not changed, saved pictures show it as it is, and detail that was never recorded does not come back. It is off at first and needs nothing then. When a film does not run smoothly with it, Anuvox does less for that film by itself and says so.
+
 **Settings** also hold the picture (brightness, contrast, colour, shadows, no black bars), the film's bass, treble and even loudness, the look of subtitles, and the jump of the arrow keys. **Settings, Storage** shows what Anuvox keeps, how much and where (the sound of dubs, made subtitles, words, cache, conversations), and clears each by itself or all at once. Films, models, settings and keys are not touched by that. Every section can be reset, or all settings together; the old ones can be brought back.
 
 The keyboard's and headset's media keys control Anuvox, and the desktop's media controls show what plays (Linux, through MPRIS).
@@ -81,6 +83,7 @@ All of mpv's usual keys work (space, arrows, `f`, `m`, `9` and `0`, `[` and `]`,
 | `s` `S` | Screenshot with and without subtitles, into `Pictures/Anuvox` (folder and format: Settings, Picture) |
 | Backspace | Normal speed |
 | Ctrl+P, Ctrl+M | Keep the window on top; the small player |
+| Ctrl+E, `b` | Enhance the picture: light, strong, off; the picture as it is while held |
 | `l` | Repeat a part: its start, its end, off |
 
 All keys can be changed in the window under Settings, Shortcuts. In the settings file any key can send any command, also with details the window does not offer. All commands are in [control.rs](crates/anuvox-player/src/control.rs):
@@ -91,7 +94,7 @@ All keys can be changed in the window under Settings, Shortcuts. In the settings
 "b" = { do = "sound", to = { dub = "bn" } }
 "o" = { do = "output_delay", to = -0.1 }
 "m" = "none"                 # this key does nothing
-"TAB" = { window = "queue" }  # only in Anuvox's window: queue, chapters, transcript, dub, facts, browse, settings, on_top, mini
+"TAB" = { window = "queue" }  # only in Anuvox's window: queue, chapters, transcript, dub, facts, browse, settings, on_top, mini, enhance, compare
 ```
 
 ## Needs

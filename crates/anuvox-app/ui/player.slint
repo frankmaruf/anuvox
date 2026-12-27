@@ -136,6 +136,19 @@ export global Player {
     in property <bool> fullscreen;
     // Percent of the film's height that the controls cover from below.
     callback subtitle-room(float);
+    // How the picture is enhanced: 0 off, 1 light, 2 strong. Less than that while the film would
+    // not run smoothly.
+    in property <int> enhance;
+    in property <bool> enhance-reduced;
+    in property <string> brightness;
+    in property <string> contrast;
+    in property <string> saturation;
+    callback choose-enhance(int);
+    callback next-enhance();
+    // The picture as it is, for as long as this is true.
+    callback compare(bool);
+    // "brightness", "contrast" or "saturation", one step up or down, 0 for normal.
+    callback tune(string, int);
     callback toggle-on-top();
     callback mini(bool);
     callback save-copy();

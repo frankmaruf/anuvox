@@ -78,6 +78,20 @@ Decided for the owner: the zip is a player only. Not in it: the dubbing engines 
 - Subtitles with the real recognizer (`examples/subtitles.rs` under `tools/with-real-engines.sh`): three English sentences of a computer voice came out word for word and in time, 9 s for half a minute of film. Translated ones were tried only with the stand-in translator.
 - Not tried: the pin on X11 and Windows (it compiles there), the return from the small player with the owner's own window frames, made subtitles in Bengali and Hindi with a real translator, and films with much noise.
 
+## Enhancing the picture (2026-12-28)
+
+Asked for by the owner ("video enhance type of something"). Two small shaders of our own (`crates/anuvox-player/src/shaders`) and mpv's own scaler and debanding; mpv reads shaders only from files, so they are written to a temporary folder when Strong is first used.
+
+Measured on a hidden screen of 2560x1600 (30 s each, one after the other, while the owner's own Anuvox was open). No picture was lost at any level.
+
+| Film | Level | Graphics memory | Graphics chip busy |
+| --- | --- | --- | --- |
+| 360p, in the window | off / light / strong | 124 / 142 / 159 MB | 2 / 5 / 7 % |
+| 1080p, full screen | off / light / strong | 580 / 624 / 770 MB | 21 / 48 / 58 % |
+| 4K, full screen | off / light / strong | 760 / 810 / 1002 MB | 21 / 54 / 62 % |
+
+The program's own memory grew by 2 to 8 MB. Stepping down was tried with a shader that is far too heavy: Strong became Light and then Off, each with a message. A minimized window draws nothing, which mpv counts as lost; that is not taken for a film that runs badly (tried). Not tried: other graphics chips, Windows, and what the owner's eyes say.
+
 ## Not done yet
 
 - A translation model good enough for Bengali and Hindi on this computer: Qwen3.5 4B is weak there (above); Gemma 4 E4B is untried until its download ends (it is larger, 4.6 GB). Lowering the server's temperature, which now is its own default, might make runs alike; not tried.

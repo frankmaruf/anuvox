@@ -214,6 +214,10 @@ pub enum Command {
     HardwareDecoding {
         on: bool,
     },
+    /// Shows the picture without enhancing for as long as this is on, to compare.
+    Compare {
+        on: bool,
+    },
     ClearHistory,
     /// As if this key had been pressed, for remotes that only know keys.
     Press {
@@ -458,6 +462,12 @@ pub struct State {
     pub subtitle_size: f64,
     pub subtitle_position: f64,
     pub picture: Picture,
+    /// How the picture is enhanced right now, and whether that is less than chosen because the
+    /// film did not run smoothly.
+    #[serde(default)]
+    pub enhance: anuvox_core::config::Enhance,
+    #[serde(default)]
+    pub enhance_reduced: bool,
     pub queue: Vec<Entry>,
     pub current: Option<u64>,
     pub shuffle: bool,
@@ -518,6 +528,8 @@ impl Default for State {
             subtitle_size: 1.0,
             subtitle_position: 100.0,
             picture: Picture::default(),
+            enhance: Default::default(),
+            enhance_reduced: false,
             queue: vec![],
             current: None,
             shuffle: false,

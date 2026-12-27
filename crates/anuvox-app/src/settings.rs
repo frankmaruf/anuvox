@@ -6,7 +6,7 @@ use crate::{
     view,
 };
 use anuvox_core::{
-    config::{Config, Corner, Dirs, DubConfig, Level, MiniSize, PictureFormat, PlayerConfig, Provider, Quality, THIS_COMPUTER, Wheel},
+    config::{Config, Corner, Dirs, DubConfig, Enhance, Level, MiniSize, PictureFormat, PlayerConfig, Provider, Quality, THIS_COMPUTER, Wheel},
     lang::TARGETS,
     models::{self, Entry, Role},
     storage::{Amount, Kept},
@@ -41,6 +41,7 @@ const OWN: [&[&[&str]]; 11] = [
     ],
     &[
         &["player", "hardware_decoding"],
+        &["player", "enhance"],
         &["player", "screenshots"],
         &["player", "brightness"],
         &["player", "contrast"],
@@ -282,7 +283,7 @@ const TUNING: [(&str, &str, &str, usize); 6] = [
     ("treble", "Treble", "Of the film's own sound, not of the dub", 2),
 ];
 
-fn tuning(p: &PlayerConfig, id: &str) -> f64 {
+pub fn tuning(p: &PlayerConfig, id: &str) -> f64 {
     match id {
         "brightness" => p.brightness,
         "contrast" => p.contrast,
@@ -294,9 +295,12 @@ fn tuning(p: &PlayerConfig, id: &str) -> f64 {
 }
 
 /// "+10", "0", "-5".
-fn signed(x: f64) -> String {
+pub fn signed(x: f64) -> String {
     if x == 0.0 { "0".into() } else { format!("{x:+.0}") }
 }
+
+/// The levels of enhancing, with the word for the settings file.
+pub const ENHANCE: [(Enhance, &str, &str); 3] = [(Enhance::Off, "off", "Off"), (Enhance::Light, "light", "Light"), (Enhance::Strong, "strong", "Strong")];
 
 const MINI_SIZES: [(MiniSize, &str, &str); 3] = [(MiniSize::Small, "small", "Small"), (MiniSize::Medium, "medium", "Medium"), (MiniSize::Large, "large", "Large")];
 
@@ -363,6 +367,9 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
         "Saves power. Switch it off when a film shows blocks or wrong colours".into(),
         Kind::Switch(p.hardware_decoding),
     );
+    let at = ENHANCE.iter().position(|e| e.0 == p.enhance).unwrap_or(0);
+    let note = "Small and old films look sharper and cleaner. Uses more power. Also over the film, where it can be compared";
+    add(section, "enhance", "Enhance the picture", note.into(), Kind::Pick(ENHANCE.map(|e| e.2.to_string()).into(), at));
     add(section, "screenshots", "Folder for saved pictures", about.pictures.display().to_string(), Kind::Button("Change".into()));
     let at = FORMATS.iter().position(|f| f.0 == p.screenshot_format).unwrap_or(0);
     let note = "PNG keeps every detail, JPEG and WebP are smaller";
@@ -787,6 +794,7 @@ pub fn edit(c: &Config, id: &str, input: Input) -> Vec<Edit> {
         ("even_loudness", Input::On(on)) => switch(on, usual.0.even_loudness),
         ("subtitle_bold", Input::On(on)) => switch(on, usual.0.subtitle_bold),
         ("subtitle_own_look", Input::On(on)) => switch(on, usual.0.subtitle_own_look),
+        ("enhance", Input::Pick(n)) => ENHANCE.get(n).map(|e| put("player", e.1.into(), e.0 == usual.0.enhance)).unwrap_or_default(),
         ("screenshot_format", Input::Pick(n)) => FORMATS.get(n).map(|f| put("player", f.1.into(), f.0 == usual.0.screenshot_format)).unwrap_or_default(),
         ("subtitle_color", Input::Pick(n)) => COLORS.get(n).map(|x| put("player", x.0.into(), n == 0)).unwrap_or_default(),
         ("subtitle_font", Input::Pick(n)) => FONTS.get(n).map(|x| put("player", x.0.into(), n == 0)).unwrap_or_default(),

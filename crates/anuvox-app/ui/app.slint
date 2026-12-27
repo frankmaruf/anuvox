@@ -38,7 +38,7 @@ export component App inherits Window {
     out property <length> stage-width: side != "" ? root.width - min(400px, root.width * 0.45) : root.width;
     out property <length> stage-height: root.height;
     out property <bool> glass: Player.open && !settings && (awake || menu != "" || flash.shown || toast.shown || figures || Player.waiting-for-dub);
-    // Open menu: "volume", "sound", "dub", "subtitles", "speed", "more", "chapters", "sleep". Open panel: "queue", "transcript", "assistant".
+    // Open menu: "volume", "sound", "dub", "subtitles", "speed", "more", "chapters", "sleep", "enhance". Open panel: "queue", "transcript", "assistant".
     in-out property <string> menu;
     in-out property <string> side;
     in-out property <bool> figures;
@@ -70,7 +70,7 @@ export component App inherits Window {
 
     // Keys belong to the film as soon as there is one, also after typing its name.
     property <bool> watching: Player.open;
-    changed watching => { keys.focus(); root.menu = ""; root.wake(); if (!root.watching) { root.side = ""; Player.mini(false); }
+    changed watching => { root.compare(false); keys.focus(); root.menu = ""; root.wake(); if (!root.watching) { root.side = ""; Player.mini(false); }
         else if (Player.start-fullscreen && !Player.fullscreen) { Player.act("toggle_fullscreen"); } }
 
     property <int> given-back: Focus.given-back;
@@ -80,7 +80,7 @@ export component App inherits Window {
     property <int> rows: Player.queue.length;
     changed rows => { Hint.text = ""; }
     // So had a value that was being typed in a menu.
-    changed menu => { if (Focus.in-menu) { Focus.in-menu = false; keys.focus(); } }
+    changed menu => { root.compare(false); if (Focus.in-menu) { Focus.in-menu = false; keys.focus(); } }
     // The question box had the keys; when its panel goes, by whichever way, the film has them again.
     changed side => { Hint.text = ""; Chat.shown(root.side == "assistant"); if (root.side != "assistant") { keys.focus(); } }
     // The assistant wants a yes or a no: it is shown, also when its panel was closed.
@@ -91,7 +91,7 @@ export component App inherits Window {
     // Where the settings say so, the film waits behind them, and goes on afterwards if it was running.
     property <bool> paused-for-settings;
     public function open-settings() {
-        root.menu = ""; Hint.text = ""; Settings.show(Settings.section); root.settings = true; keys.focus();
+        root.compare(false); root.menu = ""; Hint.text = ""; Settings.show(Settings.section); root.settings = true; keys.focus();
         root.paused-for-settings = Player.playing && Player.pause-in-settings;
         if (root.paused-for-settings) { Player.act("pause"); }
     }
@@ -113,12 +113,18 @@ export component App inherits Window {
             || root.within(x, y, name-box.x, name-box.y, name-box.width, name-box.height)
             || root.within(x, y, top-box.x, top-box.y, top-box.width, top-box.height));
     }
+    // The picture without enhancing, as long as a key or a button is held.
+    out property <bool> comparing;
+    function compare(on: bool) { if (root.comparing != on) { root.comparing = on; Player.compare(on); } }
     function wake() { root.awake = true; rest.restart(); }
     // Letters pressed while no film is open are the start of a name.
     public function type(text: string) { start.type(text); }
     rest := Timer { interval: Player.hide-after; running: root.awake && root.menu == ""; triggered => { if (!island.hovered && !island.busy && !name-ground.has-hover && !top-ground.has-hover) { root.awake = false; } } }
 
     keys := FocusScope {
+        key-released(e) => { root.compare(false); return reject; }
+        // Let go in another window, a key is not heard here.
+        changed has-focus => { if (!self.has-focus) { root.compare(false); } }
         key-pressed(e) => {
             if (root.settings) {
                 if (Settings.waiting != "") {
@@ -138,6 +144,8 @@ export component App inherits Window {
             root.does = Keys.pressed(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift);
             if (root.does == "mini") { Player.mini(!root.mini); return accept; }
             if (root.does == "on_top") { Player.toggle-on-top(); return accept; }
+            if (root.does == "compare") { root.compare(Player.open && Player.enhance > 0); return accept; }
+            if (root.does == "enhance") { if (Player.open) { Player.next-enhance(); } return accept; }
             // Panels and menus need the whole window.
             if (root.mini && root.does != "" && root.does != "done") { Player.mini(false); }
             if (root.does == "browse") { Player.browse("open"); }
@@ -208,22 +216,23 @@ export component App inherits Window {
             visible: self.opacity > 0 && !root.mini;
             animate opacity { duration: Theme.quick; easing: ease-out; }
             name-box := Glass {
-                x: 24px; y: 24px; width: min(name-label.preferred-width + 48px, root.stage-width - 436px); height: 52px; border-radius: 26px;
+                x: 24px; y: 24px; width: min(name-label.preferred-width + 48px, root.stage-width - 480px); height: 52px; border-radius: 26px;
                 blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
                 name-ground := TouchArea { }
                 name-label := Label { x: 24px; width: parent.width - 48px; height: 100%; text: Player.title; font-weight: 500; overflow: elide; }
             }
             top-box := Glass {
-                x: parent.width - self.width - 24px; y: 24px; width: 6 * 44px + 12px; height: 52px; border-radius: 26px;
+                x: parent.width - self.width - 24px; y: 24px; width: 7 * 44px + 12px; height: 52px; border-radius: 26px;
                 blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
                 // Between the buttons a click is not one on the film.
                 top-ground := TouchArea { }
-                Tap { x: 8px; y: 6px; icon: Icons.pin; label: Player.on-top ? "No longer on top" : "Keep on top"; on: Player.on-top; tapped => { Player.toggle-on-top(); } }
-                Tap { x: 52px; y: 6px; icon: Icons.transcript; label: "What is said"; on: root.side == "transcript"; tapped => { root.side = root.side == "transcript" ? "" : "transcript"; } }
-                Tap { x: 96px; y: 6px; icon: "M4 5.5 h16 v10.5 h-9 l-4.5 3.5 v-3.5 h-2.5 Z M8 9.5 h8 M8 12.5 h5"; label: "Ask about the film"; on: root.side == "assistant"; tapped => { root.side = root.side == "assistant" ? "" : "assistant"; } }
-                Tap { x: 140px; y: 6px; icon: Icons.queue; label: "Queue"; on: root.side == "queue"; tapped => { root.side = root.side == "queue" ? "" : "queue"; } }
-                Tap { x: 184px; y: 6px; icon: Icons.settings; label: "Settings"; tapped => { root.open-settings(); } }
-                Tap { x: 228px; y: 6px; solid: true; icon: "M4 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0 M10.5 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0 M17 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0"; label: "More"; on: root.menu == "more"; tapped => { more.at-x = root.stage-width - 24px; more.at-y = 84px; root.menu = root.menu == "more" ? "" : "more"; } }
+                Tap { x: 8px; y: 6px; icon: Icons.enhance; label: "Enhance the picture"; on: root.menu == "enhance" || Player.enhance > 0; tapped => { root.menu = root.menu == "enhance" ? "" : "enhance"; } }
+                Tap { x: 52px; y: 6px; icon: Icons.pin; label: Player.on-top ? "No longer on top" : "Keep on top"; on: Player.on-top; tapped => { Player.toggle-on-top(); } }
+                Tap { x: 96px; y: 6px; icon: Icons.transcript; label: "What is said"; on: root.side == "transcript"; tapped => { root.side = root.side == "transcript" ? "" : "transcript"; } }
+                Tap { x: 140px; y: 6px; icon: "M4 5.5 h16 v10.5 h-9 l-4.5 3.5 v-3.5 h-2.5 Z M8 9.5 h8 M8 12.5 h5"; label: "Ask about the film"; on: root.side == "assistant"; tapped => { root.side = root.side == "assistant" ? "" : "assistant"; } }
+                Tap { x: 184px; y: 6px; icon: Icons.queue; label: "Queue"; on: root.side == "queue"; tapped => { root.side = root.side == "queue" ? "" : "queue"; } }
+                Tap { x: 228px; y: 6px; icon: Icons.settings; label: "Settings"; tapped => { root.open-settings(); } }
+                Tap { x: 272px; y: 6px; solid: true; icon: "M4 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0 M10.5 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0 M17 12 a1.5 1.5 0 1 0 3 0 a1.5 1.5 0 1 0 -3 0"; label: "More"; on: root.menu == "more"; tapped => { more.at-x = root.stage-width - 24px; more.at-y = 84px; root.menu = root.menu == "more" ? "" : "more"; } }
             }
             if Hint.text != "": Glass {
                 x: (parent.width - self.width) / 2; y: island.y - 44px; width: hint-label.preferred-width + 28px; height: 32px; border-radius: 16px;
@@ -262,7 +271,7 @@ export component App inherits Window {
         }
         // A click beside an open menu closes it and does nothing else.
         if root.menu != "": TouchArea {
-            height: root.menu == "more" || root.menu == "chapters" || root.menu == "quality" || root.menu == "sleep" ? parent.height : island.y;
+            height: root.menu == "more" || root.menu == "chapters" || root.menu == "quality" || root.menu == "sleep" || root.menu == "enhance" ? parent.height : island.y;
             clicked => { root.menu = ""; }
             pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { root.menu = ""; } }
         }
@@ -417,6 +426,28 @@ export component App inherits Window {
             most: min(root.height - 24px, 560px);
             x: clamp(more.at-x, 12px, root.stage-width - self.width - 12px); y: clamp(more.at-y, 12px, root.height - self.height - 12px);
             Options { rows: Player.qualities; chosen(id) => { root.menu = ""; Player.choose-quality(id); } }
+        }
+        if root.menu == "enhance": Menu {
+            title: "Enhance the picture";
+            blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
+            most: root.height - 96px;
+            x: max(12px, root.stage-width - self.width - 24px); y: 84px;
+            VerticalLayout { padding-left: 10px; padding-right: 10px; spacing: 2px;
+                Option { name: "Off"; note: "The picture as it is"; on: Player.enhance == 0; chosen => { Player.choose-enhance(0); } }
+                Option { name: "Light"; note: "Sharper when enlarged, smooth skies"; on: Player.enhance == 1; chosen => { Player.choose-enhance(1); } }
+                Option { name: "Strong"; note: "Also less noise and crisper edges"; on: Player.enhance == 2; chosen => { Player.choose-enhance(2); } }
+                if Player.enhance > 0: hold := Rectangle {
+                    height: 42px; border-radius: 14px; background: hold-touch.pressed ? Theme.accent.with-alpha(0.22) : hold-touch.has-hover ? Theme.hover : transparent;
+                    Label { width: 100%; height: 100%; text: hold-touch.pressed ? "Without enhancing" : "Hold to compare"; font-weight: 500; horizontal-alignment: center; color: hold-touch.pressed ? Theme.accent : Theme.text; }
+                    hold-touch := TouchArea { mouse-cursor: pointer; changed pressed => { root.compare(self.pressed); } }
+                }
+            }
+            if Player.enhance > 0 && Player.enhance-reduced: HorizontalLayout { padding-left: 28px; padding-right: 24px; padding-top: 4px; padding-bottom: 4px;
+                Text { text: "Less for this film now: it did not run smoothly"; color: Theme.text2; font-family: Theme.font; font-size: Theme.small; wrap: word-wrap; } }
+            Gap { }
+            Stepper { name: "Brightness"; value: Player.brightness; step(n) => { Player.tune("brightness", n); } }
+            Stepper { name: "Contrast"; value: Player.contrast; step(n) => { Player.tune("contrast", n); } }
+            Stepper { name: "Colour"; value: Player.saturation; step(n) => { Player.tune("saturation", n); } }
         }
         if root.menu == "sleep": Menu {
             title: "Sleep timer"; width: 260px;

@@ -11,7 +11,7 @@ use crate::{
     page::Page,
     picture::{Handle, Picture},
     pin, preview, recent, script,
-    settings::Input,
+    settings::{ENHANCE, Input},
     view,
 };
 use anuvox_core::{
@@ -252,6 +252,7 @@ fn take_in(app: &App, s: State) {
     p.set_muted(s.muted);
     p.set_booster(s.booster as f32);
     p.set_clear_speech(s.clear_speech);
+    p.set_enhance_reduced(s.enhance_reduced);
     p.set_speed(s.speed as f32);
     p.set_speed_text(view::speed(s.speed).into());
     p.set_under_dub(s.under_dub);
@@ -521,6 +522,19 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
     let settings = page.clone();
     let send = to_player.clone();
     p.on_subtitle_room(move |below| send(Command::SubtitleRoom { below: f64::from(below) }));
+    let send = to_player.clone();
+    p.on_compare(move |on| send(Command::Compare { on }));
+    let picture = page.clone();
+    p.on_choose_enhance(move |n| picture.input("enhance", Input::Pick(n as usize)));
+    let (picture, weak) = (page.clone(), app.as_weak());
+    p.on_next_enhance(move || {
+        let Some(app) = weak.upgrade() else { return };
+        let to = (app.global::<Player>().get_enhance() as usize + 1) % ENHANCE.len();
+        picture.input("enhance", Input::Pick(to));
+        tell(&app, ["The picture as it is", "Picture enhanced: light", "Picture enhanced: strong"][to]);
+    });
+    let picture = page.clone();
+    p.on_tune(move |what, n| picture.input(&what, Input::Step(n)));
     p.on_toggle_on_top(move || {
         let on = !settings.config().player.on_top;
         settings.input("on_top", Input::On(on));

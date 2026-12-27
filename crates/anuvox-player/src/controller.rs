@@ -1,5 +1,6 @@
 //! The player: applies commands, follows mpv, and remembers everything worth remembering.
 
+mod enhance;
 mod making;
 mod online;
 mod rest;
@@ -98,6 +99,7 @@ pub struct Controller {
     subtitle_place: f64,
     covered: f64,
     places_sent: Vec<f64>,
+    enhancing: enhance::Enhancing,
     /// Anuvox's own audio filters in mpv now.
     shaped: sound::Shape,
     /// Audio delays told to mpv lately, with the film's own delay in each.
@@ -190,6 +192,7 @@ impl Controller {
             subtitle_place: 100.0,
             covered: 0.0,
             places_sent: vec![],
+            enhancing: enhance::Enhancing::default(),
             shaped: sound::Shape::default(),
             delays_sent: std::collections::VecDeque::new(),
             saved: now,
@@ -201,6 +204,7 @@ impl Controller {
         };
         c.tell_mpv_about_ytdlp()?;
         c.place_subtitles(c.settings.player.subtitle_position, 0.0)?;
+        c.enhance_anew();
         c.use_levels();
         c.follow_output()?;
         Ok(c)
@@ -222,6 +226,9 @@ impl Controller {
         tell_mpv(&mut *self.mpv, &self.settings.player, Some(&old.player))?;
         if old.player.subtitle_position != self.settings.player.subtitle_position {
             self.place_subtitles(self.settings.player.subtitle_position, self.covered)?;
+        }
+        if old.player.enhance != self.settings.player.enhance {
+            self.enhance_anew();
         }
         if old.dub.offset_ms != self.settings.dub.offset_ms && matches!(self.state.sound, Sound::Dub(_)) {
             self.use_sound(self.state.sound.clone())?; // the clips are laid out anew
@@ -487,6 +494,7 @@ impl Controller {
             C::Screenshot { subtitles } => self.screenshot(subtitles)?,
             C::CopyPicture { subtitles } => self.copy_picture(subtitles)?,
             C::HardwareDecoding { on } => self.mpv.set("hwdec", json!(if on { "auto-safe" } else { "no" }))?,
+            C::Compare { on } => self.compare(on),
             C::ClearHistory => {
                 if !open {
                     self.queue = Queue::default();
@@ -749,6 +757,7 @@ impl Controller {
         }
         self.mpv.set("pause", json!(false))?;
         self.forget_part()?;
+        self.enhance_anew();
         let s = &mut self.state;
         (s.status, s.title, s.position, s.duration) = (Status::Loading, entry.title, item.position, 0.0);
         s.key.clone_from(&item.key);
@@ -979,6 +988,7 @@ impl Controller {
         self.follow_making();
         self.follow_site();
         self.follow_sleep();
+        self.follow_enhancing();
         if let Err(e) = self.settle_booster(false) {
             tracing::warn!("sound booster: {e:#}");
         }
@@ -1336,6 +1346,7 @@ fn first_sound(remembered: Option<&str>, dubs: &[String], whole: &[String], pref
 mod looks {
     use super::*;
     use crate::control::Command as C;
+    use anuvox_core::config::Enhance;
 
     #[test]
     fn mpv_takes_every_look_and_gives_it_back() {
@@ -1369,6 +1380,42 @@ mod looks {
         assert_eq!((after[0].as_f64(), after[5].as_str(), after[10].as_str()), (Some(30.0), Some("auto"), Some("force")));
         tell_mpv(&mut mpv, &usual, Some(&changed)).unwrap();
         assert_eq!(names.map(|n| mpv.get(n).unwrap()), before, "and all the way back");
+    }
+
+    /// Enhancing leaves mpv exactly as the user has set it, also their own shaders.
+    #[test]
+    fn enhancing_goes_and_leaves_the_users_own_options() {
+        let _alone = crate::output::CONNECTIONS.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let at = |n: &str| dir.path().join(n);
+        let own = [("deband-grain", "7"), ("scale", "spline36"), ("glsl-shaders", "/own.glsl")].map(|(k, v)| (k.to_string(), v.to_string()));
+        let (mpv, refused) = crate::inside::MpvInside::start_with(&[("vo", "null"), ("ao", "null")], &own).unwrap();
+        assert!(refused.is_empty(), "{refused:?}");
+        let settings = Settings { player: Default::default(), dub: Default::default(), show_notices: false, silent: true, ytdlp: Default::default() };
+        let (library, cache) = (Library::open(&at("a.db")).unwrap(), Cache::open(&at("a.db"), &at("clips")).unwrap());
+        let mut c = Controller::new(Box::new(mpv), library, cache, settings.clone(), Box::new(|| None)).unwrap();
+        let now = |c: &mut Controller| ["scale", "scale-antiring", "deband", "deband-iterations", "deband-grain", "glsl-shaders"].map(|n| c.mpv.get(n).unwrap());
+        let shaders = |c: &mut Controller| c.mpv.get("glsl-shaders").unwrap().as_array().unwrap().len();
+        let choose = |c: &mut Controller, enhance| {
+            let mut s = settings.clone();
+            s.player.enhance = enhance;
+            c.use_settings(s).unwrap();
+        };
+        let before = now(&mut c);
+        assert_eq!((before[0].as_str(), shaders(&mut c)), (Some("spline36"), 1));
+        choose(&mut c, Enhance::Light);
+        assert_eq!((now(&mut c)[0].as_str(), now(&mut c)[2].as_bool(), shaders(&mut c)), (Some("ewa_lanczossharp"), Some(true), 1));
+        choose(&mut c, Enhance::Strong);
+        let strong = now(&mut c);
+        assert_eq!((shaders(&mut c), c.state.enhance), (3, Enhance::Strong));
+        for (on, there, level) in [(true, &before, Enhance::Off), (true, &before, Enhance::Off), (false, &strong, Enhance::Strong)] {
+            c.apply(C::Compare { on });
+            assert_eq!((&now(&mut c), c.state.enhance), (there, level));
+        }
+        choose(&mut c, Enhance::Light);
+        assert_eq!(shaders(&mut c), 1);
+        choose(&mut c, Enhance::Off);
+        assert_eq!(now(&mut c), before);
     }
 
     #[test]

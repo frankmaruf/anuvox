@@ -51,6 +51,9 @@ fn actions() -> Vec<(&'static str, Action, &'static [&'static str])> {
         ("Full screen", P(Command::ToggleFullscreen), &["f", "F11"]),
         ("Keep the window on top", W("on_top"), &["Ctrl+p"]),
         ("Small player", W("mini"), &["Ctrl+m"]),
+        ("Enhance the picture: light, strong, off", W("enhance"), &["Ctrl+e"]),
+        // mpv has one of the things it does on this key.
+        ("Show it without enhancing, while held", W("compare"), &["b"]),
         ("Save the picture with subtitles", P(Command::Screenshot { subtitles: true }), &[]),
         ("Save the picture without subtitles", P(Command::Screenshot { subtitles: false }), &[]),
         ("Copy the picture", P(Command::CopyPicture { subtitles: true }), &["Ctrl+c"]),

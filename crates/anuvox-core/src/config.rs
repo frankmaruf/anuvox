@@ -327,6 +327,8 @@ pub struct PlayerConfig {
     pub hide_after: f64,
     /// A film that is opened fills the screen.
     pub start_fullscreen: bool,
+    /// Work on the picture while it plays: "off", "light" or "strong".
+    pub enhance: Enhance,
     /// The picture, each from -100 to 100; 0 leaves it as it is.
     pub brightness: f64,
     pub contrast: f64,
@@ -362,6 +364,18 @@ pub struct PlayerConfig {
     /// Any further mpv options by name, used from the next start.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub mpv: BTreeMap<String, String>,
+}
+
+/// How much is done for a better picture, less first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Enhance {
+    #[default]
+    Off,
+    /// Enlarged more sharply, and without stripes in skies and dark scenes.
+    Light,
+    /// Also without noise, and with crisper edges.
+    Strong,
 }
 
 /// How pictures of a film are saved.
@@ -449,6 +463,7 @@ impl Default for PlayerConfig {
             skip: 5.0,
             hide_after: 3.0,
             start_fullscreen: false,
+            enhance: Enhance::default(),
             brightness: 0.0,
             contrast: 0.0,
             saturation: 0.0,

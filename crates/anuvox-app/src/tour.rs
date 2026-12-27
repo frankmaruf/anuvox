@@ -3,7 +3,7 @@
 //! buttons do what they say.
 
 use crate::{App, Chat, Guide, Player, Preview, Script, Settings, view};
-use anuvox_core::config::{Config, Dirs};
+use anuvox_core::config::{Config, Dirs, Enhance};
 use anuvox_player::control::{Command, Sleep, Sound, State, Status, TrackKind};
 use slint::{
     ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString, Timer, TimerMode,
@@ -79,6 +79,29 @@ fn glass(app: &App) -> Option<u32> {
     shot.as_slice().get(at as usize).map(|p| (u32::from(p.r) + u32::from(p.g) + u32::from(p.b)) / 3)
 }
 
+thread_local! {
+    /// The film as it was drawn before it was enhanced.
+    static PLAIN: RefCell<Vec<u8>> = const { RefCell::new(vec![]) };
+}
+
+/// The middle of the film as it is drawn now, where nothing lies over it.
+fn film(app: &App) -> Vec<u8> {
+    let (Ok(shot), scale) = (app.window().take_snapshot(), app.window().scale_factor()) else { return vec![] };
+    let at = |x: f32| (x * scale) as usize;
+    let rows = shot.as_slice().chunks(shot.width() as usize).skip(at(200.0)).take(at(280.0));
+    rows.flat_map(|r| &r[at(200.0)..at(850.0)]).flat_map(|p| [p.r, p.g, p.b]).collect()
+}
+
+/// How far the film is from what it was before it was enhanced, from 0 to 255.
+fn enhanced(app: &App) -> f64 {
+    let far = PLAIN.with_borrow(|plain| {
+        let sum: u64 = film(app).iter().zip(plain).map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
+        sum as f64 / plain.len().max(1) as f64
+    });
+    println!("       the film differs by {far:.3}");
+    far
+}
+
 /// The settings file as it is now.
 fn file() -> String {
     Dirs::system().and_then(|d| Ok(std::fs::read_to_string(Config::path(&d))?)).unwrap_or_default()
@@ -96,7 +119,7 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
     let letter = |k: &'static str| -> Box<dyn Fn(&App)> { Box::new(move |app| key(app, k)) };
     let playing = || -> Box<dyn Fn(&App) -> bool> { Box::new(move |_| state().status == Status::Playing) };
     let paused = || -> Box<dyn Fn(&App) -> bool> { Box::new(move |_| state().status == Status::Paused) };
-    let (dark, bright) = (send.clone(), send.clone());
+    let (dark, bright, rest) = (send.clone(), send.clone(), send.clone());
     let (open, close, typed, count) = (send.clone(), send.clone(), items.last().cloned().unwrap_or_default(), items.len());
     // The last film has no dub, so its dub button asks for a language when none is chosen.
     let (undubbed, guided, stop) = (items.last().cloned().unwrap_or_default(), send.clone(), send.clone());
@@ -225,6 +248,31 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             click(app, app.get_stage_width() - 272.0, 50.0);
         }), Box::new(|app| app.global::<Player>().get_on_top() && file().contains("on_top = true"))),
         ("on-top-no-more", 700, Box::new(|app| app.global::<Player>().invoke_toggle_on_top()), Box::new(|app| !app.global::<Player>().get_on_top() && !file().contains("on_top"))),
+        // Enhancing, on a resting film: every level is seen in the picture, and gone while compared.
+        ("enhance-rest", 1500, Box::new(move |_| [Command::Pause, Command::Seek { to: 72.0, rough: false }].into_iter().for_each(|c| drop(rest.send(c)))), Box::new(|app| {
+            PLAIN.set(film(app));
+            PLAIN.with_borrow(|p| !p.is_empty())
+        })),
+        ("enhance-menu", 600, Box::new(|app| click(app, app.get_stage_width() - 316.0, 50.0)), menu("enhance")),
+        ("enhance-light", 900, Box::new(|app| click(app, app.get_stage_width() - 200.0, 212.0)), Box::new(move |app| file().contains("enhance = \"light\"") && state().enhance == Enhance::Light && enhanced(app) > 0.1)),
+        ("enhance-strong", 900, Box::new(|app| click(app, app.get_stage_width() - 200.0, 268.0)), Box::new(move |app| file().contains("enhance = \"strong\"") && state().enhance == Enhance::Strong && enhanced(app) > 0.4)),
+        ("enhance-held", 900, Box::new(|app| {
+            let (x, y) = (app.get_stage_width() - 200.0, 316.0);
+            point(app, x, y);
+            at(app, |position| WindowEvent::PointerPressed { position, button: PointerEventButton::Left }, x, y);
+        }), Box::new(move |app| app.get_comparing() && state().enhance == Enhance::Off && enhanced(app) < 0.02)),
+        ("enhance-let-go", 900, Box::new(|app| at(app, |position| WindowEvent::PointerReleased { position, button: PointerEventButton::Left }, app.get_stage_width() - 200.0, 316.0)), Box::new(|app| !app.get_comparing() && app.get_menu() == "enhance" && enhanced(app) > 0.4)),
+        ("enhance-key-held", 900, Box::new(|app| {
+            app.set_menu("".into());
+            (0..5).for_each(|_| app.window().dispatch_event(WindowEvent::KeyPressed { text: "b".into() })); // as it repeats
+        }), Box::new(|app| app.get_comparing() && enhanced(app) < 0.02)),
+        ("enhance-key-let-go", 900, Box::new(|app| app.window().dispatch_event(WindowEvent::KeyReleased { text: "b".into() })), Box::new(|app| !app.get_comparing() && enhanced(app) > 0.4)),
+        ("enhance-key-off", 900, Box::new(|app| {
+            app.window().dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
+            key(app, "e");
+            app.window().dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
+        }), Box::new(move |app| !file().contains("enhance") && state().enhance == Enhance::Off && enhanced(app) < 0.02)),
+        ("enhance-over", 500, letter(" "), playing()),
         ("mini", 1200, Box::new(|app| app.global::<Player>().invoke_mini(true)), Box::new(|app| {
             let size = app.window().size().to_logical(app.window().scale_factor());
             app.get_mini() && (size.width - 480.0).abs() < 3.0 && size.height < 400.0
