@@ -281,6 +281,11 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             let size = app.window().size().to_logical(app.window().scale_factor());
             !app.get_mini() && (size.width - 1280.0).abs() < 3.0 && (size.height - 720.0).abs() < 3.0
         })),
+        // Back by its own button, which goes with the small player: nothing stays lit, and the controls go.
+        ("mini-again", 1200, Box::new(|app| app.global::<Player>().invoke_mini(true)), Box::new(|app| app.get_mini())),
+        ("mini-left-by-button", 1200, Box::new(|app| click(app, app.get_stage_width() - 26.0, 26.0)), Box::new(|app| !app.get_mini())),
+        ("mini-button-forgotten", 4500, Box::new(|_| ()), Box::new(|app| !app.get_mini() && !app.get_glass())),
+        ("controls-back", 500, Box::new(|app| point(app, 640.0, 300.0)), Box::new(|app| app.get_glass())),
         ("sleep-row", 500, Box::new(|app| click(app, app.get_stage_width() - 52.0, 50.0)), menu("more")),
         ("sleep-menu", 500, Box::new(|app| app.set_menu("sleep".into())), Box::new(|app| app.get_menu() == "sleep" && app.global::<Player>().get_sleeps().row_count() == 8)),
         ("sleep-chosen", 700, Box::new(|app| {
@@ -315,6 +320,10 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             click(app, 300.0, 200.0);
             click(app, 300.0, 200.0);
         }), Box::new(move |_| state().fullscreen && state().status == Status::Playing)),
+        ("window-again-by-key", 900, letter("f"), Box::new(move |_| !state().fullscreen)),
+        // The button is elsewhere once the window has grown, and the mouse has not moved.
+        ("full-screen-by-button", 1200, press(324.0, 74.0), Box::new(move |_| state().fullscreen)),
+        ("full-screen-button-forgotten", 4500, Box::new(|_| ()), Box::new(move |app| state().fullscreen && !app.get_glass())),
         ("window-again", 900, letter("f"), Box::new(move |_| !state().fullscreen)),
         ("narrow", 900, Box::new(move |app| {
             app.window().set_size(LogicalSize::new(600.0, 400.0));

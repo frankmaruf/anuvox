@@ -60,7 +60,12 @@ export component App inherits Window {
     // bottom of their own, which is taken off.
     out property <float> covered: Player.open && !root.settings && !root.mini && (root.awake || root.menu != "") ? 100 * (root.stage-height - island.y + 8px) / max(root.stage-height, 1px) - 3 : 0;
     changed covered => { Player.subtitle-room(root.covered); }
-    changed mini => { root.wake(); }
+    changed mini => { Hint.text = ""; root.wake(); }
+    // The buttons move with the window's size, the mouse does not: what was under it is not any more.
+    property <length> wide: root.width;
+    property <length> high: root.height;
+    changed wide => { Hint.text = ""; Player.resized(); }
+    changed high => { Hint.text = ""; Player.resized(); }
     resize-border-width: root.mini ? 6px : 0px;
     min-width: root.mini ? 160px : 560px;
     min-height: root.mini ? 90px : 320px;

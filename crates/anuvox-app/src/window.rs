@@ -25,7 +25,7 @@ use anuvox_player::{
 };
 use anyhow::{Context, Result};
 use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
-use slint::{ComponentHandle, GraphicsAPI, Model, ModelRc, RenderingState, SharedString, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, GraphicsAPI, Model, ModelRc, RenderingState, SharedString, Timer, TimerMode, VecModel, platform::WindowEvent};
 use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
@@ -522,6 +522,14 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
     let settings = page.clone();
     let send = to_player.clone();
     p.on_subtitle_room(move |below| send(Command::SubtitleRoom { below: f64::from(below) }));
+    let weak = app.as_weak();
+    p.on_resized(move || {
+        // Not from within the window's own work. Where the mouse is now, its next move tells.
+        let weak = weak.clone();
+        Timer::single_shot(Duration::ZERO, move || {
+            weak.upgrade().into_iter().for_each(|app| app.window().dispatch_event(WindowEvent::PointerExited));
+        });
+    });
     let send = to_player.clone();
     p.on_compare(move |on| send(Command::Compare { on }));
     let picture = page.clone();
