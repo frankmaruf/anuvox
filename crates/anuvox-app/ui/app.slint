@@ -106,10 +106,17 @@ export component App inherits Window {
         root.menu = "chapters";
     }
     public function close-all() { root.menu = ""; root.side = ""; root.figures = false; Hint.text = ""; if (root.settings) { root.close-settings(); } }
+    function within(x: length, y: length, left: length, top: length, w: length, h: length) -> bool { return x >= left && x <= left + w && y >= top && y <= top + h; }
+    // Whether a place on the film belongs to the boxes with the buttons, shown or not.
+    function on-controls(x: length, y: length) -> bool {
+        return !root.mini && (root.within(x, y, island.x, island.y, island.width, island.height)
+            || root.within(x, y, name-box.x, name-box.y, name-box.width, name-box.height)
+            || root.within(x, y, top-box.x, top-box.y, top-box.width, top-box.height));
+    }
     function wake() { root.awake = true; rest.restart(); }
     // Letters pressed while no film is open are the start of a name.
     public function type(text: string) { start.type(text); }
-    rest := Timer { interval: Player.hide-after; running: root.awake && root.menu == ""; triggered => { if (!island.hovered && !island.busy) { root.awake = false; } } }
+    rest := Timer { interval: Player.hide-after; running: root.awake && root.menu == ""; triggered => { if (!island.hovered && !island.busy && !name-ground.has-hover && !top-ground.has-hover) { root.awake = false; } } }
 
     keys := FocusScope {
         key-pressed(e) => {
@@ -162,10 +169,12 @@ export component App inherits Window {
             clicked => {
                 if (self.dragged) { self.dragged = false; }
                 else if (root.menu != "") { root.menu = ""; }
+                // The controls were just going or coming: whoever clicks there means them, not the film.
+                else if (root.on-controls(self.down-x, self.down-y)) { once.running = false; root.wake(); }
                 else if (once.running) { once.running = false; }
                 else { once.running = true; }
             }
-            double-clicked => { if (root.mini) { Player.mini(false); } else { Player.act("toggle_fullscreen"); } }
+            double-clicked => { if (root.mini) { Player.mini(false); } else if (!root.on-controls(self.down-x, self.down-y)) { Player.act("toggle_fullscreen"); } }
             pointer-event(e) => {
                 // Also sent when the film moves under a resting pointer.
                 if (e.kind == PointerEventKind.move && (self.mouse-x != self.last-x || self.mouse-y != self.last-y)) {
@@ -198,14 +207,17 @@ export component App inherits Window {
             opacity: root.awake || root.menu != "" ? 1 : 0;
             visible: self.opacity > 0 && !root.mini;
             animate opacity { duration: Theme.quick; easing: ease-out; }
-            Glass {
+            name-box := Glass {
                 x: 24px; y: 24px; width: min(name-label.preferred-width + 48px, root.stage-width - 436px); height: 52px; border-radius: 26px;
                 blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
+                name-ground := TouchArea { }
                 name-label := Label { x: 24px; width: parent.width - 48px; height: 100%; text: Player.title; font-weight: 500; overflow: elide; }
             }
-            Glass {
+            top-box := Glass {
                 x: parent.width - self.width - 24px; y: 24px; width: 6 * 44px + 12px; height: 52px; border-radius: 26px;
                 blurred: Film.blurred; video-width: root.stage-width; video-height: root.stage-height;
+                // Between the buttons a click is not one on the film.
+                top-ground := TouchArea { }
                 Tap { x: 8px; y: 6px; icon: Icons.pin; label: Player.on-top ? "No longer on top" : "Keep on top"; on: Player.on-top; tapped => { Player.toggle-on-top(); } }
                 Tap { x: 52px; y: 6px; icon: Icons.transcript; label: "What is said"; on: root.side == "transcript"; tapped => { root.side = root.side == "transcript" ? "" : "transcript"; } }
                 Tap { x: 96px; y: 6px; icon: "M4 5.5 h16 v10.5 h-9 l-4.5 3.5 v-3.5 h-2.5 Z M8 9.5 h8 M8 12.5 h5"; label: "Ask about the film"; on: root.side == "assistant"; tapped => { root.side = root.side == "assistant" ? "" : "assistant"; } }

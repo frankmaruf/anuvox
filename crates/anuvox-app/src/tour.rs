@@ -122,6 +122,17 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         }), playing()),
         ("keys-after-typing", 500, letter(" "), paused()),
         ("player", 2500, Box::new(move |_| drop(open.send(Command::Open { items: items.clone(), add: false }))), playing()),
+        // Beside the buttons but inside their boxes, a click does nothing to the film.
+        ("box-touched", 700, press(-180.0, 74.0), playing()),
+        ("top-box-touched", 700, Box::new(|app| click(app, app.get_stage_width() - 30.0, 50.0)), playing()),
+        ("name-touched", 700, Box::new(|app| click(app, 60.0, 50.0)), playing()),
+        // Nor when they have just gone, or are not there yet: they come instead.
+        ("box-asleep", 4500, Box::new(|app| point(app, 640.0, 300.0)), Box::new(|app| !app.get_glass())),
+        ("box-woken", 700, press(-180.0, 74.0), Box::new(move |app| app.get_glass() && state().status == Status::Playing)),
+        ("box-asleep-again", 4500, Box::new(|app| point(app, 640.0, 300.0)), Box::new(|app| !app.get_glass())),
+        ("play-button-woken", 700, press(0.0, 74.0), Box::new(move |app| app.get_glass() && state().status == Status::Playing)),
+        ("film-touched", 700, Box::new(|app| click(app, 640.0, 200.0)), paused()),
+        ("film-touched-again", 700, Box::new(|app| click(app, 640.0, 200.0)), playing()),
         ("paused", 500, press(0.0, 74.0), paused()),
         // Right of the bar: the film's length, and after a click what is left, also while the film rests.
         ("time-left", 500, press(316.0, 26.0), Box::new(move |app| {
