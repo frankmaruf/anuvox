@@ -84,6 +84,17 @@ thread_local! {
     static PLAIN: RefCell<Vec<u8>> = const { RefCell::new(vec![]) };
 }
 
+thread_local! {
+    /// A picture saved while the film was enhanced.
+    static SAVED: RefCell<Vec<u8>> = const { RefCell::new(vec![]) };
+}
+
+/// The picture that was saved last.
+fn saved(s: &State) -> Vec<u8> {
+    let file = s.notice.as_ref().and_then(|n| n.1.strip_prefix("Saved "));
+    file.and_then(|f| std::fs::read(f).ok()).unwrap_or_default()
+}
+
 /// The middle of the film as it is drawn now, where nothing lies over it.
 fn film(app: &App) -> Vec<u8> {
     let (Ok(shot), scale) = (app.window().take_snapshot(), app.window().scale_factor()) else { return vec![] };
@@ -256,6 +267,11 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         ("enhance-menu", 600, Box::new(|app| click(app, app.get_stage_width() - 316.0, 50.0)), menu("enhance")),
         ("enhance-light", 900, Box::new(|app| click(app, app.get_stage_width() - 200.0, 212.0)), Box::new(move |app| file().contains("enhance = \"light\"") && state().enhance == Enhance::Light && enhanced(app) > 0.1)),
         ("enhance-strong", 900, Box::new(|app| click(app, app.get_stage_width() - 200.0, 268.0)), Box::new(move |app| file().contains("enhance = \"strong\"") && state().enhance == Enhance::Strong && enhanced(app) > 0.4)),
+        // Saved pictures are of the film itself.
+        ("enhance-saved", 1500, letter("S"), Box::new(move |_| {
+            SAVED.set(saved(&state()));
+            SAVED.with_borrow(|s| !s.is_empty())
+        })),
         ("enhance-held", 900, Box::new(|app| {
             let (x, y) = (app.get_stage_width() - 200.0, 316.0);
             point(app, x, y);
@@ -272,6 +288,7 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
             key(app, "e");
             app.window().dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
         }), Box::new(move |app| !file().contains("enhance") && state().enhance == Enhance::Off && enhanced(app) < 0.02)),
+        ("enhance-off-saved", 1500, letter("S"), Box::new(move |_| SAVED.with_borrow(|s| !s.is_empty() && *s == saved(&state())))),
         ("enhance-over", 500, letter(" "), playing()),
         ("mini", 1200, Box::new(|app| app.global::<Player>().invoke_mini(true)), Box::new(|app| {
             let size = app.window().size().to_logical(app.window().scale_factor());

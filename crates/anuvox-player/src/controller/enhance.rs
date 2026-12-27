@@ -1,5 +1,5 @@
 //! Enhancing the picture while it plays: sharper enlarging, less banding, less noise. mpv does
-//! it on the graphics chip; the film itself stays as it is, and so do saved pictures.
+//! it on the graphics chip; the film itself stays as it is.
 
 use super::{Controller, Status};
 use anuvox_core::config::Enhance;

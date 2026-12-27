@@ -90,7 +90,7 @@ Measured on a hidden screen of 2560x1600 (30 s each, one after the other, while 
 | 1080p, full screen | off / light / strong | 580 / 624 / 770 MB | 21 / 48 / 58 % |
 | 4K, full screen | off / light / strong | 760 / 810 / 1002 MB | 21 / 54 / 62 % |
 
-The program's own memory grew by 2 to 8 MB. Stepping down was tried with a shader that is far too heavy: Strong became Light and then Off, each with a message. A minimized window draws nothing, which mpv counts as lost; that is not taken for a film that runs badly (tried). Not tried: other graphics chips, Windows, and what the owner's eyes say.
+The program's own memory grew by 2 to 8 MB. Off is as version 0.1.10 was: 577 MB of graphics memory for both with the 1080p film. Stepping down was tried with a shader that is far too heavy: Strong became Light and then Off, each with a message. A minimized window draws nothing, which mpv counts as lost; that is not taken for a film that runs badly (tried). So a chip that loses more than nine of ten pictures is not helped either. A shader that a driver refuses is left out by mpv, and the film is shown all the same (tried with a broken one). Not tried: other graphics chips, Windows, and what the owner's eyes say.
 
 ## Not done yet
 
