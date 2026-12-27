@@ -134,6 +134,8 @@ export global Player {
     in property <duration> hide-after: 3s;
     in property <bool> start-fullscreen;
     in property <bool> fullscreen;
+    // Percent of the film's height that the controls cover from below.
+    callback subtitle-room(float);
     callback toggle-on-top();
     callback mini(bool);
     callback save-copy();

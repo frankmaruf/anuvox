@@ -519,6 +519,8 @@ fn connect_actions(app: &App, dirs: &Dirs, page: &Rc<Page>, send: &Sender<Comman
         None => weak.upgrade().into_iter().for_each(|app| tell(&app, "Write a number of milliseconds, such as -250")),
     });
     let settings = page.clone();
+    let send = to_player.clone();
+    p.on_subtitle_room(move |below| send(Command::SubtitleRoom { below: f64::from(below) }));
     p.on_toggle_on_top(move || {
         let on = !settings.config().player.on_top;
         settings.input("on_top", Input::On(on));

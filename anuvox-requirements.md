@@ -163,6 +163,7 @@ Priority: **M** = must have for version 1, **S** = should have, **L** = later.
 | FR-PLAY-049 | The queue, positions, tracks and window are saved all the time and restored after closing or a crash. | M |
 | FR-PLAY-059 | **Line at the top** (asked by the owner 2026-12-22): while the controls are hidden, a thin line at the very top of the film shows how much is played and how much is left. A switch in Settings, Playback; on by default. Built 2026-12-22. | M |
 | FR-PLAY-061 | Every section of the settings can be reset, and all together with a way back (asked by the owner 2026-12-26). Accounts, providers and keys stay. **Built 2026-12-27.** | M |
+| FR-PLAY-062 | **Subtitles make room for the controls** (asked by the owner 2026-12-27): while the controls are shown, subtitles stand above them, and go back when they are hidden. **Built 2026-12-27.** **Decided for the owner:** subtitles set higher than that already stay where they are, and saved pictures have them in their usual place. | M |
 | FR-PLAY-060 | The film plays on while the settings are open (the owner reported the pause 2026-12-22). A switch in Settings, Playback brings the pause back; off by default. Built 2026-12-22. | M |
 | FR-PLAY-050 | Skip intro, recap and credits: from chapters, or marked once and then recognized in every episode of the series. | S |
 | FR-PLAY-051 | Skip or speed through silence, for lectures, talks and podcasts. | S |

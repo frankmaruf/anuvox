@@ -56,6 +56,10 @@ export component App inherits Window {
     // The small player: the picture alone, without a frame.
     in-out property <bool> mini;
     no-frame: root.mini;
+    // Subtitles go above the controls while those are there. They keep a small distance from the
+    // bottom of their own, which is taken off.
+    out property <float> covered: Player.open && !root.settings && !root.mini && (root.awake || root.menu != "") ? 100 * (root.stage-height - island.y + 8px) / max(root.stage-height, 1px) - 3 : 0;
+    changed covered => { Player.subtitle-room(root.covered); }
     changed mini => { root.wake(); }
     resize-border-width: root.mini ? 6px : 0px;
     min-width: root.mini ? 160px : 560px;

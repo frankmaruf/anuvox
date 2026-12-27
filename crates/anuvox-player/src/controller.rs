@@ -93,6 +93,11 @@ pub struct Controller {
     /// Where the next film starts, whatever was saved for it: a new quality goes on from here.
     restart_at: Option<f64>,
     refused: online::Refused,
+    /// Where the user wants subtitles, how much below is covered, and the places told to mpv
+    /// that it has not confirmed yet, with the newest last.
+    subtitle_place: f64,
+    covered: f64,
+    places_sent: Vec<f64>,
     /// Anuvox's own audio filters in mpv now.
     shaped: sound::Shape,
     /// Audio delays told to mpv lately, with the film's own delay in each.
@@ -182,6 +187,9 @@ impl Controller {
             answered: None,
             restart_at: None,
             refused: online::Refused::default(),
+            subtitle_place: 100.0,
+            covered: 0.0,
+            places_sent: vec![],
             shaped: sound::Shape::default(),
             delays_sent: std::collections::VecDeque::new(),
             saved: now,
@@ -192,6 +200,7 @@ impl Controller {
             finished: false,
         };
         c.tell_mpv_about_ytdlp()?;
+        c.place_subtitles(c.settings.player.subtitle_position, 0.0)?;
         c.use_levels();
         c.follow_output()?;
         Ok(c)
@@ -211,6 +220,9 @@ impl Controller {
     fn use_settings(&mut self, new: Settings) -> Result<()> {
         let old = std::mem::replace(&mut self.settings, new);
         tell_mpv(&mut *self.mpv, &self.settings.player, Some(&old.player))?;
+        if old.player.subtitle_position != self.settings.player.subtitle_position {
+            self.place_subtitles(self.settings.player.subtitle_position, self.covered)?;
+        }
         if old.dub.offset_ms != self.settings.dub.offset_ms && matches!(self.state.sound, Sound::Dub(_)) {
             self.use_sound(self.state.sound.clone())?; // the clips are laid out anew
         }
@@ -405,7 +417,8 @@ impl Controller {
             C::AudioDelay { to } => self.send_audio_delay(to)?,
             C::SubtitleDelay { to } => self.mpv.set("sub-delay", json!(to))?,
             C::SubtitleSize { to } => self.mpv.set("sub-scale", json!(to.clamp(0.2, 5.0)))?,
-            C::SubtitlePosition { to } => self.mpv.set("sub-pos", json!(to.clamp(0.0, 150.0)))?,
+            C::SubtitlePosition { to } => self.place_subtitles(to, self.covered)?,
+            C::SubtitleRoom { below } => self.place_subtitles(self.subtitle_place, below)?,
             C::Sound { to } => self.choose_sound(to)?,
             C::PrepareDub { to } => self.make_dub(&to, true)?,
             C::MakeSubtitles { to } => self.make_subtitles(&to)?,
@@ -827,8 +840,49 @@ impl Controller {
         let kind = self.settings.player.screenshot_format.extension();
         let file = |n: u32| folder.join(if n == 0 { format!("{stem}.{kind}") } else { format!("{stem} ({n}).{kind}") });
         let path: PathBuf = (0..).map(file).find(|p| !p.exists()).context("no free file name")?;
-        self.mpv.command(&["screenshot-to-file", &path.to_string_lossy(), if subtitles { "subtitles" } else { "video" }])?;
+        self.picture_to(&path, subtitles)?;
         self.notice(format!("Saved {}", path.display()));
+        Ok(())
+    }
+
+    /// A picture of the film, with subtitles where the user has them, not above the controls.
+    fn picture_to(&mut self, file: &Path, subtitles: bool) -> Result<()> {
+        let covered = self.covered;
+        if subtitles {
+            self.place_subtitles(self.subtitle_place, 0.0)?;
+        }
+        let taken = self.mpv.command(&["screenshot-to-file", &file.to_string_lossy(), if subtitles { "subtitles" } else { "video" }]);
+        self.place_subtitles(self.subtitle_place, covered)?;
+        taken
+    }
+
+    /// Puts subtitles where the user wants them, or higher while that is covered.
+    fn place_subtitles(&mut self, place: f64, covered: f64) -> Result<()> {
+        (self.subtitle_place, self.covered) = (place.clamp(0.0, 150.0), covered.clamp(0.0, 100.0));
+        self.state.subtitle_position = self.subtitle_place;
+        let shown = self.shown_place();
+        if self.places_sent.last() != Some(&shown) {
+            self.mpv.set("sub-pos", json!(shown))?;
+            self.places_sent.push(shown);
+        }
+        Ok(())
+    }
+
+    fn shown_place(&self) -> f64 {
+        // Whole numbers come back from mpv as they were sent.
+        let free = if self.covered > 0.0 { 100.0 - self.covered } else { 150.0 };
+        self.subtitle_place.min(free).round()
+    }
+
+    /// mpv says where subtitles are: what it was told, or moved by one of its own keys.
+    fn subtitles_placed(&mut self, at: f64) -> Result<()> {
+        let shown = self.shown_place();
+        if at == shown {
+            self.places_sent = vec![shown];
+        } else if !self.places_sent.contains(&at) {
+            self.places_sent = vec![at];
+            self.place_subtitles(self.subtitle_place + at - shown, self.covered)?;
+        }
         Ok(())
     }
 
@@ -836,11 +890,14 @@ impl Controller {
         if self.item.is_none() {
             bail!("nothing is open");
         }
-        let copier = self.copier.as_mut().context("pictures can only be copied in Anuvox's own window")?;
+        if self.copier.is_none() {
+            bail!("pictures can only be copied in Anuvox's own window");
+        }
         let folder = tempfile::tempdir()?;
         let file = folder.path().join("picture.png");
-        self.mpv.command(&["screenshot-to-file", &file.to_string_lossy(), if subtitles { "subtitles" } else { "video" }])?;
-        copier(std::fs::read(&file)?);
+        self.picture_to(&file, subtitles)?;
+        let picture = std::fs::read(&file)?;
+        self.copier.iter_mut().for_each(|c| c(picture.clone()));
         self.notice("Picture copied");
         Ok(())
     }
@@ -1096,7 +1153,7 @@ impl Controller {
                 }
             }
             ("sub-scale", Some(x)) => s.subtitle_size = x,
-            ("sub-pos", Some(x)) => s.subtitle_position = x,
+            ("sub-pos", Some(x)) => self.subtitles_placed(x)?,
             ("video-params/w", n) => s.picture.width = n.unwrap_or(0.0) as i64,
             ("video-params/h", n) => s.picture.height = n.unwrap_or(0.0) as i64,
             ("container-fps", n) => s.picture.fps = n.unwrap_or(0.0),
@@ -1187,7 +1244,6 @@ fn tell_mpv(mpv: &mut dyn Transport, new: &PlayerConfig, old: Option<&PlayerConf
             ("slang", json!(p.subtitle_languages.join(","))),
             ("hwdec", json!(if p.hardware_decoding { "auto-safe" } else { "no" })),
             ("sub-scale", json!(p.subtitle_size.clamp(0.2, 5.0))),
-            ("sub-pos", json!(p.subtitle_position.clamp(0.0, 150.0))),
             ("sub-border-style", json!(if p.subtitle_box { "background-box" } else { "outline-and-shadow" })),
             ("sub-back-color", json!(if p.subtitle_box { "#B0000000" } else { "#00000000" })),
         ]
@@ -1279,9 +1335,11 @@ fn first_sound(remembered: Option<&str>, dubs: &[String], whole: &[String], pref
 #[cfg(all(test, feature = "libmpv"))]
 mod looks {
     use super::*;
+    use crate::control::Command as C;
 
     #[test]
     fn mpv_takes_every_look_and_gives_it_back() {
+        let _alone = crate::output::CONNECTIONS.lock().unwrap_or_else(|e| e.into_inner());
         let (mut mpv, _) = crate::inside::MpvInside::start_with(&[("vo", "null"), ("ao", "null")], &[]).unwrap();
         let usual = PlayerConfig::default();
         let changed = PlayerConfig {
@@ -1311,5 +1369,66 @@ mod looks {
         assert_eq!((after[0].as_f64(), after[5].as_str(), after[10].as_str()), (Some(30.0), Some("auto"), Some("force")));
         tell_mpv(&mut mpv, &usual, Some(&changed)).unwrap();
         assert_eq!(names.map(|n| mpv.get(n).unwrap()), before, "and all the way back");
+    }
+
+    #[test]
+    fn subtitles_make_room_and_come_back() {
+        let _alone = crate::output::CONNECTIONS.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let at = |n: &str| dir.path().join(n);
+        let film = at("film.mkv");
+        let make = ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=gray:s=320x180:r=5:d=20", "-c:v", "mpeg4"];
+        assert!(std::process::Command::new("ffmpeg").args(make).arg(&film).status().unwrap().success());
+        std::fs::write(at("words.srt"), "1\n00:00:00,000 --> 00:00:19,000\nHello there\n").unwrap();
+        let (mpv, _) = crate::inside::MpvInside::start_with(&[("vo", "null"), ("ao", "null")], &[]).unwrap();
+        let player = PlayerConfig { screenshots: at("shots"), remember: false, ..Default::default() };
+        let settings = Settings { player, dub: Default::default(), show_notices: false, silent: true, ytdlp: Default::default() };
+        let (library, cache) = (Library::open(&at("a.db")).unwrap(), Cache::open(&at("a.db"), &at("clips")).unwrap());
+        let mut c = Controller::new(Box::new(mpv), library, cache, settings, Box::new(|| None)).unwrap();
+        let settle = |c: &mut Controller, until: &dyn Fn(&mut Controller) -> bool| {
+            let end = Instant::now() + Duration::from_secs(5);
+            while !until(c) {
+                assert!(Instant::now() < end && c.tick());
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            (0..20).for_each(|_| assert!(c.tick()));
+        };
+        let shown = |c: &mut Controller| c.mpv.get("sub-pos").unwrap().as_f64().unwrap();
+        c.apply(C::Open { items: vec![film.to_str().unwrap().into()], add: false });
+        settle(&mut c, &|c| c.state.status == Status::Playing);
+        c.apply(C::Pause);
+        c.apply(C::AddSubtitle { file: at("words.srt").to_str().unwrap().into() });
+        settle(&mut c, &|c| c.state.selected(TrackKind::Subtitle) > 0);
+
+        // Up and back, however quickly; what the user has chosen is told all the while.
+        for below in [17.4, 0.0, 17.4, 0.0, 17.4] {
+            c.apply(C::SubtitleRoom { below });
+        }
+        settle(&mut c, &|c| c.places_sent.len() == 1);
+        assert_eq!((shown(&mut c), c.state.subtitle_position), (83.0, 100.0));
+
+        // A saved picture has them in their own place.
+        let picture = |c: &mut Controller, name: &str, subtitles| {
+            c.picture_to(&at(name), subtitles).unwrap();
+            std::fs::read(at(name)).unwrap()
+        };
+        let lifted = picture(&mut c, "1.png", true);
+        assert_eq!(shown(&mut c), 83.0, "up again after the picture");
+        c.apply(C::SubtitleRoom { below: 0.0 });
+        assert_eq!(shown(&mut c), 100.0);
+        assert!(lifted == picture(&mut c, "2.png", true) && lifted != picture(&mut c, "3.png", false));
+
+        // mpv's own keys move them for good, also while they are up.
+        c.mpv.set("sub-pos", json!(98.0)).unwrap();
+        settle(&mut c, &|c| c.state.subtitle_position == 98.0);
+        c.apply(C::SubtitleRoom { below: 20.0 });
+        settle(&mut c, &|c| c.places_sent == [80.0]);
+        c.mpv.set("sub-pos", json!(79.0)).unwrap();
+        settle(&mut c, &|c| c.state.subtitle_position == 97.0);
+        assert_eq!(shown(&mut c), 80.0);
+        c.apply(C::SubtitlePosition { to: 50.0 });
+        assert_eq!(shown(&mut c), 50.0, "high enough already");
+        c.apply(C::SubtitleRoom { below: 0.0 });
+        assert_eq!(shown(&mut c), 50.0);
     }
 }

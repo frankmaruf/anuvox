@@ -4,7 +4,7 @@
 
 use crate::{App, Chat, Guide, Player, Preview, Script, Settings, view};
 use anuvox_core::config::{Config, Dirs};
-use anuvox_player::control::{Command, Sleep, Sound, State, Status};
+use anuvox_player::control::{Command, Sleep, Sound, State, Status, TrackKind};
 use slint::{
     ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString, Timer, TimerMode,
     platform::{Key, PointerEventButton, WindowEvent},
@@ -448,6 +448,24 @@ pub fn start(app: &App, folder: PathBuf, items: Vec<String>, send: Sender<Comman
         ("calm", 4500, Box::new(move |app| { app.set_dropping("".into()); point(app, 640.0, 300.0) }), Box::new(|app| !app.get_glass() && app.get_line_shown())),
         ("no-line", 600, Box::new(|app| app.global::<Settings>().invoke_switch("progress_line".into(), false)), Box::new(|app| !app.get_line_shown() && file().contains("progress_line = false"))),
         ("line-again", 600, Box::new(|app| app.global::<Settings>().invoke_switch("progress_line".into(), true)), Box::new(|app| app.get_line_shown() && !file().contains("progress_line"))),
+        // Subtitles stand above the controls, and in their own place without them.
+        ("words-above", 1500, {
+            let send = send.clone();
+            Box::new(move |app| {
+                BEFORE.set(state().position);
+                send.send(Command::Subtitle { track: 1 }).ok();
+                send.send(Command::Seek { to: 33.5, rough: false }).ok();
+                point(app, 640.0, 310.0);
+            })
+        }, Box::new(move |app| app.get_covered() > 10.0 && state().selected(TrackKind::Subtitle) == 1)),
+        ("words-below", 3300, {
+            let send = send.clone();
+            Box::new(move |_| drop(send.send(Command::Seek { to: 32.0, rough: false })))
+        }, Box::new(|app| app.get_covered() == 0.0)),
+        ("words-gone", 900, {
+            let send = send.clone();
+            Box::new(move |_| [Command::Subtitle { track: 0 }, Command::Seek { to: BEFORE.get(), rough: false }].into_iter().for_each(|c| drop(send.send(c))))
+        }, Box::new(move |_| state().selected(TrackKind::Subtitle) == 0)),
         // The buttons go sooner, and the arrow keys jump further, when the settings say so.
         ("hides-sooner", 2300, Box::new(|app| {
             app.global::<Settings>().invoke_step("hide_after".into(), -2);

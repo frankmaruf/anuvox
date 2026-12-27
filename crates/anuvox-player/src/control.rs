@@ -92,6 +92,11 @@ pub enum Command {
         to: f64,
     },
     /// Percent of the height; 100 is the bottom.
+    /// Percent of the picture's height, from the bottom, that something covers. Subtitles that
+    /// would be there move up until it is 0 again. The window says so itself for its controls.
+    SubtitleRoom {
+        below: f64,
+    },
     SubtitlePosition {
         to: f64,
     },

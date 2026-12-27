@@ -236,6 +236,10 @@ pub fn play_once(audio: &Audio, device: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+/// Held by tests that open connections or count them: they share one process.
+#[cfg(test)]
+pub(crate) static CONNECTIONS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,6 +317,7 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn asking_for_the_system_output_again_and_again_opens_no_new_connections() {
+        let _alone = CONNECTIONS.lock().unwrap_or_else(|e| e.into_inner());
         system_output();
         let before = sockets();
         for _ in 0..20 {
