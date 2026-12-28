@@ -49,12 +49,22 @@ for _ in $(seq 100); do APP=$(app | head -1); [ -n "$APP" ] && played "$(basenam
 [ -n "${APP:-}" ] || fail "kde-open started no Anuvox"
 played "$(basename "$FILM")" || fail "Anuvox started but did not play the film"
 echo "Anuvox $(tr '\0' ' ' < /proc/$APP/cmdline) plays it"
-echo "== gio open, while Anuvox is open"
+echo "== gio open, while a film plays"
 gio open "$OTHER"
 for _ in $(seq 50); do played "$(basename "$OTHER")" && break; sleep 0.2; done
-played "$(basename "$OTHER")" || fail "the open window did not take the second film"
+played "$(basename "$OTHER")" || fail "the second film does not play"
+[ "$(app | wc -l)" = 2 ] || fail "not two windows: $(app | tr '\n' ' ')"
+sleep 1; has() { find "/proc/$1/fd" -lname "$2" 2>/dev/null | grep -q .; }
+SECOND=$(app | grep -vx "$APP"); has "$APP" "$FILM" || fail "the first window lost its film"; has "$SECOND" "$OTHER" || fail "the second film is not in the new window"
+echo "It plays in a window of its own; the first film goes on."
+kill "$SECOND"; for _ in $(seq 50); do kill -0 "$SECOND" 2>/dev/null || break; sleep 0.1; done
+echo "== the same, with \"replace the one that plays\" chosen"
+printf 'schema = 1\n[player]\none_window = true\n[player.mpv]\nao = "null"\n' > "$W/config/anuvox/config.toml"
+gio open "$OTHER"
+for _ in $(seq 50); do has "$APP" "$OTHER" && break; sleep 0.2; done
+has "$APP" "$OTHER" || fail "the open window did not take the film"
 [ "$(app | wc -l)" = 1 ] || fail "a second window opened: $(app | tr '\n' ' ')"
-echo "The open window plays the second film; no second window."
+echo "The open window plays it; no second window."
 kill "$APP"; for _ in $(seq 50); do kill -0 "$APP" 2>/dev/null || break; sleep 0.1; done
 kill -0 "$APP" 2>/dev/null && fail "Anuvox did not end"
 APP=

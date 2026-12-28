@@ -325,8 +325,8 @@ pub fn all(c: &Config, keys: &Keys, about: &About) -> Vec<Setting> {
     add(
         section,
         "one_window",
-        "Films opened elsewhere play here",
-        "From the file manager or a link, while Anuvox is open. Otherwise each opens a window of its own".into(),
+        "Films opened elsewhere replace the one that plays",
+        "From the file manager or a link. Otherwise each opens a window of its own".into(),
         Kind::Switch(p.one_window),
     );
     add(section, "remember_speed", "Every film keeps its own speed", "Otherwise the speed stays as it is when the next film starts".into(), Kind::Switch(p.remember_speed));

@@ -69,6 +69,8 @@ Pointing at the seek bar shows a small picture of that place, for films on this 
 
 **Settings** also hold the picture (brightness, contrast, colour, shadows, no black bars), the film's bass, treble and even loudness, the look of subtitles, and the jump of the arrow keys. **Settings, Storage** shows what Anuvox keeps, how much and where (the sound of dubs, made subtitles, words, cache, conversations), and clears each by itself or all at once. Films, models, settings and keys are not touched by that. Every section can be reset, or all settings together; the old ones can be brought back.
 
+**Several films at once:** a film clicked in the file manager while another plays opens in a window of its own; a window without a film is used first. Settings, Playback can have it replace the film that plays instead. Ctrl+O and dropping a file still open it in that window.
+
 The keyboard's and headset's media keys control Anuvox, and the desktop's media controls show what plays (Linux, through MPRIS).
 
 ## Keys

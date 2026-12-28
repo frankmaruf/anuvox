@@ -90,14 +90,20 @@ fn main() -> Result<()> {
         Ok(c) => (c, vec![]),
         Err(e) => (Config::default(), vec![format!("the settings are not used: {e:#}")]),
     };
-    // A film opened from elsewhere goes to the window that is open (FR-PLAY-035). Checks and
-    // walk-throughs always have a window of their own.
+    // A film opened from elsewhere goes to a window that is open and free, or replaces what plays
+    // when that is chosen (FR-PLAY-035). Checks and walk-throughs always have a window of their own.
     #[cfg(unix)]
-    let listener = match (config.player.one_window && args.tour.is_none() && args.check.is_none()).then(|| one::start(&dirs, &args.items)) {
+    let listener = match (args.tour.is_none() && args.check.is_none()).then(|| one::start(&dirs, &args.items, config.player.one_window)) {
         Some(one::Start::HandedOver) => return Ok(()),
         Some(one::Start::Window(l)) => l,
         None => None,
     };
+    #[cfg(unix)]
+    let busy = one::Busy::default();
+    #[cfg(unix)]
+    if !args.items.is_empty() {
+        busy.coming();
+    }
 
     let mut options = vec![("vo", "libmpv"), ("osd-bar", "no")];
     if let Some(d) = &args.audio_device {
@@ -172,6 +178,8 @@ fn main() -> Result<()> {
         gone.recv_timeout(Duration::from_secs(5)).ok();
     });
     let for_script = app.as_weak();
+    #[cfg(unix)]
+    let has_film = busy.clone();
     let for_studio = secrets.clone();
     let player = std::thread::Builder::new().name("player".into()).spawn(move || -> Result<()> {
         // mpv switches the picture off for a film that it opens before anyone can draw it.
@@ -185,7 +193,11 @@ fn main() -> Result<()> {
         player.use_dubber(Box::new(Studio::start(&dirs, for_studio)?));
         player.show_script_with(Box::new(move |dub| drop(for_script.upgrade_in_event_loop(move |app| script::show(&app, dub)))));
         player.copy_pictures_with(Box::new(move |png| drop(pictures.send(png))));
-        player.run(&commands, false, |s| state.show(s))
+        player.run(&commands, false, |s| {
+            #[cfg(unix)]
+            has_film.film(s.status != anuvox_player::control::Status::Idle);
+            state.show(s)
+        })
     })?;
     if args.check_menu {
         let weak = app.as_weak();
@@ -211,7 +223,7 @@ fn main() -> Result<()> {
     #[cfg(unix)]
     let listening = listener.map(|(l, path)| {
         let weak = app.as_weak();
-        one::listen(l, send.clone(), move || drop(weak.upgrade_in_event_loop(|app| app.window().set_minimized(false))));
+        one::listen(l, send.clone(), busy, move || drop(weak.upgrade_in_event_loop(|app| app.window().set_minimized(false))));
         path
     });
     if let Some(folder) = args.tour {
